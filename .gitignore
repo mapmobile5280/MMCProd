@@ -51,3 +51,4 @@ freebuff-sites-build/
 # database dumps from scripts/backup-db.mjs
 backups/
 /MMCProd.bundle
+.env.local.bak
