@@ -3,6 +3,7 @@ import { createClient } from "@supabase/supabase-js";
 import { BUSINESS_ADDRESS_LINE, BUSINESS_PHONE_DISPLAY, INSTALL_EMAIL } from "@/lib/business-contact";
 import { callerKey, isSameOrigin } from "@/lib/request-guard";
 import { checkRateLimit } from "@/lib/rate-limit";
+import { siteOrigin } from "@/lib/site-url";
 
 /** One shopper should not be able to burn the model budget on their own. */
 const RATE_LIMIT = 20;
@@ -34,7 +35,7 @@ type ServiceQuote = {
 
 const OPENAI_API_KEY = process.env.OPENAI_API_KEY;
 const OPENAI_MODEL = process.env.OPENAI_MODEL || "gpt-4o-mini";
-const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || "https://site-cf488ec2f9b84b9b8621f8d4b82946fd.freebuff.page";
+const SITE_URL = siteOrigin();
 
 const BUSINESS_CONTEXT = `You are MAP Assistant for MAPmobile, a mobile automotive electronics installation company in the Denver Metro area (Colorado).
 Contact: ${BUSINESS_PHONE_DISPLAY}, ${INSTALL_EMAIL}. Address: ${BUSINESS_ADDRESS_LINE} — mobile service across the Denver Metro. Website: ${SITE_URL}.

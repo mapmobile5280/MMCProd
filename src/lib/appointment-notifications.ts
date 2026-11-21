@@ -8,6 +8,7 @@ import {
 } from '@/lib/sms';
 import { supabaseAdmin } from '@/lib/supabase-admin';
 import { BUSINESS_ADDRESS_LINE, BUSINESS_PHONE_DISPLAY } from '@/lib/business-contact';
+import { siteOrigin } from '@/lib/site-url';
 
 export interface AppointmentNotificationBooking {
   id: string;
@@ -34,7 +35,7 @@ export interface AppointmentNotificationResult {
   errors: string[];
 }
 
-const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || 'https://mapmobile.freebuff.page';
+const SITE_URL = siteOrigin();
 const TIME_ZONE = 'America/Denver';
 
 export function hasAppointment(booking: AppointmentNotificationBooking): boolean {
