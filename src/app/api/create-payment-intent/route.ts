@@ -1,0 +1,876 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { stripe } from '@/lib/stripe';
+import { createClient } from '@supabase/supabase-js';
+import { fetchBookingWithRelations } from '@/lib/booking-relations';
+import { ARRIVAL_FEE, depositDue, round2, type PaymentPlan } from '@/lib/payment-plans';
+import { findOrCreateStripeCustomer } from '@/lib/stripe-customer';
+import { calculateOrderTax } from '@/lib/stripe-tax';
+import { CARD_ON_FILE_POLICY_VERSION } from '@/lib/restocking-policy';
+import { guardPaymentRequest } from '@/lib/payment-guard';
+
+const supabase = createClient(
+  process.env.NEXT_PUBLIC_SUPABASE_URL!,
+  process.env.SUPABASE_SERVICE_ROLE_KEY!
+);
+
+const MIN_CHARGE_CENTS = 50;
+const CHECKOUT_TTL_MS = 30 * 60 * 1000;
+const MAX_SHIPPING_FEE = 500;
+
+type CartLineInput = {
+  id: string;
+  quantity?: number;
+  isService?: boolean;
+};
+
+type InstallDetails = {
+  serviceId?: string | null;
+  vehicleId?: string | null;
+  vehicle?: { year?: string | number; make?: string; model?: string } | null;
+  requiresProgramming?: boolean;
+  addressId?: string | null;
+  bookingDate?: string | null;
+  scheduledTime?: string | null;
+  customerLegalName?: string;
+  customerPreferredName?: string;
+  addressType?: string;
+  businessAuthorized?: boolean;
+  techContactPhone?: string;
+  guestEmail?: string;
+  guestName?: string;
+  shippingAddress?: Record<string, string> | null;
+  cardOnFileConsent?: boolean;
+  cardOnFileConsentText?: string;
+  cardOnFilePolicyVersion?: string;
+};
+
+type BookingItemRow = {
+  service_id?: string;
+  product_id?: string;
+  quantity: number;
+  price: number;
+};
+
+function formatTimeWindow(time: string): string {
+  const [start] = time.split('-').map((t) => t.trim());
+  const hour = parseInt(start);
+  const ampm = hour >= 12 ? 'PM' : 'AM';
+  const formattedHour = hour > 12 ? hour - 12 : hour === 0 ? 12 : hour;
+  return `${formattedHour}:00 ${ampm} - ${formattedHour + 2}:00 ${ampm}`;
+}
+
+function formatDate(dateStr: string): string {
+  const date = new Date(dateStr);
+  return date.toLocaleDateString('en-US', {
+    weekday: 'long',
+    year: 'numeric',
+    month: 'long',
+    day: 'numeric',
+  });
+}
+
+function formatAddress(address?: Record<string, string> | null): string | null {
+  if (!address) return null;
+  const street = (address.street || '').trim();
+  const city = (address.city || '').trim();
+  const state = (address.state || '').trim();
+  if (!street && !city) return null;
+  return [street, [city, state].filter(Boolean).join(', ')].filter(Boolean).join(', ');
+}
+
+async function getRequestUser(request: NextRequest) {
+  const header = request.headers.get('authorization') || '';
+  if (!header.toLowerCase().startsWith('bearer ')) return null;
+  const token = header.slice(7).trim();
+  if (!token) return null;
+  const { data, error } = await supabase.auth.getUser(token);
+  if (error || !data?.user) return null;
+  return data.user;
+}
+
+async function priceCart(cartItems: CartLineInput[]) {
+  const productIds = Array.from(new Set(cartItems.filter((i) => !i.isService).map((i) => i.id)));
+  const serviceIds = Array.from(new Set(cartItems.filter((i) => i.isService).map((i) => i.id)));
+
+  const [productsRes, servicesRes] = await Promise.all([
+    productIds.length
+      ? supabase.from('products').select('id, name, price').in('id', productIds)
+      : Promise.resolve({ data: [] as { id: string; name: string; price: number }[], error: null }),
+    serviceIds.length
+      ? supabase.from('services').select('id, name, base_price').in('id', serviceIds)
+      : Promise.resolve({ data: [] as { id: string; name: string; base_price: number }[], error: null }),
+  ]);
+
+  if (productsRes.error || servicesRes.error) {
+    return { error: 'Failed to load product pricing' as const };
+  }
+
+  const products = productsRes.data || [];
+  const services = servicesRes.data || [];
+  const bookingItems: BookingItemRow[] = [];
+  const summary: string[] = [];
+  let subtotal = 0;
+
+  for (const line of cartItems) {
+    const quantity = Math.max(1, Math.floor(Number(line.quantity) || 1));
+
+    if (line.isService) {
+      const service = services.find((s) => s.id === line.id);
+      if (!service) {
+        return { error: 'One of the installation packages is no longer available' as const };
+      }
+      const price = Number(service.base_price || 0);
+      subtotal += price * quantity;
+      bookingItems.push({ service_id: service.id, quantity, price });
+      summary.push(`${service.name} x${quantity}`);
+    } else {
+      const product = products.find((p) => p.id === line.id);
+      if (!product) {
+        return { error: 'One of the products in your cart is no longer available' as const };
+      }
+      const price = Number(product.price || 0);
+      subtotal += price * quantity;
+      bookingItems.push({ product_id: product.id, quantity, price });
+      summary.push(`${product.name} x${quantity}`);
+    }
+  }
+
+  return { subtotal: round2(subtotal), bookingItems, summary };
+}
+
+async function failAndCleanup(bookingId: string, message: string, status = 500) {
+  await supabase.from('bookings').delete().eq('id', bookingId);
+  return NextResponse.json({ error: message }, { status });
+}
+
+type ArrivalFeeCharge = {
+  bookingId: string;
+  totalAmount: number;
+  paidAmount?: number;
+  receiptEmail?: string | null;
+  serviceName?: string | null;
+  vehicleInfo?: string | null;
+  locationInfo?: string | null;
+  appointmentDate?: string | null;
+  timeWindow?: string | null;
+  guestEmail?: string | null;
+  guestName?: string | null;
+  userId?: string | null;
+  customerId?: string | null;
+  cardOnFileConsent?: boolean;
+  cardOnFilePolicyVersion?: string;
+};
+
+/**
+ * Charge the pay-on-arrival amount: the 30% down payment plus the flat arrival
+ * fee, in one intent. The fee is never charged on its own and is never credited
+ * toward the booking total, which stays due when the technician arrives.
+ */
+async function createArrivalIntent(charge: ArrivalFeeCharge) {
+  if (!stripe) throw new Error('Stripe is not configured');
+
+  const totalAmount = round2(charge.totalAmount);
+  const paidAmount = round2(Number(charge.paidAmount || 0));
+  const depositAmount = depositDue(totalAmount, paidAmount);
+  const amountDue = round2(depositAmount + ARRIVAL_FEE);
+  const remainingBalance = Math.max(0, round2(totalAmount - paidAmount - depositAmount));
+
+  const paymentIntent = await stripe.paymentIntents.create({
+    amount: Math.round(amountDue * 100),
+    currency: 'usd',
+    automatic_payment_methods: { enabled: true },
+    ...(charge.customerId
+      ? { customer: charge.customerId, setup_future_usage: 'off_session' as const }
+      : {}),
+    receipt_email: charge.receiptEmail || undefined,
+    metadata: {
+      type: 'arrival_fee',
+      payment_plan: 'arrival',
+      booking_id: charge.bookingId,
+      deposit_cents: String(Math.round(depositAmount * 100)),
+      arrival_fee_cents: String(Math.round(ARRIVAL_FEE * 100)),
+      remaining_balance: String(remainingBalance),
+      total_booking_amount: String(totalAmount),
+      ...(charge.serviceName ? { service_name: charge.serviceName } : {}),
+      ...(charge.vehicleInfo ? { vehicle: charge.vehicleInfo } : {}),
+      ...(charge.locationInfo ? { location: charge.locationInfo } : {}),
+      ...(charge.appointmentDate ? { appointment_date: charge.appointmentDate } : {}),
+      ...(charge.timeWindow ? { time_window: charge.timeWindow } : {}),
+      ...(charge.guestEmail ? { guest_email: charge.guestEmail } : {}),
+      ...(charge.guestName ? { guest_name: charge.guestName } : {}),
+      ...(charge.userId ? { user_id: charge.userId } : {}),
+      ...(charge.cardOnFileConsent
+        ? {
+            card_on_file_consent: 'true',
+            card_on_file_policy_version:
+              charge.cardOnFilePolicyVersion || CARD_ON_FILE_POLICY_VERSION,
+          }
+        : {}),
+    },
+  });
+
+  return {
+    paymentIntent,
+    amountDue,
+    depositAmount,
+    feeAmount: ARRIVAL_FEE,
+    totalAmount,
+    remainingBalance,
+  };
+}
+
+export async function POST(request: NextRequest) {
+  const blocked = await guardPaymentRequest(request, { bucket: 'create-payment-intent', limit: 30 });
+  if (blocked) return blocked;
+
+  try {
+    if (!stripe) {
+      return NextResponse.json(
+        { error: 'Stripe is not configured. Please set STRIPE_SECRET_KEY.' },
+        { status: 503 }
+      );
+    }
+
+    const body = await request.json();
+    const {
+      bookingId,
+      arrivalFeeOnly,
+      cartItems,
+      shippingFee,
+      install,
+      payOnArrival,
+      paymentPlan,
+      shippingService,
+      partialAmount,
+    } = body as {
+      bookingId?: string;
+      arrivalFeeOnly?: boolean;
+      cartItems?: CartLineInput[];
+      shippingFee?: number;
+      install?: InstallDetails;
+      payOnArrival?: boolean;
+      paymentPlan?: PaymentPlan;
+      shippingService?: string;
+      /** Cart checkout only: charge this much now, leave the rest pending. */
+      partialAmount?: number;
+    };
+
+    // `payOnArrival` used to mean "$10 now"; it now selects the 30% deposit.
+    const plan: PaymentPlan =
+      paymentPlan === 'deposit' || paymentPlan === 'arrival'
+        ? paymentPlan
+        : payOnArrival
+          ? 'deposit'
+          : 'full';
+
+    const user = await getRequestUser(request);
+    const details: InstallDetails = install || {};
+    const scheduledTime =
+      details.scheduledTime && details.scheduledTime !== 'No Installation'
+        ? details.scheduledTime
+        : null;
+
+    // ---------------------------------------------------------------------
+    // Arrival convenience fee against an existing booking
+    // ---------------------------------------------------------------------
+    if (arrivalFeeOnly) {
+      if (!bookingId) {
+        return NextResponse.json({ error: 'Booking ID required for arrival fee' }, { status: 400 });
+      }
+
+      const { booking } = await fetchBookingWithRelations(supabase, bookingId);
+
+      if (!booking) {
+        return NextResponse.json({ error: 'Booking not found' }, { status: 404 });
+      }
+
+      if (booking.payment_status === 'paid') {
+        return NextResponse.json({ error: 'Booking already paid' }, { status: 400 });
+      }
+
+      if (booking.arrival_fee_paid) {
+        return NextResponse.json(
+          { error: 'The arrival fee for this booking is already paid' },
+          { status: 400 }
+        );
+      }
+
+      if (booking.scheduled_time === 'No Installation') {
+        return NextResponse.json(
+          { error: 'Pay on arrival requires an installation appointment' },
+          { status: 400 }
+        );
+      }
+
+      const serviceName = booking.service?.name || 'Mobile Installation Service';
+      const vehicleInfo = booking.vehicle
+        ? `${booking.vehicle.year} ${booking.vehicle.make} ${booking.vehicle.model}`
+        : 'Vehicle TBD';
+      const stripeCustomer = await findOrCreateStripeCustomer({
+        userId: booking.user_id,
+        email: booking.customer_email,
+        name: booking.customer_legal_name,
+      });
+
+      // 30% down plus the separate $10 arrival fee, charged together.
+      const { paymentIntent, amountDue, depositAmount, feeAmount, totalAmount, remainingBalance } =
+        await createArrivalIntent({
+          bookingId,
+          customerId: stripeCustomer?.id,
+          totalAmount: Number(booking.total_amount || 0),
+          paidAmount: Number(booking.paid_amount || 0),
+          receiptEmail:
+            booking.customer_email || (booking.metadata as Record<string, string>)?.guest_email,
+          serviceName,
+          vehicleInfo,
+        });
+
+      return NextResponse.json({
+        clientSecret: paymentIntent.client_secret,
+        paymentIntentId: paymentIntent.id,
+        bookingId,
+        amount: amountDue,
+        depositAmount,
+        arrivalFee: feeAmount,
+        totalAmount,
+        remainingBalance,
+        serviceName,
+      });
+    }
+
+    // ---------------------------------------------------------------------
+    // Payment against an existing booking (book-now wizard, dashboard)
+    // ---------------------------------------------------------------------
+    if (bookingId) {
+      const { booking } = await fetchBookingWithRelations(supabase, bookingId);
+
+      if (!booking) {
+        return NextResponse.json({ error: 'Booking not found' }, { status: 404 });
+      }
+
+      if (booking.payment_status === 'paid') {
+        return NextResponse.json({ error: 'Booking already paid' }, { status: 400 });
+      }
+
+      // Charge only what is still owed (split payments, arrival deposits and
+      // earlier partial payments all count towards total_amount).
+      const totalCents = Math.round(Number(booking.total_amount || 0) * 100);
+      const paidCents = Math.round(Number(booking.paid_amount || 0) * 100);
+      let bookingAmountCents = Math.max(0, totalCents - paidCents);
+
+      // 30% down payment: charge only the down payment when it is still due.
+      if (plan === 'deposit') {
+        const depositCents = Math.round(depositDue(totalCents / 100, paidCents / 100) * 100);
+        if (depositCents >= MIN_CHARGE_CENTS) {
+          bookingAmountCents = depositCents;
+        }
+      }
+
+      if (bookingAmountCents < MIN_CHARGE_CENTS) {
+        return NextResponse.json(
+          { error: 'This booking has no remaining balance to pay' },
+          { status: 400 }
+        );
+      }
+
+      const serviceName = booking.service?.name || 'Mobile Installation Service';
+      const vehicleInfo = booking.vehicle
+        ? `${booking.vehicle.year} ${booking.vehicle.make} ${booking.vehicle.model}`
+        : 'Vehicle TBD';
+      const stripeCustomer = await findOrCreateStripeCustomer({
+        userId: booking.user_id,
+        email: booking.customer_email,
+        name: booking.customer_legal_name,
+      });
+      const locationInfo = booking.address
+        ? `${booking.address.street}, ${booking.address.city}`
+        : 'Location TBD';
+      const isNoInstall = booking.scheduled_time === 'No Installation';
+      const appointmentDate = booking.booking_date ? formatDate(booking.booking_date) : 'Purchase Only';
+      const timeWindow = isNoInstall
+        ? 'Product Only'
+        : booking.scheduled_time
+          ? formatTimeWindow(booking.scheduled_time)
+          : 'Time TBD';
+
+      // Pay on arrival: the 30% down payment plus the separate $10 arrival fee
+      // are charged together today. The fee is not credited toward the total.
+      if (plan === 'arrival') {
+        if (booking.arrival_fee_paid) {
+          return NextResponse.json(
+            { error: 'The arrival fee for this booking is already paid' },
+            { status: 400 }
+          );
+        }
+
+        if (isNoInstall) {
+          return NextResponse.json(
+            { error: 'Pay on arrival requires an installation appointment' },
+            { status: 400 }
+          );
+        }
+
+        // 30% down plus the separate convenience fee; the rest is still owed.
+        const email =
+          booking.customer_email || (booking.metadata as Record<string, string>)?.guest_email;
+        const {
+          paymentIntent: arrivalIntent,
+          amountDue,
+          depositAmount,
+          feeAmount,
+          totalAmount,
+          remainingBalance,
+        } =
+          await createArrivalIntent({
+            bookingId,
+            customerId: stripeCustomer?.id,
+            totalAmount: totalCents / 100,
+            paidAmount: paidCents / 100,
+            receiptEmail: email,
+            serviceName,
+            vehicleInfo,
+            locationInfo,
+            appointmentDate,
+            timeWindow,
+            guestEmail: email,
+            guestName: booking.customer_legal_name,
+            userId: booking.user_id,
+          });
+
+        return NextResponse.json({
+          clientSecret: arrivalIntent.client_secret,
+          paymentIntentId: arrivalIntent.id,
+          bookingId,
+          amount: amountDue,
+          depositAmount,
+          arrivalFee: feeAmount,
+          totalAmount,
+          remainingBalance,
+          serviceName,
+          vehicleInfo,
+          locationInfo,
+          appointmentDate,
+          timeWindow,
+        });
+      }
+
+      const paymentIntent = await stripe.paymentIntents.create({
+        amount: bookingAmountCents,
+        currency: 'usd',
+        automatic_payment_methods: { enabled: true },
+        ...(stripeCustomer
+          ? { customer: stripeCustomer.id, setup_future_usage: 'off_session' as const }
+          : {}),
+        receipt_email: booking.customer_email || (booking.metadata as Record<string, string>)?.guest_email || undefined,
+        metadata: {
+          type: plan === 'deposit' ? 'deposit' : isNoInstall ? 'cart_purchase' : 'booking',
+          payment_plan: plan,
+          booking_id: bookingId,
+          service_name: serviceName,
+          vehicle: vehicleInfo,
+          location: locationInfo,
+          appointment_date: appointmentDate,
+          time_window: timeWindow,
+          is_no_install: String(isNoInstall),
+          booking_amount: String(bookingAmountCents / 100),
+          remaining_balance: String(
+            round2(Math.max(0, (totalCents - paidCents - bookingAmountCents) / 100))
+          ),
+          guest_email: booking.customer_email || '',
+          guest_name: booking.customer_legal_name || '',
+          user_id: booking.user_id || '',
+        },
+      });
+
+      return NextResponse.json({
+        clientSecret: paymentIntent.client_secret,
+        paymentIntentId: paymentIntent.id,
+        bookingId,
+        amount: bookingAmountCents / 100,
+        serviceName,
+        vehicleInfo,
+        locationInfo,
+        appointmentDate,
+        timeWindow,
+      });
+    }
+
+    // ---------------------------------------------------------------------
+    // New order (cart checkout / product purchase or cart + installation)
+    // ---------------------------------------------------------------------
+    if (cartItems && cartItems.length > 0) {
+      // Installation scheduling needs an account for the service record,
+      // technician contact and warranty. Cash-in-person installs are booked
+      // with the team directly, not through this guest checkout API.
+      if (scheduledTime && !user) {
+        return NextResponse.json(
+          {
+            error:
+              'Installation checkout requires an account. Cash-in-person installations must be booked directly with our team.',
+          },
+          { status: 403 }
+        );
+      }
+
+      if (scheduledTime && !details.cardOnFileConsent) {
+        return NextResponse.json(
+          {
+            error:
+              'Card-on-file authorization is required for installation so the agreed $20 late-cancellation fee can be collected.',
+          },
+          { status: 400 }
+        );
+      }
+
+      const priced = await priceCart(cartItems);
+      if ('error' in priced) {
+        return NextResponse.json({ error: priced.error }, { status: 400 });
+      }
+
+      const shipping = scheduledTime
+        ? 0
+        : round2(Math.min(MAX_SHIPPING_FEE, Math.max(0, Number(shippingFee) || 0)));
+
+      // Tax is calculated server-side from the delivery address and Stripe's
+      // active Colorado registrations, then included in the charged amount.
+      const taxResult = await calculateOrderTax({
+        lines: priced.bookingItems.map((item, index) => ({
+          amount: round2(Number(item.price) * item.quantity),
+          quantity: item.quantity,
+          reference: `${item.service_id ? 'service' : 'product'}-${index}-${item.service_id || item.product_id || 'item'}`,
+        })),
+        shipping,
+        address: details.shippingAddress,
+      });
+
+      if (!taxResult.ok) {
+        return NextResponse.json({ error: taxResult.error }, { status: 422 });
+      }
+
+      const taxAmount = taxResult.tax.taxAmount;
+      const total = round2(priced.subtotal + shipping + taxAmount);
+
+      if (Math.round(total * 100) < MIN_CHARGE_CENTS) {
+        return NextResponse.json(
+          { error: 'Order total must be at least $0.50' },
+          { status: 400 }
+        );
+      }
+
+      const shippingAddress = formatAddress(details.shippingAddress);
+      const stripeCustomer = await findOrCreateStripeCustomer({
+        userId: user?.id,
+        email: user?.email || details.guestEmail,
+        name: details.customerLegalName || details.guestName,
+      });
+
+      const { data: booking, error: bookingError } = await supabase
+        .from('bookings')
+        .insert({
+          user_id: user?.id ?? null,
+          service_id: details.serviceId || null,
+          vehicle_id: details.vehicleId || null,
+          vehicle_year: details.vehicle?.year ? String(details.vehicle.year) : null,
+          vehicle_make: details.vehicle?.make || null,
+          vehicle_model: details.vehicle?.model || null,
+          address_id: details.addressId || null,
+          booking_date: scheduledTime ? details.bookingDate || new Date().toISOString() : null,
+          scheduled_time: scheduledTime || 'No Installation',
+          install_type: scheduledTime
+            ? details.serviceId
+              ? 'Mobile Installation'
+              : 'Free Installation'
+            : 'Product Only',
+          customer_legal_name: details.customerLegalName || details.guestName || null,
+          customer_preferred_name: details.customerPreferredName || null,
+          customer_email: user?.email || details.guestEmail || null,
+          address_type: details.addressType || 'residential',
+          business_install_authorized: Boolean(details.businessAuthorized),
+          tech_contact_phone: details.techContactPhone || null,
+          service_address: shippingAddress,
+          payment_method: plan === 'arrival' ? 'arrival' : plan === 'deposit' ? 'deposit' : 'now',
+          total_amount: total,
+          tax_amount: taxResult.tax.salesTax,
+          fee_amount: taxResult.tax.retailDeliveryFee,
+          // Bookings stay pending until the required payment is processed:
+          // the full total, the 30% deposit, or the arrival fee.
+          status: 'pending',
+          payment_status: 'unpaid',
+          expires_at: new Date(Date.now() + CHECKOUT_TTL_MS).toISOString(),
+          metadata: {
+            source: 'cart_checkout',
+            cart_items: cartItems,
+            product_summary: priced.summary.join(', ').slice(0, 500),
+            subtotal: priced.subtotal,
+            shipping_fee: shipping,
+            tax_amount: taxAmount,
+            tax_calculation_id: taxResult.tax.calculationId,
+            retail_delivery_fee: taxResult.tax.retailDeliveryFee,
+            shipping_service: shippingService || null,
+            shipping_address: details.shippingAddress || null,
+            is_free_install: Boolean(scheduledTime) && !details.serviceId,
+            programming_required: Boolean(details.requiresProgramming),
+            vehicle: details.vehicle || null,
+            guest_checkout: !user,
+            guest_email: details.guestEmail || null,
+            guest_name: details.guestName || null,
+            stripe_customer_id: stripeCustomer?.id || null,
+            card_on_file_consent: Boolean(scheduledTime && details.cardOnFileConsent),
+            card_on_file_consent_at: scheduledTime && details.cardOnFileConsent ? new Date().toISOString() : null,
+            card_on_file_policy_version: details.cardOnFilePolicyVersion || CARD_ON_FILE_POLICY_VERSION,
+            card_on_file_consent_text: details.cardOnFileConsentText || null,
+          },
+        })
+        .select()
+        .single();
+
+      if (bookingError || !booking) {
+        console.error('Failed to create booking:', bookingError);
+        return NextResponse.json({ error: 'Failed to create your order. Please try again.' }, { status: 500 });
+      }
+
+      const { error: itemsError } = await supabase.from('booking_items').insert(
+        priced.bookingItems.map((item) => ({ ...item, booking_id: booking.id }))
+      );
+      if (itemsError) {
+        console.error('Failed to create booking items:', itemsError);
+      }
+
+      // Split payment: any amount up to what this plan charges today is taken
+      // now and the booking stays pending. A full payment can be divided across
+      // several charges, and so can the 30% down payment: once the deposit is
+      // covered, the scheduled job is confirmed.
+      const totalCents = Math.round(total * 100);
+      const depositCents = Math.round(depositDue(total) * 100);
+      const splitCapCents = plan === 'deposit' ? depositCents : totalCents;
+      const requestedCents = Math.round(Number(partialAmount) * 100);
+      const wantsSplit =
+        partialAmount !== undefined &&
+        plan !== 'arrival' &&
+        Number.isFinite(requestedCents) &&
+        requestedCents < splitCapCents;
+
+      if (partialAmount !== undefined && plan !== 'arrival') {
+        if (!Number.isFinite(requestedCents) || requestedCents < MIN_CHARGE_CENTS) {
+          return failAndCleanup(booking.id, 'Partial payments must be at least $0.50', 400);
+        }
+
+        if (requestedCents > splitCapCents) {
+          return failAndCleanup(
+            booking.id,
+            `Payments cannot exceed ${plan === 'deposit' ? 'the 30% down payment' : 'the order total'} of $${(splitCapCents / 100).toFixed(2)}`,
+            400
+          );
+        }
+
+        // A product-only order paid in parts needs a profile so the balance can
+        // be tracked; scheduled installations already require an account.
+        if (!scheduledTime && !user) {
+          return failAndCleanup(
+            booking.id,
+            'Paying a product order in parts requires an account. Please sign in, or create a profile in checkout.',
+            403
+          );
+        }
+      }
+
+      if (wantsSplit) {
+        const remainingBalance = round2((totalCents - requestedCents) / 100);
+        const paymentIntent = await stripe.paymentIntents.create({
+          amount: requestedCents,
+          currency: 'usd',
+          automatic_payment_methods: { enabled: true },
+          ...(stripeCustomer
+            ? { customer: stripeCustomer.id, setup_future_usage: 'off_session' as const }
+            : {}),
+          receipt_email: user?.email || details.guestEmail || undefined,
+          metadata: {
+            type: 'split_payment',
+            payment_plan: plan,
+            booking_id: booking.id,
+            items_count: String(cartItems.length),
+            cart_items: JSON.stringify(cartItems).slice(0, 500),
+            product_summary: priced.summary.join(', ').slice(0, 500),
+            shipping_fee: String(shipping),
+            tax_amount: String(taxAmount),
+            tax_calculation_id: taxResult.tax.calculationId,
+            retail_delivery_fee: String(taxResult.tax.retailDeliveryFee),
+            shipping_service: shippingService || '',
+            card_on_file_consent: String(Boolean(details.cardOnFileConsent)),
+            card_on_file_policy_version: details.cardOnFilePolicyVersion || CARD_ON_FILE_POLICY_VERSION,
+            booking_amount: String(requestedCents / 100),
+            total_booking_amount: String(total),
+            remaining_after_this: String(remainingBalance),
+            guest_email: details.guestEmail || '',
+            guest_name: details.guestName || '',
+            guest_checkout: String(!user),
+            user_id: user?.id || '',
+          },
+        });
+
+        return NextResponse.json({
+          clientSecret: paymentIntent.client_secret,
+          paymentIntentId: paymentIntent.id,
+          bookingId: booking.id,
+          amount: requestedCents / 100,
+          totalAmount: total,
+          remainingAmount: remainingBalance,
+          subtotal: priced.subtotal,
+          shippingFee: shipping,
+        });
+      }
+
+      // Pay on arrival: the 30% down payment plus the separate $10 arrival fee
+      // are due today. The fee is not credited toward the total.
+      if (plan === 'arrival') {
+        if (!scheduledTime) {
+          return failAndCleanup(
+            booking.id,
+            'Pay on arrival requires an installation appointment',
+            400
+          );
+        }
+
+        const { paymentIntent, amountDue, depositAmount, feeAmount, totalAmount, remainingBalance } =
+          await createArrivalIntent({
+            bookingId: booking.id,
+            customerId: stripeCustomer?.id,
+            totalAmount: total,
+            receiptEmail: user?.email || details.guestEmail,
+            guestEmail: details.guestEmail,
+            guestName: details.guestName,
+            userId: user?.id,
+            cardOnFileConsent: Boolean(scheduledTime && details.cardOnFileConsent),
+            cardOnFilePolicyVersion: details.cardOnFilePolicyVersion,
+          });
+
+        return NextResponse.json({
+          clientSecret: paymentIntent.client_secret,
+          paymentIntentId: paymentIntent.id,
+          bookingId: booking.id,
+          amount: amountDue,
+          depositAmount,
+          arrivalFee: feeAmount,
+          totalAmount,
+          remainingBalance,
+          subtotal: priced.subtotal,
+          shippingFee: shipping,
+        });
+      }
+
+      try {
+        if (plan === 'deposit') {
+          if (!scheduledTime) {
+            return failAndCleanup(
+              booking.id,
+              'A 30% down payment requires a scheduled installation appointment',
+              400
+            );
+          }
+
+          const depositAmount = depositDue(total);
+          const remainingBalance = Math.max(0, round2(total - depositAmount));
+          const paymentIntent = await stripe.paymentIntents.create({
+            amount: Math.round(depositAmount * 100),
+            currency: 'usd',
+            automatic_payment_methods: { enabled: true },
+            ...(stripeCustomer
+              ? { customer: stripeCustomer.id, setup_future_usage: 'off_session' as const }
+              : {}),
+            metadata: {
+              type: 'deposit',
+              payment_plan: 'deposit',
+              booking_id: booking.id,
+              vehicle: 'Vehicle TBD',
+              remaining_balance: String(remainingBalance),
+              total_booking_amount: String(total),
+              card_on_file_consent: String(Boolean(details.cardOnFileConsent)),
+              card_on_file_policy_version: details.cardOnFilePolicyVersion || CARD_ON_FILE_POLICY_VERSION,
+              tax_amount: String(taxAmount),
+              tax_calculation_id: taxResult.tax.calculationId,
+              retail_delivery_fee: String(taxResult.tax.retailDeliveryFee),
+              guest_email: details.guestEmail || '',
+              user_id: user?.id || '',
+            },
+          });
+
+          return NextResponse.json({
+            clientSecret: paymentIntent.client_secret,
+            paymentIntentId: paymentIntent.id,
+            bookingId: booking.id,
+            amount: depositAmount,
+            totalAmount: total,
+            remainingBalance,
+          });
+        }
+
+        const paymentIntent = await stripe.paymentIntents.create({
+          amount: Math.round(total * 100),
+          currency: 'usd',
+          automatic_payment_methods: { enabled: true },
+          ...(stripeCustomer
+            ? { customer: stripeCustomer.id, setup_future_usage: 'off_session' as const }
+            : {}),
+          receipt_email: user?.email || details.guestEmail || undefined,
+          metadata: {
+            type: scheduledTime ? 'cart_with_install' : 'cart_purchase',
+            booking_id: booking.id,
+            items_count: String(cartItems.length),
+            cart_items: JSON.stringify(cartItems).slice(0, 500),
+            product_summary: priced.summary.join(', ').slice(0, 500),
+            shipping_fee: String(shipping),
+            tax_amount: String(taxAmount),
+            tax_calculation_id: taxResult.tax.calculationId,
+            retail_delivery_fee: String(taxResult.tax.retailDeliveryFee),
+            shipping_service: shippingService || '',
+            shipping_address: shippingAddress || '',
+            booking_amount: String(total),
+            guest_email: details.guestEmail || '',
+            guest_name: details.guestName || '',
+            guest_checkout: String(!user),
+            user_id: user?.id || '',
+            service_id: details.serviceId || '',
+            vehicle_id: details.vehicleId || '',
+            address_id: details.addressId || '',
+            booking_date: details.bookingDate || '',
+            scheduled_time: scheduledTime || '',
+            card_on_file_consent: String(Boolean(details.cardOnFileConsent)),
+            card_on_file_policy_version: details.cardOnFilePolicyVersion || CARD_ON_FILE_POLICY_VERSION,
+            customer_legal_name: details.customerLegalName || '',
+            customer_preferred_name: details.customerPreferredName || '',
+            address_type: details.addressType || '',
+            business_install_authorized: String(Boolean(details.businessAuthorized)),
+            tech_contact_phone: details.techContactPhone || '',
+          },
+        });
+
+        return NextResponse.json({
+          clientSecret: paymentIntent.client_secret,
+          paymentIntentId: paymentIntent.id,
+          bookingId: booking.id,
+          amount: total,
+          subtotal: priced.subtotal,
+          shippingFee: shipping,
+          totalAmount: total,
+        });
+      } catch (err) {
+        console.error('Failed to create payment intent:', err);
+        const message = err instanceof Error ? err.message : 'Failed to initialize payment';
+        return failAndCleanup(booking.id, message);
+      }
+    }
+
+    if (body.amount) {
+      return NextResponse.json(
+        { error: 'Direct amount not allowed. Provide cartItems or bookingId.' },
+        { status: 400 }
+      );
+    }
+
+    return NextResponse.json({ error: 'Booking ID or cart items required' }, { status: 400 });
+  } catch (err: unknown) {
+    console.error('Payment Intent Error:', err);
+    const message = err instanceof Error ? err.message : 'Internal server error';
+    return NextResponse.json({ error: message }, { status: 500 });
+  }
+}

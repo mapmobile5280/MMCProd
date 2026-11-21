@@ -1,0 +1,331 @@
+/* Updated: 1769354336726 */
+/* Updated: 1769293118271 */
+/* Updated: 1767428807647 */
+@import "tailwindcss";
+@import "tw-animate-css";
+
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+  --color-ring: var(--ring);
+  --color-input: var(--input);
+  --color-border: var(--border);
+  --color-destructive: var(--destructive);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-accent: var(--accent);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-muted: var(--muted);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-secondary: var(--secondary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary: var(--primary);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-popover: var(--popover);
+  --color-card-foreground: var(--card-foreground);
+  --color-card: var(--card);
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+}
+
+    :root {
+      --radius: 0.5rem;
+      --background: oklch(0.98 0 0);
+      --foreground: oklch(0.22 0.015 220);
+      --card: oklch(1 0 0);
+      --card-foreground: oklch(0.22 0.015 220);
+      --popover: oklch(1 0 0);
+      --popover-foreground: oklch(0.22 0.015 220);
+      /* Brand cyan is far too light to read on white, so light mode uses the
+         darker teal end of the same gradient for text, icons and buttons. */
+      --primary: #086b7c;
+      --primary-foreground: oklch(0.98 0 0);
+      --secondary: oklch(0.95 0 0);
+      --secondary-foreground: oklch(0.22 0.015 220);
+      --muted: oklch(0.95 0 0);
+      --muted-foreground: oklch(0.46 0.015 220);
+    --accent: #ffffff;
+    --accent-foreground: oklch(0.12 0.03 190);
+    --destructive: oklch(0.6 0.2 25);
+    --border: oklch(0.9 0 0);
+    --input: oklch(0.9 0 0);
+    --ring: #50ceeb;
+  }
+  
+  .dark {
+    --background: oklch(0.12 0.03 190);
+    --foreground: #50ceeb;
+    --card: oklch(0.14 0.04 190);
+    --card-foreground: #50ceeb;
+    --popover: oklch(0.14 0.04 190);
+    --popover-foreground: #50ceeb;
+    --primary: #50ceeb;
+    --primary-foreground: oklch(0.12 0.03 190);
+    --secondary: oklch(0.16 0.05 190);
+    --secondary-foreground: #50ceeb;
+    --muted: oklch(0.16 0.05 190);
+    --muted-foreground: #50ceeb;
+    --accent: #ffffff;
+    --accent-foreground: oklch(0.12 0.03 190);
+      --destructive: oklch(0.4 0.2 25);
+      --border: oklch(0.2 0.06 190);
+      --input: oklch(0.2 0.06 190);
+      --ring: #50ceeb;
+    }
+
+
+@layer base {
+  * {
+    @apply border-border;
+    scrollbar-width: none !important;
+    -ms-overflow-style: none !important;
+  }
+  
+  *::-webkit-scrollbar {
+    display: none !important;
+    width: 0 !important;
+    height: 0 !important;
+  }
+  
+  html, body {
+    scrollbar-width: none !important;
+    -ms-overflow-style: none !important;
+    overflow-y: auto; /* Allow scrolling but hide bar */
+  }
+
+  html::-webkit-scrollbar, body::-webkit-scrollbar {
+    display: none !important;
+  }
+  
+  html {
+    overflow-x: hidden;
+    scroll-behavior: smooth;
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+  }
+  
+  body {
+    @apply bg-background text-foreground;
+    font-feature-settings: "rlig" 1, "calt" 1;
+    overflow-x: hidden;
+    max-width: 100vw;
+  }
+
+  h1, h2, h3 {
+    color: #ffffff;
+    text-wrap: balance;
+  }
+
+  p {
+    text-wrap: pretty;
+  }
+
+  /* The dark theme uses white headings over deep teal; in light mode that is
+     invisible on white, so headings follow the dark foreground instead. */
+  .light h1,
+  .light h2,
+  .light h3 {
+    color: oklch(0.18 0.015 220);
+  }
+}
+
+/* The dark theme's low alpha text steps are unreadable on a white page. */
+.light .text-foreground\/30,
+.light .text-foreground\/40 {
+  color: oklch(0.42 0.015 220);
+}
+
+.light .text-foreground\/50,
+.light .text-foreground\/60 {
+  color: oklch(0.36 0.015 220);
+}
+
+/* Hard-coded brand cyan text needs the same treatment as --primary. */
+.light .text-\[\#50ceeb\],
+.light .text-\[\#49c5d0\] {
+  color: #0b7c8d;
+}
+
+/* Faded brand text (text-primary/40 and friends) drops below readable contrast
+   on white, so light mode uses the solid brand colour instead. */
+.light .text-primary\/20,
+.light .text-primary\/30,
+.light .text-primary\/40,
+.light .text-primary\/50,
+.light .text-primary\/60,
+.light .text-primary\/70,
+.light .text-primary\/80 {
+  color: var(--primary);
+}
+
+/* Dark-theme white overlays disappear on a white page. In light mode, turn
+   those same subtle fills and borders into soft slate tints so cards, inputs
+   and dividers remain visible without changing the layout. */
+.light .bg-white\/5,
+.light .bg-white\/\[0\.03\] {
+  background-color: rgb(15 23 42 / 0.04);
+}
+
+.light .bg-white\/10 {
+  background-color: rgb(15 23 42 / 0.07);
+}
+
+.light .border-white\/5 {
+  border-color: rgb(15 23 42 / 0.08);
+}
+
+.light .border-white\/10 {
+  border-color: rgb(15 23 42 / 0.12);
+}
+
+.light .hover\:bg-white\/5:hover,
+.light .hover\:bg-white\/10:hover {
+  background-color: rgb(15 23 42 / 0.08);
+}
+
+.light .hover\:border-white\/20:hover,
+.light .hover\:border-white\/30:hover {
+  border-color: rgb(15 23 42 / 0.24);
+}
+
+/* Pale status colours used on tinted panels are unreadable on light tints. */
+.light .bg-amber-500\/5 .text-amber-400,
+.light .bg-amber-500\/10 .text-amber-400,
+.light .bg-amber-500\/10 .text-amber-500,
+.light .bg-amber-500\/5 .text-amber-500 {
+  color: #8a5600;
+}
+
+.light .bg-amber-500\/5 .text-amber-400\/80,
+.light .bg-amber-500\/10 .text-amber-400\/80 {
+  color: #8a5600;
+}
+
+.light .text-red-400,
+.light .text-red-500 {
+  color: #b42318;
+}
+
+/* Badges on a translucent brand tint need a deeper teal to stay legible. */
+.light .bg-primary\/10.text-primary,
+.light .bg-primary\/20.text-primary,
+.light .bg-primary\/10 .text-primary,
+.light .bg-primary\/20 .text-primary {
+  color: #05545f;
+}
+
+.glass-card {
+  @apply bg-white/5 backdrop-blur-md border border-white/10;
+}
+
+.light .glass-card {
+  @apply bg-black/5 backdrop-blur-md border border-black/10;
+}
+
+/* Inputs and select triggers stay dark-tinted by default, which washes out
+   typed text in light mode. */
+.light input,
+.light textarea,
+.light select {
+  color: oklch(0.2 0.015 220);
+}
+
+.light input::placeholder,
+.light textarea::placeholder {
+  color: oklch(0.5 0.015 220);
+}
+
+  .blue-gradient {
+    background: linear-gradient(135deg, #50ceeb 0%, #008ba3 100%);
+  }
+  
+  .dark .blue-gradient {
+    background: linear-gradient(135deg, #50ceeb 0%, #008ba3 100%);
+  }
+
+.orange-gradient {
+  background: linear-gradient(135deg, #ffffff 0%, #e0e0e0 100%);
+}
+
+.text-gold {
+  color: oklch(0.86 0.17 88.5);
+}
+
+.custom-scrollbar::-webkit-scrollbar {
+  display: block !important;
+  width: 6px;
+  height: 6px;
+}
+
+.custom-scrollbar::-webkit-scrollbar-track {
+  background: rgba(255, 255, 255, 0.05);
+  border-radius: 3px;
+}
+
+.custom-scrollbar::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.2);
+  border-radius: 3px;
+}
+
+.custom-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.3);
+}
+
+.custom-scrollbar {
+  scrollbar-width: thin !important;
+  scrollbar-color: rgba(255, 255, 255, 0.2) rgba(255, 255, 255, 0.05);
+}
+
+.light .custom-scrollbar::-webkit-scrollbar-track {
+  background: rgba(0, 0, 0, 0.05);
+}
+
+.light .custom-scrollbar::-webkit-scrollbar-thumb {
+  background: rgba(0, 0, 0, 0.2);
+}
+
+.light .custom-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: rgba(0, 0, 0, 0.3);
+}
+
+.light .custom-scrollbar {
+  scrollbar-color: rgba(0, 0, 0, 0.2) rgba(0, 0, 0, 0.05);
+}
+
+/* Mapbox Popup Styles */
+.mapboxgl-popup {
+  z-index: 100;
+}
+
+.mapboxgl-popup-content {
+  background: transparent !important;
+  border: none !important;
+  padding: 0 !important;
+  box-shadow: none !important;
+  color: white !important;
+}
+
+.mapboxgl-popup-tip {
+  display: none !important;
+}
+
+.mapboxgl-popup-close-button {
+  color: rgba(255, 255, 255, 0.4) !important;
+  padding: 8px 12px !important;
+  font-size: 20px !important;
+  right: 12px !important;
+  top: 12px !important;
+  z-index: 10;
+  border-radius: 12px !important;
+  transition: all 0.2s ease !important;
+}
+
+.mapboxgl-popup-close-button:hover {
+  background: rgba(255, 255, 255, 0.1) !important;
+  color: white !important;
+}

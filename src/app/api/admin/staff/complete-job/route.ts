@@ -1,0 +1,116 @@
+import { NextResponse } from "next/server";
+import { requireStaff } from "@/lib/api-auth";
+import { supabaseAdmin } from "@/lib/supabase-admin";
+import { logAudit } from "@/lib/audit-logger";
+
+export async function POST(req: Request) {
+  const auth = await requireStaff(req);
+  if ("response" in auth) return auth.response;
+
+  try {
+    const { 
+      bookingId, 
+      techId, 
+      vehicleYear, 
+      vehicleMake, 
+      vehicleModel, 
+      installType 
+    } = await req.json();
+
+    if (!bookingId || !techId) {
+      return NextResponse.json({ error: "Missing required fields" }, { status: 400 });
+    }
+
+    if (auth.session.role !== "admin" && techId !== auth.session.userId) {
+      return NextResponse.json(
+        { error: "You can only complete your own jobs." },
+        { status: 403 }
+      );
+    }
+
+    // 1. Get the booking to find start_time and opt_in_at
+    const { data: bookingData, error: fetchError } = await supabaseAdmin
+      .from("bookings")
+      .select("*")
+      .eq("id", bookingId)
+      .single();
+
+    if (fetchError || !bookingData) {
+      return NextResponse.json({ error: "Booking not found" }, { status: 404 });
+    }
+
+    if (bookingData.assigned_tech_id !== techId) {
+      return NextResponse.json(
+        { error: "This job is not assigned to you." },
+        { status: 403 }
+      );
+    }
+
+    const startTime = new Date(bookingData.start_time || bookingData.assigned_at);
+    const completionTime = new Date();
+    const elapsedTimeMinutes = Math.round((completionTime.getTime() - startTime.getTime()) / 60000);
+
+    // 2. Update booking to completed
+    const { data: booking, error: updateError } = await supabaseAdmin
+      .from("bookings")
+      .update({
+        status: "completed",
+        completion_time: completionTime.toISOString(),
+        elapsed_time: elapsedTimeMinutes,
+        vehicle_year: vehicleYear,
+        vehicle_make: vehicleMake,
+        vehicle_model: vehicleModel,
+        install_type: installType,
+        opt_in_at: null, // Clear grace period if this was the "completing" job
+        metadata: {
+          ...(bookingData.metadata || {}),
+          job_phase: 'completed',
+          completed_at: completionTime.toISOString(),
+        },
+        updated_at: new Date().toISOString()
+      })
+      .eq("id", bookingId)
+      .select()
+      .single();
+
+    if (updateError) throw updateError;
+
+    // 3. Update Technician Status
+    // Check if tech has any other active jobs
+    const { count } = await supabaseAdmin
+      .from("bookings")
+      .select("*", { count: 'exact', head: true })
+      .eq("assigned_tech_id", techId)
+      .in("status", ["confirmed", "in_progress"]);
+
+    const newStatus = count && count > 0 ? 'deployed' : 'available';
+    
+    await supabaseAdmin
+      .from("profiles")
+      .update({ tech_status: newStatus })
+      .eq("id", techId);
+
+    // 4. Log audit
+    await logAudit({
+      client: supabaseAdmin,
+      action: "COMPLETE_JOB",
+      entityType: "booking",
+      entityId: bookingId,
+      metadata: {
+        tech_id: techId,
+        completion_time: completionTime.toISOString(),
+        elapsed_time: elapsedTimeMinutes,
+        year: vehicleYear,
+        make: vehicleMake,
+        model: vehicleModel,
+        install_type: installType,
+        new_tech_status: newStatus
+      }
+    });
+
+    return NextResponse.json({ success: true, booking, tech_status: newStatus });
+  } catch (error: any) {
+    console.error("Complete Job Error:", error);
+    return NextResponse.json({ error: error.message }, { status: 500 });
+  }
+}

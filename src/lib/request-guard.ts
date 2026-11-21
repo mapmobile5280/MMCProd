@@ -1,0 +1,86 @@
+/**
+ * Cheap guards for the public (unauthenticated) API routes.
+ *
+ * Both helpers are deliberately dependency-free so they run on the worker
+ * runtime without touching the database.
+ */
+
+/** Best-effort caller identity for rate limiting. */
+export function callerKey(request: Request): string {
+  const headers = request.headers;
+  return (
+    headers.get("cf-connecting-ip") ||
+    headers.get("x-real-ip") ||
+    headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
+    "unknown"
+  );
+}
+
+const buckets = new Map<string, number[]>();
+
+export interface RateLimitResult {
+  ok: boolean;
+  retryAfter: number;
+  remaining: number;
+}
+
+/**
+ * Sliding-window limiter. The counters live in worker memory, so the window is
+ * per isolate: it stops a single abusive client hammering one route, but it is
+ * not a global quota. Pair it with a Cloudflare rate-limit rule for hard caps.
+ */
+export function rateLimit(key: string, limit: number, windowMs: number): RateLimitResult {
+  const now = Date.now();
+  const cutoff = now - windowMs;
+  const hits = (buckets.get(key) ?? []).filter((stamp) => stamp > cutoff);
+
+  if (hits.length >= limit) {
+    const retryAfter = Math.max(1, Math.ceil((hits[0] + windowMs - now) / 1000));
+    buckets.set(key, hits);
+    return { ok: false, retryAfter, remaining: 0 };
+  }
+
+  hits.push(now);
+  buckets.set(key, hits);
+
+  // Keep the map from growing without bound on a long-lived isolate.
+  if (buckets.size > 5000) {
+    for (const [bucketKey, stamps] of buckets) {
+      if (!stamps.some((stamp) => stamp > cutoff)) buckets.delete(bucketKey);
+    }
+  }
+
+  return { ok: true, retryAfter: 0, remaining: limit - hits.length };
+}
+
+function normaliseHost(value: string): string {
+  try {
+    return new URL(value).host.toLowerCase();
+  } catch {
+    return value.trim().toLowerCase();
+  }
+}
+
+/**
+ * Rejects cross-site callers. Browsers always send Origin on a cross-origin
+ * fetch, so this stops another site from scripting these endpoints; direct
+ * scripted calls with no Origin are left to the rate limiter.
+ */
+export function isSameOrigin(request: Request): boolean {
+  const origin = request.headers.get("origin");
+  const requestHost = normaliseHost(request.url);
+  const siteHost = process.env.NEXT_PUBLIC_SITE_URL
+    ? normaliseHost(process.env.NEXT_PUBLIC_SITE_URL)
+    : null;
+
+  if (origin) {
+    if (origin === "null") return false;
+    const originHost = normaliseHost(origin);
+    return originHost === requestHost || (siteHost !== null && originHost === siteHost);
+  }
+
+  const fetchSite = request.headers.get("sec-fetch-site");
+  if (fetchSite && fetchSite !== "same-origin" && fetchSite !== "none") return false;
+
+  return true;
+}

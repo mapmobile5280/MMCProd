@@ -1,0 +1,148 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { createClient } from '@supabase/supabase-js';
+import { getUpsRates, isUpsConfigured, type UpsRate } from '@/lib/ups';
+
+export const runtime = 'nodejs';
+
+const supabase = createClient(
+  process.env.NEXT_PUBLIC_SUPABASE_URL!,
+  process.env.SUPABASE_SERVICE_ROLE_KEY!
+);
+
+const DEFAULT_WEIGHT_LBS = 2.5;
+const MAX_PACKAGE_WEIGHT_LBS = 50;
+
+const rateCache = new Map<string, { expiresAt: number; rates: UpsRate[] }>();
+const RATE_CACHE_TTL_MS = 10 * 60 * 1000;
+
+type ItemInput = { id: string; quantity?: number };
+
+function round2(value: number) {
+  return Math.round(value * 100) / 100;
+}
+
+function isUsZip(zip: string) {
+  return /^\d{5}(-\d{4})?$/.test(zip);
+}
+
+async function fallbackRate(options: {
+  totalWeight: number;
+  residential: boolean;
+  state: string;
+}): Promise<UpsRate> {
+  const { data: rates } = await supabase
+    .from('shipping_rates')
+    .select('*')
+    .eq('active', true)
+    .limit(1)
+    .maybeSingle();
+
+  const row = (rates || {}) as Record<string, number | null>;
+
+  let fee = Number(row.base_fee ?? 15);
+  if (options.residential) fee += Number(row.residential_surcharge ?? 6.5);
+  fee += options.totalWeight * Number(row.per_lb_rate ?? 0.85);
+  if (options.state === 'CO') fee += Number(row.co_retail_delivery_fee ?? 0.28);
+
+  return {
+    code: 'standard',
+    name: 'Standard Shipping',
+    amount: round2(Math.max(0, fee)),
+    currency: 'USD',
+    transitDays: null,
+  };
+}
+
+export async function POST(request: NextRequest) {
+  try {
+    const body = await request.json();
+    const items: ItemInput[] = Array.isArray(body.items) ? body.items : [];
+    const address = body.address || {};
+
+    const state = String(address.state || '').trim().toUpperCase();
+    const zip = String(address.zip_code || address.zip || '').trim();
+    const residential = body.residential !== false;
+
+    if (!state || state.length !== 2) {
+      return NextResponse.json({ error: 'A valid state is required for shipping rates' }, { status: 400 });
+    }
+
+    if (!isUsZip(zip)) {
+      return NextResponse.json({ error: 'A valid ZIP code is required for shipping rates' }, { status: 400 });
+    }
+
+    if (items.length === 0) {
+      return NextResponse.json({ rates: [], source: 'fallback' });
+    }
+
+    const productIds = Array.from(new Set(items.map((item) => item.id).filter(Boolean)));
+    const { data: products, error: productsError } = await supabase
+      .from('products')
+      .select('id, weight_lbs')
+      .in('id', productIds);
+
+    if (productsError) {
+      console.error('Shipping rates: product lookup failed', productsError);
+      return NextResponse.json({ error: 'Failed to load product weights' }, { status: 500 });
+    }
+
+    let totalWeight = 0;
+    const packages: { weightLbs: number }[] = [];
+
+    for (const item of items) {
+      const quantity = Math.max(1, Math.floor(Number(item.quantity) || 1));
+      const product = products?.find((row) => row.id === item.id);
+      const unitWeight = Number(product?.weight_lbs) > 0
+        ? Number(product?.weight_lbs)
+        : DEFAULT_WEIGHT_LBS;
+
+      for (let unit = 0; unit < quantity; unit += 1) {
+        totalWeight += unitWeight;
+        packages.push({ weightLbs: Math.min(unitWeight, MAX_PACKAGE_WEIGHT_LBS) });
+      }
+    }
+
+    if (totalWeight <= 0) {
+      totalWeight = DEFAULT_WEIGHT_LBS;
+      packages.push({ weightLbs: DEFAULT_WEIGHT_LBS });
+    }
+
+    let warning: string | undefined;
+
+    if (isUpsConfigured()) {
+      const cacheKey = `${zip}|${state}|${residential ? 'res' : 'com'}|${packages
+        .map((pkg) => pkg.weightLbs.toFixed(2))
+        .join(',')}`;
+
+      const cached = rateCache.get(cacheKey);
+      if (cached && cached.expiresAt > Date.now()) {
+        return NextResponse.json({ rates: cached.rates, source: 'ups' });
+      }
+
+      try {
+        const rates = await getUpsRates({
+          to: {
+            street: address.street,
+            city: address.city,
+            state,
+            zip,
+            residential,
+          },
+          packages,
+        });
+
+        rateCache.set(cacheKey, { expiresAt: Date.now() + RATE_CACHE_TTL_MS, rates });
+        return NextResponse.json({ rates, source: 'ups' });
+      } catch (error) {
+        console.error('UPS rate lookup failed:', error);
+        warning = 'Live UPS rates are unavailable right now — standard shipping has been applied.';
+      }
+    }
+
+    const rate = await fallbackRate({ totalWeight, residential, state });
+    return NextResponse.json({ rates: [rate], source: 'fallback', warning });
+  } catch (error) {
+    console.error('Shipping rate error:', error);
+    return NextResponse.json({ error: 'Failed to quote shipping' }, { status: 500 });
+  }
+}

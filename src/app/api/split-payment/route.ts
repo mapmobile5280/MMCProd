@@ -1,0 +1,227 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { stripe } from '@/lib/stripe';
+import { createClient } from '@supabase/supabase-js';
+import { fetchBookingWithRelations } from '@/lib/booking-relations';
+import { billablePaidAmount, round2, type LedgerRow } from '@/lib/payment-plans';
+import { callerKey, isSameOrigin } from '@/lib/request-guard';
+import { checkRateLimit } from '@/lib/rate-limit';
+import { isFreshBooking, isLegacyBooking, verifyBookingToken } from '@/lib/booking-access';
+import { getServerUser } from '@/lib/supabase-server';
+
+const WINDOW_MS = 60_000;
+const MAX_PER_WINDOW = 20;
+
+/**
+ * Booking access is the owner's session or a signed token from the booking
+ * link. Bookings created before tokenised links keep working without one.
+ */
+async function canAccessBooking(
+  booking: Record<string, any>,
+  token: string | null
+): Promise<boolean> {
+  if (!booking?.id) return false;
+  if (await verifyBookingToken(String(booking.id), token)) return true;
+
+  if (booking.user_id) {
+    const user = await getServerUser();
+    if (user && user.id === booking.user_id) return true;
+  }
+
+  // Freshly created bookings: the customer is still on the checkout page the
+  // booking flow redirected to, before any link with a token exists.
+  return isFreshBooking(booking.created_at) || isLegacyBooking(booking.created_at);
+}
+
+/** Shared gate for both handlers: same-site callers only, throttled per IP. */
+async function guard(request: NextRequest): Promise<NextResponse | null> {
+  if (!isSameOrigin(request)) {
+    return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+  }
+  const limit = await checkRateLimit(`split-payment:${callerKey(request)}`, MAX_PER_WINDOW, WINDOW_MS);
+  if (!limit.ok) {
+    return NextResponse.json(
+      { error: 'Too many requests. Please wait a moment and try again.' },
+      { status: 429, headers: { 'Retry-After': String(limit.retryAfter) } }
+    );
+  }
+  return null;
+}
+
+const supabase = createClient(
+  process.env.NEXT_PUBLIC_SUPABASE_URL!,
+  process.env.SUPABASE_SERVICE_ROLE_KEY!
+);
+
+const MIN_CHARGE_CENTS = 50;
+
+export async function POST(request: NextRequest) {
+  const blocked = await guard(request);
+  if (blocked) return blocked;
+
+  try {
+    if (!stripe) {
+      return NextResponse.json({ error: 'Stripe is not configured.' }, { status: 503 });
+    }
+
+    const body = await request.json();
+    const { bookingId, amount, paymentNumber } = body || {};
+    const token =
+      (typeof body?.token === 'string' && body.token) ||
+      request.headers.get('x-booking-token');
+
+    if (!bookingId || !amount) {
+      return NextResponse.json({ error: 'Booking ID and amount required' }, { status: 400 });
+    }
+
+    const amountCents = Math.round(Number(amount) * 100);
+    if (!Number.isFinite(amountCents) || amountCents < MIN_CHARGE_CENTS) {
+      return NextResponse.json({ error: 'Minimum payment amount is $0.50' }, { status: 400 });
+    }
+
+    const { booking } = await fetchBookingWithRelations(supabase, bookingId);
+
+    if (!booking) {
+      return NextResponse.json({ error: 'Booking not found' }, { status: 404 });
+    }
+
+    if (!(await canAccessBooking(booking, token))) {
+      return NextResponse.json(
+        { error: 'This payment link is missing its access token.' },
+        { status: 403 }
+      );
+    }
+
+    const { data: ledger, error: ledgerError } = await supabase
+      .from('booking_payments')
+      .select('amount, payment_type')
+      .eq('booking_id', bookingId)
+      .eq('status', 'succeeded');
+
+    if (ledgerError) {
+      console.error('Failed to read payment ledger:', ledgerError);
+      return NextResponse.json({ error: 'Failed to read the payment ledger' }, { status: 500 });
+    }
+
+    const totalAmount = round2(Number(booking.total_amount) || 0);
+    const paidAmount = round2(
+      Math.min(totalAmount, billablePaidAmount(ledger as LedgerRow[]))
+    );
+    const remainingCents = Math.max(0, Math.round((totalAmount - paidAmount) * 100));
+
+    if (remainingCents < MIN_CHARGE_CENTS) {
+      return NextResponse.json({ error: 'Booking already fully paid' }, { status: 400 });
+    }
+
+    // Any number of partial payments is allowed, but the balance is a hard cap:
+    // a payment can never take the booking past its total.
+    if (amountCents > remainingCents) {
+      return NextResponse.json(
+        {
+          error: `Payments cannot exceed the remaining balance of $${(remainingCents / 100).toFixed(2)}`,
+          remainingAmount: remainingCents / 100,
+        },
+        { status: 400 }
+      );
+    }
+
+    const paymentAmount = amountCents / 100;
+    const remainingAfterThis = round2((remainingCents - amountCents) / 100);
+
+    const paymentIntent = await stripe.paymentIntents.create({
+      amount: amountCents,
+      currency: 'usd',
+      automatic_payment_methods: { enabled: true },
+      receipt_email: booking.customer_email || undefined,
+      metadata: {
+        type: 'split_payment',
+        booking_id: bookingId,
+        payment_number: String(paymentNumber || 1),
+        service_name: booking.service?.name || 'Service',
+        total_booking_amount: String(totalAmount),
+        booking_amount: String(paymentAmount),
+        remaining_after_this: String(remainingAfterThis),
+      },
+    });
+
+    return NextResponse.json({
+      clientSecret: paymentIntent.client_secret,
+      paymentIntentId: paymentIntent.id,
+      amount: paymentAmount,
+      totalAmount,
+      paidAmount,
+      remainingAmount: remainingCents / 100,
+      remainingAfterThis,
+      serviceName: booking.service?.name || 'Service',
+    });
+  } catch (err: unknown) {
+    console.error('Split Payment Intent Error:', err);
+    const message = err instanceof Error ? err.message : 'Internal server error';
+    return NextResponse.json({ error: message }, { status: 500 });
+  }
+}
+
+export async function GET(request: NextRequest) {
+  const blocked = await guard(request);
+  if (blocked) return blocked;
+
+  try {
+    const { searchParams } = new URL(request.url);
+    const bookingId = searchParams.get('bookingId');
+    const token = searchParams.get('token') || request.headers.get('x-booking-token');
+
+    if (!bookingId) {
+      return NextResponse.json({ error: 'Booking ID required' }, { status: 400 });
+    }
+
+    const { booking } = await fetchBookingWithRelations(supabase, bookingId);
+
+    if (!booking) {
+      return NextResponse.json({ error: 'Booking not found' }, { status: 404 });
+    }
+
+    if (!(await canAccessBooking(booking, token))) {
+      return NextResponse.json(
+        { error: 'This payment link is missing its access token.' },
+        { status: 403 }
+      );
+    }
+
+    const { data: payments, error: paymentsError } = await supabase
+      .from('booking_payments')
+      .select('*')
+      .eq('booking_id', bookingId)
+      .order('created_at', { ascending: true });
+
+    if (paymentsError) {
+      console.error('Error fetching payments:', paymentsError);
+    }
+
+    const totalAmount = round2(Number(booking.total_amount) || 0);
+    const paidAmount = round2(
+      Math.min(
+        totalAmount,
+        billablePaidAmount(
+          (payments || []).filter((row) => row.status === 'succeeded') as LedgerRow[]
+        )
+      )
+    );
+
+    const service = Array.isArray(booking.service) ? booking.service[0] : booking.service;
+
+    return NextResponse.json({
+      booking: {
+        id: booking.id,
+        totalAmount,
+        paidAmount,
+        remainingAmount: Math.max(0, round2(totalAmount - paidAmount)),
+        paymentStatus: booking.payment_status,
+        paymentMethod: booking.payment_method,
+        serviceName: service?.name || 'Service',
+      },
+      payments: payments || [],
+    });
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : 'Internal server error';
+    return NextResponse.json({ error: message }, { status: 500 });
+  }
+}

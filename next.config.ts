@@ -1,0 +1,69 @@
+import type { NextConfig } from "next";
+
+// Freebuff previews run the site inside a cross-origin iframe, so the frame
+// allowlist names those hosts instead of blocking framing outright.
+const FRAME_ANCESTORS = [
+  "'self'",
+  "https://*.freebuff.page",
+  "https://*.freebuff.ai",
+  "https://*.freebuff.com",
+].join(" ");
+
+const SECURITY_HEADERS = [
+  // Enforced today: framing and base/object. The stricter policy below is
+  // report-only until its violations are clean, so it cannot break Mapbox,
+  // Stripe or Next's inline bootstrapping while we tune it.
+  { key: "Content-Security-Policy", value: `frame-ancestors ${FRAME_ANCESTORS}; object-src 'none'; base-uri 'self'` },
+  {
+    key: "Content-Security-Policy-Report-Only",
+    value: [
+      "default-src 'self'",
+      "script-src 'self' 'unsafe-inline' 'unsafe-eval' https:",
+      "style-src 'self' 'unsafe-inline' https:",
+      "img-src 'self' data: blob: https:",
+      "font-src 'self' data: https:",
+      "connect-src 'self' https: wss:",
+      "frame-src 'self' https:",
+      "form-action 'self'",
+      "base-uri 'self'",
+      "object-src 'none'",
+    ].join("; "),
+  },
+  { key: "X-Content-Type-Options", value: "nosniff" },
+  { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+  { key: "Strict-Transport-Security", value: "max-age=31536000; includeSubDomains" },
+  { key: "Permissions-Policy", value: "camera=(self), microphone=(self), geolocation=(self), payment=(self)" },
+];
+
+const nextConfig: NextConfig = {
+  poweredByHeader: false,
+  async headers() {
+    return [{ source: "/:path*", headers: SECURITY_HEADERS }];
+  },
+  images: {
+    // Catalog photos live on manufacturer and retailer CDNs. The hosted worker's
+    // image optimizer answers 404 for them, so the browser loads the URLs direct.
+    unoptimized: true,
+    remotePatterns: [
+      {
+        protocol: 'https',
+        hostname: '**',
+      },
+      {
+        protocol: 'http',
+        hostname: '**',
+      },
+    ],
+  },
+  typescript: {
+    ignoreBuildErrors: false,
+  },
+  // Dev-only: allow the per-session preview hostname without hardcoding it here.
+  allowedDevOrigins: (process.env.ALLOWED_DEV_ORIGINS ?? "")
+    .split(",")
+    .map((o) => o.trim())
+    .filter(Boolean),
+}
+
+export default nextConfig;
+// Orchids restart: 1769509511377

@@ -1,0 +1,20 @@
+# Local env files never belong in an upload; Vercel gets these as project env vars.
+.env
+.env.*
+!.env.example
+
+# Build output and tool caches are rebuilt by Vercel.
+.next
+node_modules
+*.tsbuildinfo
+
+# Freebuff Sites build artifacts (OpenNext worker + Wrangler config).
+freebuff-sites-build
+freebuff.wrangler.jsonc
+freebuff.open-next.config.ts
+
+# Local-only data and scratch files.
+backups
+artifacts
+tests
+scripts/sql

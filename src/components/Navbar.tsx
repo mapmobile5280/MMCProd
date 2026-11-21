@@ -1,0 +1,191 @@
+"use client";
+
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { Button } from "@/components/ui/button";
+import { motion } from "framer-motion";
+import { Radio, Menu, X, User, ShoppingCart } from "lucide-react";
+import { useState, useEffect } from "react";
+import Image from "next/image";
+import { supabase } from "@/lib/supabase";
+import { CartDrawer } from "./CartDrawer";
+import { ThemeToggle } from "./ThemeToggle";
+
+export function Navbar() {
+  const pathname = usePathname();
+  const [isOpen, setIsOpen] = useState(false);
+  const [user, setUser] = useState<any>(null);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    async function getInitialSession() {
+      const { data: { session } } = await supabase.auth.getSession();
+      if (session?.user) {
+        const { data: profile } = await supabase
+          .from("profiles")
+          .select("first_name, last_name, full_name, role")
+          .eq("id", session.user.id)
+          .single();
+        setUser({ ...session.user, profile });
+      } else {
+        setUser(null);
+      }
+      setLoading(false);
+    }
+
+    getInitialSession();
+
+    const { data: { subscription } } = supabase.auth.onAuthStateChange(async (_event, session) => {
+      if (session?.user) {
+        const { data: profile } = await supabase
+          .from("profiles")
+          .select("first_name, last_name, full_name, role")
+          .eq("id", session.user.id)
+          .single();
+        setUser({ ...session.user, profile });
+      } else {
+        setUser(null);
+      }
+      setLoading(false);
+    });
+
+    return () => subscription.unsubscribe();
+  }, []);
+
+  const navLinks = [
+    { name: "Home", href: "/" },
+    { name: "Installations", href: "/installations" },
+    { name: "Products", href: "/products" },
+    { name: "About", href: "/about" },
+    { name: "Contact", href: "/contact" },
+  ];
+
+    if (user?.profile?.role === "admin" || user?.profile?.role === "technician") {
+      navLinks.push({ name: "Tech Portal", href: "/technician" });
+    }
+
+    if (user?.profile?.role === "admin") {
+      navLinks.push({ name: "Admin", href: "/admin" });
+    }
+
+
+  return (
+    <nav className="fixed top-0 z-50 w-full border-b border-foreground/10 bg-background/80 backdrop-blur-lg">
+      <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+        <div className="flex h-16 items-center justify-between lg:h-20 xl:h-[6.5rem]">
+              <Link href="/" className="flex items-center gap-2 h-12 w-32 lg:h-16 lg:w-44 xl:h-24 xl:w-48 relative shrink-0">
+                <Image 
+                  src="https://slelguoygbfzlpylpxfs.supabase.co/storage/v1/render/image/public/project-uploads/b6d040d1-fad3-40b6-acb5-529a409fa8e6/PENUP_20260106_122704-resized-1767728177530.webp?width=400&height=200&resize=contain" 
+                  alt="MAPmobile"
+                  fill
+                  className="object-contain"
+                />
+              </Link>
+
+          {/* Desktop Links */}
+          <div className="hidden xl:block">
+            <div className="ml-4 flex items-baseline space-x-4 xl:space-x-2">
+              {navLinks.map((link) => (
+                  <Link
+                    key={link.name}
+                    href={link.href}
+                    className={`text-xs font-bold uppercase tracking-wider whitespace-nowrap transition-colors hover:text-[#49c5d0] ${
+                      pathname === link.href ? "text-[#49c5d0]" : "text-foreground/70"
+                    }`}
+                  >
+                  {link.name}
+                </Link>
+              ))}
+            </div>
+          </div>
+
+<div className="flex items-center gap-2 xl:gap-3">
+                  <div className="flex items-center gap-2 group">
+                    <ThemeToggle />
+                  </div>
+                  <CartDrawer />
+                  <div className="hidden xl:flex items-center gap-4">
+                    {!loading && (
+                      user ? (
+                        <Button asChild variant="ghost" className="rounded-2xl border border-foreground/10 bg-foreground/5 hover:bg-foreground/10 h-10 px-4 gap-3 group">
+                          <Link href="/dashboard" title="Go to Dashboard">
+                            <div className="flex items-center gap-2">
+                              <div className="flex h-7 w-7 items-center justify-center rounded-lg blue-gradient text-[10px] font-black uppercase italic text-white shadow-lg shadow-primary/20 transition-transform group-hover:scale-110">
+                                {user.profile?.first_name?.[0] || user.profile?.full_name?.[0] || user.email?.[0] || <User className="h-4 w-4" />}
+                              </div>
+                              <span className="max-w-[6.5rem] truncate text-[10px] font-black uppercase tracking-widest text-foreground/70 group-hover:text-primary transition-colors">
+                                {user.profile?.first_name || user.profile?.full_name || 'My Account'}
+                              </span>
+                            </div>
+                          </Link>
+                        </Button>
+                      ) : (
+                        <Button asChild variant="ghost" size="sm" className="font-bold">
+                          <Link href="/login">Login</Link>
+                        </Button>
+                      )
+                    )}
+                    <Button asChild size="sm" className="blue-gradient text-white border-none font-bold px-4">
+                      <Link href="/book">Book Now</Link>
+                    </Button>
+                  </div>
+
+
+            {/* Mobile menu button */}
+            <div className="xl:hidden">
+              <Button variant="ghost" size="icon" onClick={() => setIsOpen(!isOpen)}>
+                {isOpen ? <X className="h-6 w-6" /> : <Menu className="h-6 w-6" />}
+              </Button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Mobile Links */}
+      {isOpen && (
+        <motion.div
+          initial={{ opacity: 0, y: -20 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="xl:hidden border-b border-foreground/10 bg-background px-2 pb-3 pt-2 sm:px-3"
+        >
+            {navLinks.map((link) => (
+              <Link
+                key={link.name}
+                href={link.href}
+                onClick={() => setIsOpen(false)}
+                className={`block rounded-md px-3 py-2 text-base font-bold uppercase tracking-widest transition-colors ${
+                  pathname === link.href ? "text-[#49c5d0]" : "text-foreground/70"
+                } hover:bg-foreground/5 hover:text-[#49c5d0]`}
+              >
+                {link.name}
+              </Link>
+            ))}
+                  <div className="mt-4 flex flex-col gap-2 px-3">
+                    <div className="flex items-center justify-center p-3 rounded-xl bg-white/5 border border-white/10 mb-2">
+                      <ThemeToggle />
+                    </div>
+
+                  {!loading && (
+                    user ? (
+                      <Button asChild variant="outline" className="w-full font-bold gap-2">
+                        <Link href="/dashboard" onClick={() => setIsOpen(false)}>
+                          <User className="h-4 w-4 text-primary" />
+                          {user.profile?.first_name || user.profile?.full_name || 'My Account'}
+                        </Link>
+                      </Button>
+                    ) : (
+                      <Button asChild variant="outline" className="w-full font-bold">
+                        <Link href="/login" onClick={() => setIsOpen(false)}>Login</Link>
+                      </Button>
+                    )
+                  )}
+                  <Button asChild className="w-full blue-gradient text-white border-none font-bold">
+                    <Link href="/book" onClick={() => setIsOpen(false)}>Book Now</Link>
+                  </Button>
+                </div>
+
+        </motion.div>
+      )}
+    </nav>
+  );
+}

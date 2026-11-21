@@ -1,0 +1,15 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": "nextjs",
+  "installCommand": "bun install",
+  "buildCommand": "npm run build",
+  "github": {
+    "silent": true
+  },
+  "crons": [
+    {
+      "path": "/api/cron/appointment-reminders",
+      "schedule": "0 15 * * *"
+    }
+  ]
+}
