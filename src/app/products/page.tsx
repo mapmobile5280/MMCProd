@@ -13,7 +13,7 @@ import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { useIsAdmin } from "@/hooks/use-is-admin";
 import { CatalogItemEditor } from "@/components/admin/CatalogItemEditor";
 import { motion, AnimatePresence } from "framer-motion";
-import { ShoppingCart, Search, Filter, Trash2, Plus, Minus, Check, X, ArrowRight, Package, Ship, Truck, Radio, Shield, Zap, Speaker, Music, Box, Camera, Volume2, Lightbulb, Waves, Layers, Settings, Grid, LayoutGrid, List, Columns2, Columns3, Columns4, Award, Car, Info, Pencil } from "lucide-react";
+import { ShoppingCart, Search, Filter, Trash2, Plus, Minus, Check, X, ArrowRight, Package, Ship, Truck, Radio, Shield, Zap, Speaker, Music, Box, Camera, Volume2, Lightbulb, Waves, Layers, Settings, Grid, LayoutGrid, List, Columns2, Columns3, Columns4, Award, Car, Info, Pencil, Heart } from "lucide-react";
 
 export default function ProductsPage() {
   const [products, setProducts] = useState<Product[]>([]);
@@ -51,6 +51,57 @@ export default function ProductsPage() {
   const changeGridColumns = (columns: 2 | 3 | 4) => {
     setGridColumns(columns);
     localStorage.setItem("product_grid_columns", String(columns));
+  };
+
+  const [favoriteIds, setFavoriteIds] = useState<Set<string>>(new Set());
+  const [favoriteUserId, setFavoriteUserId] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+
+    (async () => {
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
+      if (!active) return;
+
+      setFavoriteUserId(user?.id || null);
+      if (!user) return;
+
+      const { data } = await supabase.from("favorites").select("product_id").eq("user_id", user.id);
+      if (!active) return;
+
+      setFavoriteIds(new Set((data || []).map((row: { product_id: string }) => row.product_id)));
+    })();
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const toggleFavorite = async (product: Product) => {
+    if (!favoriteUserId) {
+      window.location.href = "/login?redirect=/products";
+      return;
+    }
+
+    const saved = favoriteIds.has(product.id);
+    const next = new Set(favoriteIds);
+    if (saved) next.delete(product.id);
+    else next.add(product.id);
+    setFavoriteIds(next);
+
+    const { error } = saved
+      ? await supabase.from("favorites").delete().eq("user_id", favoriteUserId).eq("product_id", product.id)
+      : await supabase.from("favorites").insert({ user_id: favoriteUserId, product_id: product.id });
+
+    if (error) {
+      setFavoriteIds(favoriteIds);
+      toast.error(error.message);
+      return;
+    }
+
+    toast.success(saved ? `Removed ${product.name} from favorites` : `Saved ${product.name} to favorites`);
   };
 
   const gridColumnsClass =
@@ -378,15 +429,33 @@ export default function ProductsPage() {
                           viewMode === "list" ? "pt-3" : "pt-6"
                         }`}>
                           <span className={`font-black text-primary ${viewMode === "list" ? "text-xl sm:text-2xl" : "text-2xl"}`}>${Number(product.price).toLocaleString()}</span>
-                          <Button 
-                            onClick={() => {
-                              addToCart(product);
-                              toast.success(`Added ${product.name} to cart`);
-                            }}
-                            className="blue-gradient text-white font-bold h-10 px-5 sm:px-6 rounded-xl shadow-lg shadow-primary/20 shrink-0"
-                          >
-                            Add
-                          </Button>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <button
+                              type="button"
+                              aria-label={favoriteIds.has(product.id) ? `Remove ${product.name} from favorites` : `Save ${product.name} to favorites`}
+                              aria-pressed={favoriteIds.has(product.id)}
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                void toggleFavorite(product);
+                              }}
+                              className={`flex h-10 w-10 items-center justify-center rounded-xl border transition-colors ${
+                                favoriteIds.has(product.id)
+                                  ? "border-primary/40 bg-primary/10 text-primary"
+                                  : "border-foreground/10 text-foreground/40 hover:border-primary/30 hover:text-primary"
+                              }`}
+                            >
+                              <Heart className={`h-4 w-4 ${favoriteIds.has(product.id) ? "fill-current" : ""}`} />
+                            </button>
+                            <Button 
+                              onClick={() => {
+                                addToCart(product);
+                                toast.success(`Added ${product.name} to cart`);
+                              }}
+                              className="blue-gradient text-white font-bold h-10 px-5 sm:px-6 rounded-xl shadow-lg shadow-primary/20 shrink-0"
+                            >
+                              Add
+                            </Button>
+                          </div>
                         </div>
                       </div>
                     </motion.div>

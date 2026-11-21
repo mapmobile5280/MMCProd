@@ -131,17 +131,25 @@ export default function CustomersPage() {
       const profileCustomerNumbers = new Set(processedProfiles.map(p => p.customer_number).filter(Boolean));
       const profileUserIds = new Set(processedProfiles.map(p => p.id));
       
-      const guestCustomerNumbers = new Set();
+      // Guest orders only carry a customer number when a profile existed at
+      // payment time; guests who paid without an account have none, so group them
+      // by email (or by booking id when they paid without one of those either).
+      const guestKey = (row: any) =>
+        row.customer_number || row.customer_email || `booking:${row.id}`;
+
       const guestCustomers: any[] = [];
+      const seenGuestKeys = new Set<string>();
 
       realRows.forEach(booking => {
         const isProfileBooking = (booking.user_id && profileUserIds.has(booking.user_id)) || 
                                (booking.customer_number && profileCustomerNumbers.has(booking.customer_number));
-        
-        if (!isProfileBooking && booking.customer_number && !guestCustomerNumbers.has(booking.customer_number)) {
-          guestCustomerNumbers.add(booking.customer_number);
-          
-          const guestBookings = realRows.filter(b => b.customer_number === booking.customer_number);
+        const key = guestKey(booking);
+
+        if (isProfileBooking || seenGuestKeys.has(key)) return;
+        seenGuestKeys.add(key);
+
+        {
+          const guestBookings = realRows.filter(b => guestKey(b) === key);
           const lastBooking = guestBookings[0];
           const lastActivityDate = new Date(lastBooking.created_at);
           const isActive = lastActivityDate >= oneYearAgo;
@@ -152,8 +160,8 @@ export default function CustomersPage() {
             .reduce((sum, b) => sum + Number(b.total_amount || 0), 0);
 
           guestCustomers.push({
-            id: booking.customer_number,
-            customer_number: booking.customer_number,
+            id: key,
+            customer_number: booking.customer_number || null,
             email: booking.customer_email || 'Guest',
             full_name: booking.customer_legal_name || 'Guest Customer',
             role: 'customer',
@@ -201,7 +209,12 @@ export default function CustomersPage() {
           `)
           .order("created_at", { ascending: false });
 
-        if (userId.startsWith('CUST-')) {
+        if (userId.includes('@')) {
+          // Guest grouped by email: match every order that email placed.
+          query = query.eq("customer_email", userId);
+        } else if (userId.startsWith('booking:')) {
+          query = query.eq("id", userId.slice('booking:'.length));
+        } else if (userId.startsWith('C-') || userId.startsWith('CUST-')) {
           query = query.eq("customer_number", userId);
         } else if (customerNumber) {
           query = query.or(`user_id.eq.${userId},customer_number.eq.${customerNumber}`);
@@ -396,7 +409,7 @@ export default function CustomersPage() {
                   </td>
                   <td className="p-6">
                     <div className="font-mono text-xs font-bold text-primary">
-                      {user.customer_number || 'PENDING'}
+                      {user.customer_number || (user.isGuest ? 'GUEST' : 'PENDING')}
                     </div>
                   </td>
                   <td className="p-6">

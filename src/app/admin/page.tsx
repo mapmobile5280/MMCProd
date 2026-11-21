@@ -44,7 +44,7 @@ export default function AdminDashboardPage() {
     
     try {
       const [bookingsRes, usersRes, revenueRes, taxRes] = await Promise.all([
-        supabase.from("bookings").select("id, customer_number, status, customer_legal_name, customer_email, metadata, created_at"),
+        supabase.from("bookings").select("id, user_id, customer_number, status, customer_legal_name, customer_email, metadata, created_at"),
         supabase.from("profiles").select("customer_number").not("role", "in", '("admin","technician","suspended")'),
         // Real Stripe money is written to booking_payments by the checkout and
         // webhook paths; the legacy payments table only ever held seed rows.
@@ -78,7 +78,14 @@ export default function AdminDashboardPage() {
       const profileCustomerNumbers = new Set((usersRes.data || []).map(p => p.customer_number).filter(Boolean));
       const bookingCustomerNumbers = new Set(realRows.map(b => b.customer_number).filter(Boolean));
       const allCustomerNumbers = new Set([...profileCustomerNumbers, ...bookingCustomerNumbers]);
-      const totalUsers = allCustomerNumbers.size;
+      // Guest orders with neither an account nor a customer number still belong
+      // to a person; count them by email so the total does not silently drop.
+      const guestOnlyKeys = new Set(
+        realRows
+          .filter((booking) => !booking.user_id && !booking.customer_number)
+          .map((booking) => booking.customer_email || booking.id)
+      );
+      const totalUsers = allCustomerNumbers.size + guestOnlyKeys.size;
 
       setStats({
         totalBookings,

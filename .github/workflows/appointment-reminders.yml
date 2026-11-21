@@ -1,0 +1,23 @@
+name: Appointment reminders
+
+on:
+  schedule:
+    # 15:00 UTC = 9am MDT / 8am MST
+    - cron: '0 15 * * *'
+  workflow_dispatch:
+
+jobs:
+  send-reminders:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger reminder sweep
+        env:
+          REMINDER_SECRET: ${{ secrets.REMINDER_CRON_SECRET || secrets.CRON_SECRET }}
+        run: |
+          if [ -z "$REMINDER_SECRET" ]; then
+            echo "Set REMINDER_CRON_SECRET (or CRON_SECRET) in the repository secrets."
+            exit 1
+          fi
+          curl --fail --show-error --silent \
+            -H "Authorization: Bearer $REMINDER_SECRET" \
+            https://mapmobile.freebuff.page/api/cron/appointment-reminders

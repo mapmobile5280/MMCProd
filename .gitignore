@@ -52,3 +52,7 @@ freebuff-sites-build/
 backups/
 /MMCProd.bundle
 .env.local.bak
+
+# local verification screenshots and agent scratch files
+/artifacts/
+.tmp-*

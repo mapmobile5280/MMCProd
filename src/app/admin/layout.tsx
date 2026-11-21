@@ -34,7 +34,10 @@ export default async function AdminLayout({ children }: { children: React.ReactN
   const user = await getServerUser();
   if (!user) redirect("/login?redirect=/admin");
 
-  if ((await roleFor(user.id)) !== "admin") redirect("/dashboard");
+  // Managers run the shop floor (jobs, refunds, promo codes); only they and
+  // admins see the operator area.
+  const role = await roleFor(user.id);
+  if (role !== "admin" && role !== "manager") redirect("/dashboard");
 
   return <AdminShell>{children}</AdminShell>;
 }

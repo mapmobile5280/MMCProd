@@ -9,6 +9,7 @@ import {
 import { supabaseAdmin } from '@/lib/supabase-admin';
 import { BUSINESS_ADDRESS_LINE, BUSINESS_PHONE_DISPLAY } from '@/lib/business-contact';
 import { siteOrigin } from '@/lib/site-url';
+import { createBookingToken } from '@/lib/booking-access';
 
 export interface AppointmentNotificationBooking {
   id: string;
@@ -136,15 +137,32 @@ function emailHtml({
   preview,
   intro,
   booking,
+  trackUrl,
 }: {
   heading: string;
   preview: string;
   intro: string;
   booking: AppointmentNotificationBooking;
+  trackUrl?: string;
 }): string {
   const balance = balanceDue(booking);
   const location = booking.service_address || '';
+  // Guests have no account to manage anything from, so the call to action is
+  // the verified, one-time-link conversion instead.
+  const isGuest = !booking.user_id;
+  const action = isGuest
+    ? {
+        href: trackUrl || `${SITE_URL}/auth/claim`,
+        label: trackUrl ? 'Track this order' : 'Save this booking',
+        note: 'Follow the status, appointment and payments any time from this link. Creating an account is optional — the link keeps working either way.',
+      }
+    : {
+        href: `${SITE_URL}/dashboard/profile`,
+        label: 'Manage appointment',
+        note: 'Need to change your appointment? Manage it from your account or contact our team.',
+      };
   const rows = [
+    detailRow('Booking number', booking.id.slice(0, 8).toUpperCase()),
     detailRow('Date', formatAppointmentDate(booking.booking_date)),
     detailRow('Time', formatAppointmentWindow(booking.scheduled_time)),
     detailRow('Location', location),
@@ -171,8 +189,8 @@ function emailHtml({
           <h1 style="margin:0 0 16px;font-size:26px;line-height:1.15;font-weight:900;text-transform:uppercase;letter-spacing:-.5px;">${escapeHtml(heading)}</h1>
           <p style="margin:0 0 28px;color:#b0b0b0;font-size:15px;line-height:1.6;">Hi ${escapeHtml(firstName(booking))}, ${escapeHtml(intro)}</p>
           <table role="presentation" style="width:100%;border-collapse:collapse;">${rows}</table>
-          <p style="margin:28px 0 0;color:#b0b0b0;font-size:14px;line-height:1.6;">Need to change your appointment? Manage it from your account or contact our team.</p>
-          <a href="${SITE_URL}/dashboard/profile" style="display:inline-block;margin-top:24px;padding:14px 24px;border-radius:12px;background:#0066ff;color:#ffffff;text-decoration:none;font-size:12px;font-weight:900;letter-spacing:1.5px;text-transform:uppercase;">Manage appointment</a>
+          <p style="margin:28px 0 0;color:#b0b0b0;font-size:14px;line-height:1.6;">${escapeHtml(action.note)}</p>
+          <a href="${action.href}" style="display:inline-block;margin-top:24px;padding:14px 24px;border-radius:12px;background:#0066ff;color:#ffffff;text-decoration:none;font-size:12px;font-weight:900;letter-spacing:1.5px;text-transform:uppercase;">${escapeHtml(action.label)}</a>
         </div>
         <div style="padding:24px 32px;border-top:1px solid #1d1d1d;color:#666666;font-size:10px;font-weight:700;letter-spacing:1.5px;text-transform:uppercase;">
           MAPmobile CO · ${BUSINESS_PHONE_DISPLAY} · ${BUSINESS_ADDRESS_LINE} · <a href="${SITE_URL}/dashboard/profile" style="color:#8b8b8b;">Notification preferences</a>
@@ -285,6 +303,13 @@ async function deliver(
 
   if (email && emailAllowed && isEmailConfigured()) {
     try {
+      // Guests get a signed tracking link instead of an account they do not have.
+      const trackUrl = booking.user_id
+        ? undefined
+        : `${SITE_URL}/track/${booking.id}?token=${encodeURIComponent(
+            await createBookingToken(booking.id, 90 * 24 * 60 * 60)
+          )}`;
+
       await sendEmail({
         to: email,
         subject,
@@ -293,6 +318,7 @@ async function deliver(
           preview: `${headline} — ${whenLabel(booking)}`,
           intro,
           booking,
+          trackUrl,
         }),
       });
       result.email = true;

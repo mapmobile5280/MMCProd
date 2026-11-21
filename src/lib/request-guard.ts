@@ -68,7 +68,12 @@ function normaliseHost(value: string): string {
  */
 export function isSameOrigin(request: Request): boolean {
   const origin = request.headers.get("origin");
-  const requestHost = normaliseHost(request.url);
+  // Behind a proxy (cloud previews, load balancers) request.url is the internal
+  // address while Origin is the public host, so the forwarded host is the only
+  // honest comparison. In direct deployments it is absent and url is used.
+  const forwardedHost = request.headers.get("x-forwarded-host")?.split(",")[0]?.trim();
+  const hostHeader = forwardedHost || request.headers.get("host") || "";
+  const requestHost = normaliseHost(hostHeader || request.url);
   const siteHost = process.env.NEXT_PUBLIC_SITE_URL
     ? normaliseHost(process.env.NEXT_PUBLIC_SITE_URL)
     : null;

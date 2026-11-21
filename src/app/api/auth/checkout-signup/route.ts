@@ -73,6 +73,8 @@ export async function POST(request: NextRequest) {
       // the row on the next authenticated request.
     }
 
+    // The profile row and its customer number come from the profiles protocol
+    // (handle_new_user); this route only fills in contact details.
     return NextResponse.json({ userId: data.user.id, email });
   } catch (error) {
     console.error("checkout-signup error:", error);

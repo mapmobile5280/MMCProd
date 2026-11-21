@@ -62,6 +62,8 @@ export async function POST(request: NextRequest) {
         }
       }
 
+      // Customer numbers are minted by the profiles trigger on insert and are
+      // never rewritten here — staff rows must not acquire a customer number.
       return NextResponse.json({ profile: { ...existing, ...updates } });
     }
 

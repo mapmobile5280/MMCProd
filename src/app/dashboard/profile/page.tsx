@@ -27,6 +27,7 @@ import {
   Bell,
   History,
   ChevronRight,
+  Cake,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -61,6 +62,7 @@ const DEFAULT_PREFERENCES = {
   email_updates: true,
   sms_updates: false,
   marketing_opt_in: false,
+  birthday_gift_opt_in: false,
   preferred_contact: "email",
 };
 
@@ -122,7 +124,7 @@ export default function ProfilePage() {
   const [activeTab, setActiveTab] = useState<TabId>("account");
 
   const [isEditingProfile, setIsEditingProfile] = useState(false);
-  const [profileForm, setProfileForm] = useState({ full_name: "", phone_number: "" });
+  const [profileForm, setProfileForm] = useState({ full_name: "", phone_number: "", birthday: "" });
   const [newEmail, setNewEmail] = useState("");
 
   const [isAddingVehicle, setIsAddingVehicle] = useState(false);
@@ -170,6 +172,7 @@ export default function ProfilePage() {
         setProfileForm({
           full_name: profileRow?.full_name || authUser.user_metadata?.full_name || "",
           phone_number: profileRow?.phone_number || "",
+          birthday: profileRow?.birthday || "",
         });
         setPreferences({ ...DEFAULT_PREFERENCES, ...(profileRow?.preferences || {}) });
         setNewEmail(authUser.email || "");
@@ -313,6 +316,7 @@ export default function ProfilePage() {
         .update({
           full_name: profileForm.full_name.trim(),
           phone_number: profileForm.phone_number.trim() || null,
+          birthday: profileForm.birthday || null,
         })
         .eq("id", user.id);
 
@@ -605,6 +609,18 @@ export default function ProfilePage() {
                             placeholder="(303) 555-0123"
                             className="h-12 border-white/10 bg-white/5 font-bold"
                           />
+                        </div>
+                        <div className="space-y-2">
+                          <label className="text-[10px] font-black uppercase tracking-widest text-primary">Birthday</label>
+                          <Input
+                            type="date"
+                            value={profileForm.birthday}
+                            onChange={(event) => setProfileForm({ ...profileForm, birthday: event.target.value })}
+                            className="h-12 border-white/10 bg-white/5 font-bold"
+                          />
+                          <p className="text-[10px] font-bold uppercase tracking-widest text-foreground/40">
+                            Optional — only used for the birthday gift if you opt in below.
+                          </p>
                         </div>
                       </div>
                       <div className="flex gap-2 pt-2">
@@ -1164,7 +1180,8 @@ export default function ProfilePage() {
                 {[
                   { key: "email_updates" as const, label: "Email updates", detail: "Appointment reminders, receipts and order status.", icon: Mail },
                   { key: "sms_updates" as const, label: "Text message updates", detail: "Technician arrival and day-of appointment alerts.", icon: Smartphone },
-                  { key: "marketing_opt_in" as const, label: "Offers and product news", detail: "Occasional promotions and new catalog drops.", icon: CreditCard },
+                  { key: "marketing_opt_in" as const, label: "Offers and product news", detail: "Promo codes, new arrivals and occasional catalog drops.", icon: CreditCard },
+                  { key: "birthday_gift_opt_in" as const, label: "Birthday gift", detail: "A one-time gift around your birthday, if you have saved a date above.", icon: Cake },
                 ].map((item) => {
                   const Icon = item.icon;
                   const checked = Boolean(preferences[item.key]);

@@ -2,12 +2,13 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { CreditCard, LayoutDashboard, Package, Settings } from "lucide-react";
+import { CreditCard, Heart, LayoutDashboard, Package, Settings } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 const tabs = [
   { label: "Overview", href: "/dashboard", icon: LayoutDashboard, exact: true },
   { label: "Jobs", href: "/dashboard/jobs", icon: Package, exact: false },
+  { label: "Favorites", href: "/dashboard/favorites", icon: Heart, exact: true },
   { label: "Payment methods", href: "/dashboard/payment-methods", icon: CreditCard, exact: true },
   { label: "Profile", href: "/dashboard/profile", icon: Settings, exact: true },
 ];

@@ -404,6 +404,10 @@ function CartCheckoutContent() {
   const [bookingId, setBookingId] = useState<string | null>(null);
   const [showTermsModal, setShowTermsModal] = useState(false);
   const [paymentMethod, setPaymentMethod] = useState<"now" | "deposit" | "arrival" | "partial">("now");
+  const [promoInput, setPromoInput] = useState("");
+  const [promo, setPromo] = useState<{ code: string; discount: number } | null>(null);
+  const [promoError, setPromoError] = useState<string | null>(null);
+  const [promoBusy, setPromoBusy] = useState(false);
   const [cardOnFileConsent, setCardOnFileConsent] = useState(false);
   const [partialAmountInput, setPartialAmountInput] = useState("");
   const [successRemaining, setSuccessRemaining] = useState(0);
@@ -850,6 +854,72 @@ function CartCheckoutContent() {
         .reduce((sum, item) => sum + (Number(item.price) * item.quantity), 0);
     };
 
+    const promoCartKey = cart.map(item => `${item.id}:${item.quantity}`).join("|");
+
+    const checkPromo = async (code: string) => {
+      const { data: { session } } = await supabase.auth.getSession();
+      const res = await fetch("/api/promo/validate", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(session?.access_token ? { Authorization: `Bearer ${session.access_token}` } : {}),
+        },
+        body: JSON.stringify({ code, productSubtotal: getProductsSubtotal() }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data || data.error) {
+        return { error: (data && data.error) || "That promo code can't be used." } as const;
+      }
+      return { code: String(data.code), discount: Number(data.discount) || 0 } as const;
+    };
+
+    const applyPromo = async () => {
+      const code = promoInput.trim();
+      if (!code) return;
+      setPromoBusy(true);
+      setPromoError(null);
+      try {
+        const result = await checkPromo(code);
+        if ("error" in result) {
+          setPromo(null);
+          setPromoError(result.error);
+          return;
+        }
+        setPromo({ code: result.code, discount: result.discount });
+        setPromoInput(result.code);
+        toast.success(`Promo applied: $${result.discount.toFixed(2)} off`);
+      } catch {
+        setPromoError("Could not check that promo code.");
+      } finally {
+        setPromoBusy(false);
+      }
+    };
+
+    // A code that was valid on a bigger cart may stop qualifying when items are
+    // removed, so re-check it whenever the cart contents change.
+    useEffect(() => {
+      if (!promo) return;
+      let cancelled = false;
+      (async () => {
+        try {
+          const result = await checkPromo(promo.code);
+          if (cancelled) return;
+          if ("error" in result) {
+            setPromo(null);
+            setPromoError(result.error);
+          } else {
+            setPromo({ code: result.code, discount: result.discount });
+          }
+        } catch {
+          // Keep the current discount; the server re-checks at payment time.
+        }
+      })();
+      return () => {
+        cancelled = true;
+      };
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [promoCartKey]);
+
   const [taxQuote, setTaxQuote] = useState<{
     status: "idle" | "loading" | "done" | "error";
     taxAmount: number;
@@ -938,7 +1008,8 @@ function CartCheckoutContent() {
   const depositPreview = requiresInstallation ? depositFor(productsAndInstallTotal) : 0;
   const partialPreview = Number(partialAmountInput) > 0 ? Math.round(Number(partialAmountInput) * 100) / 100 : 0;
 
-  const totalWithShipping = productsAndInstallTotal;
+  const promoDiscount = promo ? Math.min(promo.discount, getProductsSubtotal()) : 0;
+  const totalWithShipping = Math.max(0, productsAndInstallTotal - promoDiscount);
 
   // The amount the selected plan charges today. Splitting a payment divides
   // this number, so every plan shares one definition of "due now".
@@ -1147,6 +1218,7 @@ function CartCheckoutContent() {
           shippingFee: calculateShippingFee(),
           shippingService: selectedShippingRate?.name,
           paymentPlan: plan === "partial" ? "full" : plan,
+          promoCode: promo?.code || undefined,
           // A split charges the first card now; the remaining cards follow one at a time.
           partialAmount: partialCents !== null ? partialCents / 100 : undefined,
           install: {
@@ -1821,6 +1893,47 @@ function CartCheckoutContent() {
                       )}
                     </div>
                     
+                    <div className="pt-3 border-t border-white/10 mt-3 space-y-2">
+                      <label className="text-[10px] font-black uppercase tracking-widest text-foreground/40">Promo code</label>
+                      <div className="flex gap-2">
+                        <Input
+                          value={promoInput}
+                          onChange={(event) => setPromoInput(event.target.value.toUpperCase())}
+                          placeholder="BDAY-2026-XXXXXX"
+                          className="h-10 border-white/10 bg-white/5 text-xs font-bold uppercase tracking-widest"
+                        />
+                        {promo ? (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            onClick={() => { setPromo(null); setPromoInput(""); setPromoError(null); }}
+                            className="h-10 shrink-0 border-white/10 px-4 text-[10px] font-black uppercase tracking-widest"
+                          >
+                            Remove
+                          </Button>
+                        ) : (
+                          <Button
+                            type="button"
+                            onClick={() => void applyPromo()}
+                            disabled={promoBusy || !promoInput.trim()}
+                            className="h-10 shrink-0 px-4 text-[10px] font-black uppercase tracking-widest"
+                          >
+                            {promoBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : "Apply"}
+                          </Button>
+                        )}
+                      </div>
+                      {promoError && (
+                        <p className="text-[9px] font-bold uppercase tracking-widest text-amber-400/80">{promoError}</p>
+                      )}
+                    </div>
+
+                    {promo && (
+                      <div className="flex justify-between text-[10px] font-black uppercase tracking-widest text-green-400">
+                        <span>Promo {promo.code}</span>
+                        <span>-${promoDiscount.toFixed(2)}</span>
+                      </div>
+                    )}
+
                     <div className="pt-4 border-t border-white/10 flex justify-between items-end">
                       <span className="text-sm font-black uppercase tracking-widest italic">Grand Total</span>
                       <span className="text-4xl font-black text-primary italic leading-none">${totalWithShipping.toFixed(2)}</span>

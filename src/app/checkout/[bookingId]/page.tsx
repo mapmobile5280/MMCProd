@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState, use } from "react";
 import { getStripe } from "@/lib/stripe-client";
+import { supabase } from "@/lib/supabase";
 import { Elements, PaymentElement, useStripe, useElements } from "@stripe/react-stripe-js";
 import { CheckCircle2, XCircle, Shield, Loader2, CreditCard, ArrowLeft } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -224,6 +225,23 @@ export default function CheckoutPage({ params }: { params: Promise<{ bookingId: 
   const [splitPaidCents, setSplitPaidCents] = useState(0);
   // Index of the card that could not be charged, kept so it can be retried.
   const [splitResumeIndex, setSplitResumeIndex] = useState<number | null>(null);
+  const [signedIn, setSignedIn] = useState<boolean | null>(null);
+
+  // Guests get the post-purchase account offer; signed-in customers do not.
+  useEffect(() => {
+    let active = true;
+    supabase.auth
+      .getUser()
+      .then(({ data }) => {
+        if (active) setSignedIn(Boolean(data.user));
+      })
+      .catch(() => {
+        if (active) setSignedIn(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const loadSummary = useCallback(async () => {
     const res = await fetch(`/api/split-payment?bookingId=${encodeURIComponent(bookingId)}`);
@@ -478,6 +496,22 @@ export default function CheckoutPage({ params }: { params: Promise<{ bookingId: 
                     <Link href="/dashboard">View My Installations</Link>
                   </Button>
                 </div>
+
+                {signedIn === false && (
+                  <div className="rounded-2xl border border-white/10 bg-white/5 p-5 text-left space-y-3">
+                    <p className="text-[10px] font-black uppercase tracking-widest text-primary">Keep this booking</p>
+                    <p className="text-sm text-foreground/60">
+                      Create a free account with a one-time email link and this order joins your history — no password to remember.
+                    </p>
+                    <Button
+                      asChild
+                      variant="outline"
+                      className="w-full border-white/10 h-11 font-black uppercase tracking-widest text-[10px]"
+                    >
+                      <Link href="/auth/claim">Save this booking</Link>
+                    </Button>
+                  </div>
+                )}
               </div>
             ) : splitLegs.length > 1 && splitResumeIndex !== null ? (
               <div className="space-y-5">

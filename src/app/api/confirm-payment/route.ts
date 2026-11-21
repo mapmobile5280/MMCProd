@@ -2,10 +2,11 @@ import { NextRequest, NextResponse } from 'next/server';
 import type Stripe from 'stripe';
 import { stripe } from '@/lib/stripe';
 import { supabaseAdmin as supabase } from '@/lib/supabase-admin';
-import { getOrCreateCustomerNumber } from '@/lib/customer-utils';
+import { getCustomerNumber } from '@/lib/customer-number';
 import { sendAppointmentConfirmation } from '@/lib/appointment-notifications';
 import { ARRIVAL_FEE, depositFor } from '@/lib/payment-plans';
 import { recordBookingPayment } from '@/lib/payment-settlement';
+import { redeemBookingPromo } from '@/lib/promo';
 import { saveCardOnFileFromPaymentIntent } from '@/lib/card-on-file';
 import { guardPaymentRequest } from '@/lib/payment-guard';
 
@@ -79,10 +80,10 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Get or Create Customer Number
+    // The profiles protocol owns customer numbers; guests have none to read.
     const email = paymentIntent.receipt_email || metadata.guest_email;
     const userId = metadata.user_id;
-    const customerNumber = await getOrCreateCustomerNumber(supabase, { userId, email });
+    const customerNumber = await getCustomerNumber(supabase, userId);
 
     if (paymentIntent.status === 'succeeded') {
       const paymentAmount = paymentIntent.amount / 100;
@@ -180,6 +181,10 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ error: settlement.error }, { status: 400 });
       }
 
+      // Record the promo only after money moved, so an abandoned checkout never
+      // burns a code. The unique booking index makes a retry harmless.
+      await redeemBookingPromo(supabase, bookingId);
+
       const { paidAmount: newPaidAmount, remainingAmount, isFullyPaid, alreadyRecorded } = settlement;
       const totalAmount = Number(booking.total_amount);
 
@@ -196,7 +201,8 @@ export async function POST(request: NextRequest) {
       const updateData: Record<string, unknown> = {
         paid_amount: newPaidAmount,
         payment_status: isFullyPaid ? 'paid' : 'partial',
-        customer_number: customerNumber,
+        // Never clear a number the booking already carries.
+        ...(customerNumber ? { customer_number: customerNumber } : {}),
         customer_email: email
       };
 

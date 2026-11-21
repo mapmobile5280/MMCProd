@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { LayoutDashboard, Calendar, Wrench, Users, Star, Settings, ChevronRight, MessageSquare, Package, User, ShieldCheck, Images, History as HistoryIcon } from "lucide-react";
+import { LayoutDashboard, Calendar, Wrench, Users, Star, Settings, ChevronRight, MessageSquare, Package, User, ShieldCheck, Images, History as HistoryIcon, ClipboardList, TicketPercent } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import ErrorBoundary from "@/components/error-boundary";
@@ -16,6 +16,8 @@ const navigation = [
     { name: 'Staff', href: '/admin/staff', icon: ShieldCheck },
     { name: 'Audits', href: '/admin/audits', icon: HistoryIcon },
     { name: 'Customers', href: '/admin/customers', icon: Users },
+    { name: 'Job Console', href: '/admin/job-console', icon: ClipboardList },
+    { name: 'Promo Codes', href: '/admin/promos', icon: TicketPercent },
     { name: 'Messages', href: '/admin/messages', icon: MessageSquare },
     { name: 'Reviews', href: '/admin/reviews', icon: Star },
   ];

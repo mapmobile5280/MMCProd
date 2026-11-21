@@ -7,6 +7,7 @@ import { findOrCreateStripeCustomer } from '@/lib/stripe-customer';
 import { calculateOrderTax } from '@/lib/stripe-tax';
 import { CARD_ON_FILE_POLICY_VERSION } from '@/lib/restocking-policy';
 import { guardPaymentRequest } from '@/lib/payment-guard';
+import { reserveBookingPromo, resolvePromo } from '@/lib/promo';
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -110,6 +111,7 @@ async function priceCart(cartItems: CartLineInput[]) {
   const bookingItems: BookingItemRow[] = [];
   const summary: string[] = [];
   let subtotal = 0;
+  let productSubtotal = 0;
 
   for (const line of cartItems) {
     const quantity = Math.max(1, Math.floor(Number(line.quantity) || 1));
@@ -130,15 +132,18 @@ async function priceCart(cartItems: CartLineInput[]) {
       }
       const price = Number(product.price || 0);
       subtotal += price * quantity;
+      productSubtotal += price * quantity;
       bookingItems.push({ product_id: product.id, quantity, price });
       summary.push(`${product.name} x${quantity}`);
     }
   }
 
-  return { subtotal: round2(subtotal), bookingItems, summary };
+  return { subtotal: round2(subtotal), productSubtotal: round2(productSubtotal), bookingItems, summary };
 }
 
 async function failAndCleanup(bookingId: string, message: string, status = 500) {
+  // A failed checkout must not leave its promo reservation holding the code.
+  await supabase.from('promo_redemptions').delete().eq('booking_id', bookingId);
   await supabase.from('bookings').delete().eq('id', bookingId);
   return NextResponse.json({ error: message }, { status });
 }
@@ -242,6 +247,7 @@ export async function POST(request: NextRequest) {
       paymentPlan,
       shippingService,
       partialAmount,
+      promoCode,
     } = body as {
       bookingId?: string;
       arrivalFeeOnly?: boolean;
@@ -253,6 +259,8 @@ export async function POST(request: NextRequest) {
       shippingService?: string;
       /** Cart checkout only: charge this much now, leave the rest pending. */
       partialAmount?: number;
+      /** Promo code typed in the cart; the discount is recalculated here. */
+      promoCode?: string;
     };
 
     // `payOnArrival` used to mean "$10 now"; it now selects the 30% deposit.
@@ -527,15 +535,46 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ error: priced.error }, { status: 400 });
       }
 
+      // A promo code is re-checked against the database subtotal, never the
+      // subtotal the browser sent, so a tampered cart cannot inflate a discount.
+      let promo: { id: string; code: string } | null = null;
+      let promoDiscount = 0;
+
+      if (promoCode) {
+        const promoResult = await resolvePromo(supabase, promoCode, {
+          productSubtotal: priced.productSubtotal,
+          userId: user?.id || null,
+          email: user?.email || details.guestEmail || null,
+        });
+
+        if (!promoResult.ok) {
+          return NextResponse.json({ error: promoResult.error }, { status: 400 });
+        }
+
+        promo = { id: promoResult.promo.id, code: promoResult.promo.code };
+        promoDiscount = promoResult.discount;
+      }
+
       const shipping = scheduledTime
         ? 0
         : round2(Math.min(MAX_SHIPPING_FEE, Math.max(0, Number(shippingFee) || 0)));
+
+      // The discount is spread across product lines before tax, so sales tax is
+      // charged on what the customer actually pays. Service lines keep their
+      // full price: the discount never touches installation.
+      const taxableProductTotal = priced.productSubtotal;
+      const discountRatio =
+        promoDiscount > 0 && taxableProductTotal > 0
+          ? Math.min(1, promoDiscount / taxableProductTotal)
+          : 0;
 
       // Tax is calculated server-side from the delivery address and Stripe's
       // active Colorado registrations, then included in the charged amount.
       const taxResult = await calculateOrderTax({
         lines: priced.bookingItems.map((item, index) => ({
-          amount: round2(Number(item.price) * item.quantity),
+          amount: round2(
+            Number(item.price) * item.quantity * (item.product_id ? 1 - discountRatio : 1)
+          ),
           quantity: item.quantity,
           reference: `${item.service_id ? 'service' : 'product'}-${index}-${item.service_id || item.product_id || 'item'}`,
         })),
@@ -548,7 +587,7 @@ export async function POST(request: NextRequest) {
       }
 
       const taxAmount = taxResult.tax.taxAmount;
-      const total = round2(priced.subtotal + shipping + taxAmount);
+      const total = round2(Math.max(0, priced.subtotal - promoDiscount) + shipping + taxAmount);
 
       if (Math.round(total * 100) < MIN_CHARGE_CENTS) {
         return NextResponse.json(
@@ -602,6 +641,10 @@ export async function POST(request: NextRequest) {
             cart_items: cartItems,
             product_summary: priced.summary.join(', ').slice(0, 500),
             subtotal: priced.subtotal,
+            product_subtotal: priced.productSubtotal,
+            promo_code: promo?.code || null,
+            promo_id: promo?.id || null,
+            promo_discount: promoDiscount,
             shipping_fee: shipping,
             tax_amount: taxAmount,
             tax_calculation_id: taxResult.tax.calculationId,
@@ -627,6 +670,20 @@ export async function POST(request: NextRequest) {
       if (bookingError || !booking) {
         console.error('Failed to create booking:', bookingError);
         return NextResponse.json({ error: 'Failed to create your order. Please try again.' }, { status: 500 });
+      }
+
+      // Hold the code for this checkout. The reservation expires with the
+      // booking, so an abandoned cart frees it again instead of burning it.
+      if (promo) {
+        await reserveBookingPromo(supabase, {
+          promoId: promo.id,
+          bookingId: booking.id,
+          userId: user?.id || null,
+          email: user?.email || details.guestEmail || null,
+          discount: promoDiscount,
+          expiresAt:
+            booking.expires_at || new Date(Date.now() + CHECKOUT_TTL_MS).toISOString(),
+        });
       }
 
       const { error: itemsError } = await supabase.from('booking_items').insert(
@@ -700,6 +757,8 @@ export async function POST(request: NextRequest) {
             card_on_file_policy_version: details.cardOnFilePolicyVersion || CARD_ON_FILE_POLICY_VERSION,
             booking_amount: String(requestedCents / 100),
             total_booking_amount: String(total),
+            promo_code: promo?.code || '',
+            promo_discount: String(promoDiscount),
             remaining_after_this: String(remainingBalance),
             guest_email: details.guestEmail || '',
             guest_name: details.guestName || '',
@@ -716,6 +775,7 @@ export async function POST(request: NextRequest) {
           totalAmount: total,
           remainingAmount: remainingBalance,
           subtotal: priced.subtotal,
+          discount: promoDiscount,
           shippingFee: shipping,
         });
       }
@@ -825,6 +885,8 @@ export async function POST(request: NextRequest) {
             shipping_service: shippingService || '',
             shipping_address: shippingAddress || '',
             booking_amount: String(total),
+            promo_code: promo?.code || '',
+            promo_discount: String(promoDiscount),
             guest_email: details.guestEmail || '',
             guest_name: details.guestName || '',
             guest_checkout: String(!user),
@@ -850,6 +912,9 @@ export async function POST(request: NextRequest) {
           bookingId: booking.id,
           amount: total,
           subtotal: priced.subtotal,
+          productSubtotal: priced.productSubtotal,
+          promoCode: promo?.code || null,
+          discount: promoDiscount,
           shippingFee: shipping,
           totalAmount: total,
         });

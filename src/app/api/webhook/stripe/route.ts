@@ -2,8 +2,9 @@ import { NextRequest, NextResponse } from 'next/server';
 import { stripe } from '@/lib/stripe';
 import { createClient } from '@supabase/supabase-js';
 import Stripe from 'stripe';
-import { getOrCreateCustomerNumber } from '@/lib/customer-utils';
+import { getCustomerNumber } from '@/lib/customer-number';
 import { recordBookingPayment } from '@/lib/payment-settlement';
+import { redeemBookingPromo } from '@/lib/promo';
 import { depositFor } from '@/lib/payment-plans';
 import { saveCardOnFileFromPaymentIntent } from '@/lib/card-on-file';
 import { sendAppointmentConfirmation } from '@/lib/appointment-notifications';
@@ -101,10 +102,10 @@ async function handleCartPurchase(paymentId: string, cartItemsStr: string, amoun
     return;
   }
 
-  // Get or Create Customer Number
+  // The profiles protocol owns customer numbers; guests have none to read.
   const email = stripeEmail || metadata.guest_email;
   const userId = metadata.user_id;
-  const customerNumber = await getOrCreateCustomerNumber(supabase, { userId, email });
+  const customerNumber = await getCustomerNumber(supabase, userId);
 
   const { data: booking, error: bookingError } = await supabase
     .from('bookings')
@@ -129,6 +130,8 @@ async function handleCartPurchase(paymentId: string, cartItemsStr: string, amoun
     console.error('Failed to create booking for cart purchase:', bookingError);
     return;
   }
+
+  await redeemBookingPromo(supabase, booking.id);
 
   const bookingItems = cartItems.map(item => {
     const product = products.find(p => p.id === item.id);
@@ -197,10 +200,10 @@ async function handleBookingPayment(paymentId: string, bookingId: string, amount
       return;
     }
 
-    // Get or Create Customer Number
+    // The profiles protocol owns customer numbers; guests have none to read.
     const email = stripeEmail || booking.customer_email || metadata.guest_email;
     const userId = booking.user_id || metadata.user_id;
-    const customerNumber = await getOrCreateCustomerNumber(supabase, { userId, email });
+    const customerNumber = await getCustomerNumber(supabase, userId);
 
     const isArrivalFee = metadata.type === 'arrival_fee';
     const isDeposit = metadata.type === 'deposit';
@@ -237,6 +240,8 @@ async function handleBookingPayment(paymentId: string, bookingId: string, amount
       return;
     }
 
+    await redeemBookingPromo(supabase, bookingId);
+
     const { paidAmount, isFullyPaid } = settlement;
 
     // A scheduled installation is confirmed once its 30% down payment is
@@ -256,7 +261,8 @@ async function handleBookingPayment(paymentId: string, bookingId: string, amount
     const update: Record<string, unknown> = {
       paid_amount: paidAmount,
       payment_status: isFullyPaid ? 'paid' : 'partial',
-      customer_number: customerNumber,
+      // Never clear a number the booking already carries.
+      ...(customerNumber ? { customer_number: customerNumber } : {}),
       customer_email: email,
       payment_method: isArrivalFee ? 'arrival' : isDeposit || downPaymentMet ? 'deposit' : 'card',
       co_retail_delivery_fee_applied: isColoradoFee,
