@@ -48,7 +48,7 @@ export async function getActiveJobs(userId?: string | null): Promise<ActiveJobSu
 
   const { data, error } = await supabaseAdmin
     .from("bookings")
-    .select("id, booking_date, scheduled_time")
+    .select("id, booking_date, scheduled_time, metadata")
     .eq("user_id", userId)
     .in("status", [...CARD_REQUIRED_JOB_STATUSES]);
 
@@ -62,15 +62,19 @@ export async function getActiveJobs(userId?: string | null): Promise<ActiveJobSu
     id: string;
     booking_date?: string | null;
     scheduled_time?: string | null;
+    metadata?: Record<string, unknown> | null;
   }>;
 
   // A job whose appointment and one-day settlement window are already in the
-  // past can no longer incur the fee, so it needs no authorization.
+  // past can no longer incur the fee, so it needs no authorization. Neither does
+  // a job that already paid it: holding another $20 against the same job would
+  // take the money twice.
   const holdBookingIds = rows
     .filter(
       (row) =>
         row.scheduled_time &&
         row.scheduled_time !== "No Installation" &&
+        !row.metadata?.restocking_fee_payment_intent_id &&
         isWithinSettlementWindow(row.booking_date, row.scheduled_time)
     )
     .map((row) => row.id);
