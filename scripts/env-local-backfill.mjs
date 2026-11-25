@@ -39,7 +39,8 @@ const present = new Set(keysFrom(localPath));
 
 /** Values a fresh local file should start with, rather than empty. */
 const seed = new Map([
-  ["NEXT_PUBLIC_SITE_URL", "http://localhost:3000"],
+  // NEXT_PUBLIC_SITE_URL is deliberately left empty: it is baked into the build,
+  // so a localhost value would ship to production and break customer links.
   ["BETTER_AUTH_URL", "http://localhost:3000"],
   ["NEXT_PUBLIC_BETTER_AUTH_URL", "http://localhost:3000"],
   ["CRON_SECRET", randomBytes(32).toString("hex")],
