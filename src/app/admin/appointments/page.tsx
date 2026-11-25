@@ -211,8 +211,12 @@ export default function AdminAppointmentsPage() {
   };
 
   const handleChargeRestockingFee = async (booking: any) => {
+      const lateReschedule =
+        booking.status !== "cancelled" && Boolean(booking.metadata?.late_reschedule_at);
       const confirmed = window.confirm(
-        "Charge the $20.00 late-cancellation restocking fee to the saved card? Confirm you verified the cancellation was inside 24 hours of the appointment."
+        lateReschedule
+          ? "Charge the $20.00 late-reschedule fee to the saved card? This appointment was moved inside 24 hours of its original time."
+          : "Charge the $20.00 late-cancellation restocking fee to the saved card? Confirm you verified the cancellation was inside 24 hours of the appointment."
       );
       if (!confirmed) return;
 
@@ -428,13 +432,13 @@ export default function AdminAppointmentsPage() {
 
                   {/* Right: Actions */}
                   <div className="p-6 bg-white/[0.01] flex items-center justify-end md:justify-center border-t md:border-t-0 md:border-l border-white/5 gap-2">
-                    {booking.status === "cancelled" &&
+                    {(booking.status === "cancelled" || Boolean(booking.metadata?.late_reschedule_at)) &&
                       (booking.metadata?.card_on_file_consent === true || booking.metadata?.card_on_file_consent === "true") &&
                       !booking.metadata?.restocking_fee_payment_intent_id && (
                         <Button
                           variant="outline"
                           size="icon"
-                          title="Charge $20 restocking fee to the card on file"
+                          title="Charge the $20 late-change fee to the card on file"
                           onClick={() => handleChargeRestockingFee(booking)}
                           className="h-10 w-10 border-amber-500/30 text-amber-400 hover:bg-amber-500/10 rounded-xl"
                         >

@@ -27,6 +27,17 @@ type SavedCard = {
   isDefault?: boolean;
 };
 
+type CardPolicy = {
+  activeJobs: number | null;
+  holdAmount: number;
+  purchaseCardId: string | null;
+  changingPurchaseCardRequiresHold: boolean;
+};
+
+function formatHold(amount: number | null | undefined) {
+  return `$${Number(amount ?? 20).toFixed(2)}`;
+}
+
 const BRAND_STYLES: Record<string, string> = {
   visa: "from-blue-500/25 to-blue-700/10",
   mastercard: "from-orange-500/25 to-red-600/10",
@@ -44,6 +55,7 @@ export default function PaymentMethodsPage() {
   const [clientSecret, setClientSecret] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [dialogOpen, setDialogOpen] = useState(false);
+  const [cardPolicy, setCardPolicy] = useState<CardPolicy | null>(null);
 
   const loadCards = useCallback(async (accessToken: string) => {
     const response = await fetch("/api/payment-methods", {
@@ -58,6 +70,7 @@ export default function PaymentMethodsPage() {
       throw new Error(data.error || "Could not load saved cards");
     }
     setCards(Array.isArray(data.cards) ? data.cards : []);
+    setCardPolicy(data.cardPolicy || null);
   }, []);
 
   useEffect(() => {
@@ -117,9 +130,14 @@ export default function PaymentMethodsPage() {
     setDialogOpen(false);
     setClientSecret(null);
 
+    // Making the new card the default is what replaces the card paying for an
+    // open job, and that is where the $20 authorization is placed.
+    let holdError: string | null = null;
+    let holdAmount = 0;
+
     if (paymentMethodId && token) {
       try {
-        await fetch("/api/payment-methods", {
+        const response = await fetch("/api/payment-methods", {
           method: "PATCH",
           headers: {
             "Content-Type": "application/json",
@@ -127,18 +145,32 @@ export default function PaymentMethodsPage() {
           },
           body: JSON.stringify({ id: paymentMethodId }),
         });
-      } catch {
-        // The card is saved either way; making it default is best effort.
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok || data.error) {
+          holdError = data.error || "Could not make the new card the default card";
+        } else {
+          holdAmount = Number(data.holdAmount || 0);
+        }
+      } catch (error: any) {
+        holdError = error?.message || "Could not make the new card the default card";
       }
     }
 
     if (token) {
       try {
         await loadCards(token);
-        toast.success("Card saved");
       } catch {
         toast.error("Card saved, but the list needs a refresh");
+        return;
       }
+    }
+
+    if (holdError) {
+      toast.error(`${holdError} The card is saved, and your previous card is still on file.`);
+    } else if (holdAmount > 0) {
+      toast.success(`Card saved — ${formatHold(holdAmount)} authorized, not charged`);
+    } else {
+      toast.success("Card saved");
     }
   };
 
@@ -157,7 +189,14 @@ export default function PaymentMethodsPage() {
       const data = await response.json().catch(() => ({}));
       if (!response.ok || data.error) throw new Error(data.error || "Could not update the default card");
       setCards((current) => current.map((item) => ({ ...item, isDefault: item.id === card.id })));
-      toast.success("Default card updated");
+      // The response reports the real amount held: one $20 hold per open job.
+      const heldAmount = Number(data.holdAmount || 0);
+      toast.success(
+        heldAmount > 0
+          ? `Default card updated — ${formatHold(heldAmount)} authorized, not charged`
+          : "Default card updated"
+      );
+      if (token) await loadCards(token);
     } catch (error: any) {
       toast.error(error?.message || "Could not update the default card");
     } finally {
@@ -165,8 +204,26 @@ export default function PaymentMethodsPage() {
     }
   }
 
+  const jobsOpen = (cardPolicy?.activeJobs ?? 0) > 0;
+
+  /** The card paying for an open job can only be replaced, never removed. */
+  function removalBlocked(card: SavedCard) {
+    return jobsOpen && (cards.length <= 1 || Boolean(card.isDefault));
+  }
+
+  function removalHint(card: SavedCard) {
+    if (!removalBlocked(card)) return undefined;
+    return cards.length <= 1
+      ? "Add a replacement card first — a card has to stay on file while a job is open."
+      : "Make another card the default first (this places the $20 authorization), then remove this one.";
+  }
+
   async function removeCard(card: SavedCard) {
     if (!token) return;
+    if (removalBlocked(card)) {
+      toast.error(removalHint(card) || "This card has to stay on file while a job is open");
+      return;
+    }
     if (!confirm(`Remove the card ending in ${card.last4}?`)) return;
 
     try {
@@ -229,6 +286,14 @@ export default function PaymentMethodsPage() {
         </div>
 
         <DashboardNav />
+
+        {jobsOpen && (
+          <div className="rounded-2xl border border-cyan-400/25 bg-cyan-400/10 px-5 py-4 text-xs font-bold uppercase tracking-widest text-cyan-200">
+            A job is still open, so a card stays on file. You can add a card or make another one the
+            default anytime — a {formatHold(cardPolicy?.holdAmount)} authorization is only placed
+            when the card paying for a job changes, one per open job.
+          </div>
+        )}
 
         {unavailable && (
           <div className="rounded-2xl border border-amber-400/25 bg-amber-400/10 px-5 py-4 text-xs font-bold uppercase tracking-widest text-amber-300">
@@ -317,12 +382,21 @@ export default function PaymentMethodsPage() {
                   </Button>
                   <Button
                     onClick={() => removeCard(card)}
-                    disabled={busyId === card.id}
+                    disabled={busyId === card.id || removalBlocked(card)}
+                    title={removalHint(card)}
                     variant="ghost"
-                    className="h-9 rounded-xl text-[9px] font-black uppercase tracking-widest text-foreground/50 hover:bg-red-500/10 hover:text-red-300"
-                    aria-label={`Remove card ending ${card.last4}`}
+                    className="h-9 rounded-xl text-[9px] font-black uppercase tracking-widest text-foreground/50 hover:bg-red-500/10 hover:text-red-300 disabled:opacity-40"
+                    aria-label={
+                      removalBlocked(card)
+                        ? `Card ending ${card.last4} has to stay on file while a job is open`
+                        : `Remove card ending ${card.last4}`
+                    }
                   >
-                    <Trash2 className="h-4 w-4" />
+                    {removalBlocked(card) ? (
+                      <Lock className="h-4 w-4" />
+                    ) : (
+                      <Trash2 className="h-4 w-4" />
+                    )}
                   </Button>
                 </div>
               </div>
@@ -331,7 +405,10 @@ export default function PaymentMethodsPage() {
         )}
 
         <p className="text-center text-[9px] font-bold uppercase tracking-widest text-foreground/35">
-          Card numbers never touch our servers. Removing a card does not change payments already made.
+          Card numbers never touch our servers. A $20 authorization (not a charge) confirms a
+          replacement card for each open job while that job still needs it. It stays pullable until
+          the 24-hour settlement window after the appointment closes, then is released, and it is
+          captured only for a late cancellation or reschedule of that job.
         </p>
       </div>
 

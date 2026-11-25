@@ -9,7 +9,7 @@
  * The seed is idempotent: staging and the duplicate archive are rebuilt, while
  * products and services are only added when their name does not exist yet.
  */
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import pg from 'pg';
@@ -81,6 +81,17 @@ try {
     await client.query(readFileSync(join(root, 'rls_policies.sql'), 'utf8'));
   }
 
+  // Schema migrations ship with the seed: every file in migrations/ is applied
+  // in filename order, which is what put the late-change booking guard on the
+  // database. Each migration is written to be safe to re-run.
+  const migrationsDir = join(root, 'migrations');
+  const migrations = existsSync(migrationsDir)
+    ? readdirSync(migrationsDir).filter((file) => file.endsWith('.sql')).sort()
+    : [];
+  for (const file of migrations) {
+    await client.query(readFileSync(join(migrationsDir, file), 'utf8'));
+  }
+
   const catalogRows = await one('select count(*) from public.sfd_denver_catalog');
   const distinctSkus = await one('select count(*) from public.sfd_denver_catalog_resolved');
   const duplicates = await one('select count(*) from public.sfd_denver_catalog_duplicates');
@@ -100,6 +111,7 @@ try {
      where description like 'Set-price bundle of %' order by base_price desc`)).rows;
 
   console.log(`applied in ${Date.now() - started} ms`);
+  console.log(`migrations             ${migrations.length} applied`);
   console.log(`catalog rows          ${catalogRows}`);
   console.log(`distinct SKUs         ${distinctSkus}`);
   console.log(`duplicate rows settled ${duplicates} (brand differs: ${brandConflicts}, price differs: ${priceConflicts})`);

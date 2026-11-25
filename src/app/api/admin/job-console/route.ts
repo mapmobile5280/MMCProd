@@ -5,6 +5,12 @@ import { requireOperator } from "@/lib/admin-auth";
 import { round2 } from "@/lib/payment-plans";
 import { normalizePromoCode } from "@/lib/promo";
 import { stripe } from "@/lib/stripe";
+import {
+  chargeRestockingFee,
+  isLateChange,
+  lateRescheduleMetadata,
+  releaseCardHoldsForBooking,
+} from "@/lib/card-on-file";
 
 export const dynamic = "force-dynamic";
 
@@ -543,9 +549,25 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ error: "A date and time window are required" }, { status: 400 });
       }
 
+      // How much notice the change got is measured against the appointment being
+      // moved, not the new one: moving a job that is already inside 24 hours is
+      // the late change the $20 fee covers.
+      const lateChange = isLateChange(booking.booking_date, booking.scheduled_time);
+      const existingMetadata = (booking.metadata || {}) as Record<string, unknown>;
+
+      // The marker is what lets the fee be collected for this job at all; a
+      // move made with plenty of notice never gets one.
+      const metadata = lateChange
+        ? lateRescheduleMetadata(existingMetadata, booking.booking_date, booking.scheduled_time)
+        : existingMetadata;
+
       const { error } = await supabase
         .from("bookings")
-        .update({ booking_date: date, scheduled_time: time })
+        .update({
+          booking_date: date,
+          scheduled_time: time,
+          ...(lateChange ? { metadata } : {}),
+        })
         .eq("id", booking.id);
       if (error) return NextResponse.json({ error: error.message }, { status: 400 });
 
@@ -557,10 +579,60 @@ export async function POST(request: NextRequest) {
           from_time: booking.scheduled_time || null,
           to_date: date,
           to_time: time,
+          late_change: lateChange,
         },
       });
 
-      return NextResponse.json({ ok: true, date, time }, { headers: { "Cache-Control": "no-store" } });
+      // Inside the 24-hour window a reschedule costs the same $20 as a late
+      // cancellation, pulled from this job's own hold (or charged to the card
+      // when no hold is open). With more notice the hold is simply released.
+      let fee:
+        | { ok: true; amount: number; paymentIntentId: string; alreadyCharged: boolean }
+        | { ok: false; error: string }
+        | null = null;
+
+      if (lateChange) {
+        const charged = await chargeRestockingFee({
+          bookingId: booking.id,
+          confirmedWithin24Hours: true,
+        });
+
+        if (charged.ok) {
+          fee = {
+            ok: true,
+            amount: charged.amount,
+            paymentIntentId: charged.paymentIntentId,
+            alreadyCharged: charged.alreadyCharged,
+          };
+          await writeAudit(booking.id, actor, {
+            action: "Late-reschedule fee charged",
+            detail: `$${charged.amount.toFixed(2)} · ${
+              charged.alreadyCharged ? "already charged" : `intent ${charged.paymentIntentId}`
+            }`,
+            metadata: {
+              amount: charged.amount,
+              payment_intent_id: charged.paymentIntentId,
+              already_charged: charged.alreadyCharged,
+            },
+          });
+        } else {
+          fee = { ok: false, error: charged.error };
+          // The move still happened. The failed fee stays visible on the job so
+          // an operator can retry it from the appointments queue.
+          await writeAudit(booking.id, actor, {
+            action: "Late-reschedule fee failed",
+            detail: charged.error,
+            metadata: { requires_action: charged.requiresAction || false },
+          });
+        }
+      } else {
+        await releaseCardHoldsForBooking(booking.id, "rescheduled_outside_24h");
+      }
+
+      return NextResponse.json(
+        { ok: true, date, time, lateChange, fee },
+        { headers: { "Cache-Control": "no-store" } }
+      );
     }
 
     if (body.action === "assign_technician") {

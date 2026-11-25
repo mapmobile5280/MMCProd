@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { requireStaff } from "@/lib/api-auth";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { logAudit } from "@/lib/audit-logger";
+import { releaseCardHoldsForBooking } from "@/lib/card-on-file";
 
 export async function POST(req: Request) {
   const auth = await requireStaff(req);
@@ -107,6 +108,11 @@ export async function POST(req: Request) {
         new_tech_status: newStatus
       }
     });
+
+    // 5. The card settles up to a day after the appointment. Keep the $20
+    // pullable for that window so a late cancellation or reschedule can still
+    // be collected, then let it drop off on its own.
+    await releaseCardHoldsForBooking(bookingId, "job_completed", { keepWhileSettling: true });
 
     return NextResponse.json({ success: true, booking, tech_status: newStatus });
   } catch (error: any) {

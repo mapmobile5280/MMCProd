@@ -117,6 +117,7 @@ export default function ProfilePage() {
   const [payments, setPayments] = useState<any[]>([]);
   const [cards, setCards] = useState<any[]>([]);
   const [cardsLoading, setCardsLoading] = useState(false);
+  const [cardPolicy, setCardPolicy] = useState<any>(null);
   const [preferences, setPreferences] = useState({ ...DEFAULT_PREFERENCES });
 
   const [loading, setLoading] = useState(true);
@@ -215,7 +216,10 @@ export default function ProfilePage() {
           headers: { Authorization: `Bearer ${session.access_token}` },
         });
         const data = await response.json().catch(() => ({}));
-        if (!cancelled) setCards(Array.isArray(data.cards) ? data.cards : []);
+        if (!cancelled) {
+          setCards(Array.isArray(data.cards) ? data.cards : []);
+          setCardPolicy(data.cardPolicy || null);
+        }
       } catch {
         if (!cancelled) toast.error("Could not load saved payment methods");
       } finally {
@@ -226,7 +230,22 @@ export default function ProfilePage() {
     return () => { cancelled = true; };
   }, [activeTab, user]);
 
+  const jobsOpen = (cardPolicy?.activeJobs ?? 0) > 0;
+
+  /** The card paying for an open job can be replaced, but not removed. */
+  const cardRemovalBlocked = (card: any) =>
+    jobsOpen && (cards.length <= 1 || Boolean(card.isDefault));
+
   const handleRemoveCard = async (id: string) => {
+    const card = cards.find((item) => item.id === id);
+    if (card && cardRemovalBlocked(card)) {
+      toast.error(
+        cards.length <= 1
+          ? "Add a replacement card first — a card has to stay on file while a job is open."
+          : "Make another card the default first, then remove this one."
+      );
+      return;
+    }
     if (!confirm("Remove this saved card from your account?")) return;
     try {
       const { data: { session } } = await supabase.auth.getSession();
@@ -483,6 +502,24 @@ export default function ProfilePage() {
         .update({ status: "cancelled" })
         .eq("id", bookingId);
       if (error) throw error;
+      // Cancelling with more than 24 hours' notice voids the $20 card hold; the
+      // server decides from the appointment time and leaves it alone inside the
+      // window, where the fee may still apply.
+      try {
+        const { data: { session } } = await supabase.auth.getSession();
+        if (session?.access_token) {
+          await fetch("/api/payment-methods/holds", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${session.access_token}`,
+            },
+            body: JSON.stringify({ bookingId }),
+          });
+        }
+      } catch {
+        // The authorization also expires on its own; never block the cancellation.
+      }
       setBookings(bookings.map((booking) => (booking.id === bookingId ? { ...booking, status: "cancelled" } : booking)));
       toast.success("Appointment cancelled");
     } catch (error: any) {
@@ -874,7 +911,8 @@ export default function ProfilePage() {
               <div>
                 <h2 className="text-2xl font-black uppercase italic tracking-tight">Payment methods</h2>
                 <p className="text-xs font-bold uppercase tracking-widest text-foreground/40">
-                  Cards are saved securely by Stripe when you pay while signed in
+                  Cards are saved securely by Stripe. While a job is open, a card stays on file and
+                  changing the card that pays for it places a $20 authorization.
                 </p>
               </div>
 
@@ -915,7 +953,13 @@ export default function ProfilePage() {
                           variant="ghost"
                           size="icon"
                           onClick={() => handleRemoveCard(card.id)}
-                          className="h-9 w-9 rounded-lg text-foreground/40 hover:bg-red-500/10 hover:text-red-400"
+                          disabled={cardRemovalBlocked(card)}
+                          title={
+                            cardRemovalBlocked(card)
+                              ? "A card has to stay on file while a job is open"
+                              : undefined
+                          }
+                          className="h-9 w-9 rounded-lg text-foreground/40 hover:bg-red-500/10 hover:text-red-400 disabled:opacity-40"
                           aria-label="Remove saved card"
                         >
                           <Trash2 className="h-4 w-4" />

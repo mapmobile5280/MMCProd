@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { stripe } from "@/lib/stripe";
 import { findOrCreateStripeCustomer } from "@/lib/stripe-customer";
+import { getActiveJobs, placeCardHold, releaseSettledCardHolds } from "@/lib/card-on-file";
+import { RESTOCKING_FEE } from "@/lib/restocking-policy";
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -15,6 +17,25 @@ async function getUser(request: NextRequest) {
   return data?.user ?? null;
 }
 
+/**
+ * The card that pays for an open job has to stay usable. Reading the open jobs
+ * fails closed: if we cannot tell, removals are refused rather than stranding a
+ * fee with no card to collect it from.
+ */
+async function readActiveJobs(userId: string) {
+  try {
+    const summary = await getActiveJobs(userId);
+    return { ...summary, error: false as const };
+  } catch {
+    return {
+      count: null,
+      bookingIds: [] as string[],
+      holdBookingIds: [] as string[],
+      error: true as const,
+    };
+  }
+}
+
 export async function GET(request: NextRequest) {
   try {
     if (!stripe) return NextResponse.json({ error: "Payments are not configured" }, { status: 503 });
@@ -26,11 +47,33 @@ export async function GET(request: NextRequest) {
       email: user.email,
       name: user.user_metadata?.full_name || user.user_metadata?.name,
     });
-    if (!customer) return NextResponse.json({ cards: [] });
+    if (!customer) {
+      return NextResponse.json({
+        cards: [],
+        cardPolicy: {
+          activeJobs: 0,
+          holdAmount: RESTOCKING_FEE,
+          purchaseCardId: null,
+          changingPurchaseCardRequiresHold: false,
+        },
+      });
+    }
 
-    const methods = await stripe.paymentMethods.list({ customer: customer.id, type: "card" });
+    // Return any $20 that is past its settlement window before listing cards,
+    // so a finished job never leaves money held.
+    await releaseSettledCardHolds({
+      userId: user.id,
+      email: user.email,
+      name: user.user_metadata?.full_name || user.user_metadata?.name,
+    });
+
+    const [methods, active] = await Promise.all([
+      stripe.paymentMethods.list({ customer: customer.id, type: "card" }),
+      readActiveJobs(user.id),
+    ]);
+
     const defaultMethod = customer.invoice_settings?.default_payment_method;
-    const defaultId =
+    const purchaseCardId =
       typeof defaultMethod === "string" ? defaultMethod : defaultMethod?.id ?? null;
 
     return NextResponse.json({
@@ -40,8 +83,17 @@ export async function GET(request: NextRequest) {
         last4: method.card?.last4 || "••••",
         expMonth: method.card?.exp_month || null,
         expYear: method.card?.exp_year || null,
-        isDefault: method.id === defaultId,
+        isDefault: method.id === purchaseCardId,
       })),
+      cardPolicy: {
+        activeJobs: active.count,
+        holdAmount: RESTOCKING_FEE,
+        purchaseCardId,
+        // A $20 authorization is only needed while a job still depends on the
+        // card. Without an open job a card can be added, swapped or removed
+        // freely.
+        changingPurchaseCardRequiresHold: (active.count ?? 0) > 0,
+      },
     });
   } catch (error) {
     console.error("Payment methods GET error:", error);
@@ -51,7 +103,9 @@ export async function GET(request: NextRequest) {
 
 /**
  * Starts saving a new card. The card itself is collected by Stripe Elements and
- * attached to the customer by the SetupIntent, never by our servers.
+ * attached to the customer by the SetupIntent, never by our servers. No hold is
+ * placed here: an extra card costs nothing, and the $20 authorization belongs to
+ * the moment the card paying for an open job is actually changed.
  */
 export async function POST(request: NextRequest) {
   try {
@@ -82,7 +136,14 @@ export async function POST(request: NextRequest) {
   }
 }
 
-/** Marks one of the customer's saved cards as the default. */
+/**
+ * Marks one of the customer's saved cards as the default.
+ *
+ * While a job is open this is a change to the card that pays for it, so the new
+ * card must authorize the $20 restocking fee first, once per open job. That
+ * authorization is a hold, not a charge: it is captured only if the
+ * late-change fee applies to that job.
+ */
 export async function PATCH(request: NextRequest) {
   try {
     if (!stripe) return NextResponse.json({ error: "Payments are not configured" }, { status: 503 });
@@ -106,17 +167,64 @@ export async function PATCH(request: NextRequest) {
       return NextResponse.json({ error: "Card not found" }, { status: 404 });
     }
 
+    const active = await readActiveJobs(user.id);
+    if (active.error) {
+      return NextResponse.json(
+        { error: "Could not check your open jobs. Please try again." },
+        { status: 503 }
+      );
+    }
+
+    const currentDefault = customer.invoice_settings?.default_payment_method;
+    const currentDefaultId =
+      typeof currentDefault === "string" ? currentDefault : currentDefault?.id ?? null;
+
+    if (active.count && currentDefaultId !== id) {
+      const placed = await placeCardHold({
+        customerId: customer.id,
+        paymentMethodId: id,
+        userId: user.id,
+        bookingIds: active.holdBookingIds,
+      });
+
+      if (!placed.ok) {
+        return NextResponse.json(
+          { error: placed.error, requiresAction: placed.requiresAction || false },
+          { status: placed.status || 402 }
+        );
+      }
+
+      await stripe.customers.update(customer.id, {
+        invoice_settings: { default_payment_method: id },
+      });
+
+      // One hold per open job, so the customer is told the real amount held.
+      return NextResponse.json({
+        ok: true,
+        holdAmount: placed.amount,
+        holdsPlaced: placed.holds.length,
+      });
+    }
+
     await stripe.customers.update(customer.id, {
       invoice_settings: { default_payment_method: id },
     });
 
-    return NextResponse.json({ ok: true });
+    return NextResponse.json({ ok: true, holdAmount: 0, holdsPlaced: 0 });
   } catch (error) {
     console.error("Payment methods PATCH error:", error);
     return NextResponse.json({ error: "Could not update the default card" }, { status: 500 });
   }
 }
 
+/**
+ * Removes a saved card, but never the one an open job still depends on.
+ *
+ * With more than one card the customer can make another card the default (which
+ * places the $20 authorization) and then remove the old one. The only card on
+ * file cannot be removed while a job is open, because the fee would then have no
+ * card to charge.
+ */
 export async function DELETE(request: NextRequest) {
   try {
     if (!stripe) return NextResponse.json({ error: "Payments are not configured" }, { status: 503 });
@@ -138,6 +246,42 @@ export async function DELETE(request: NextRequest) {
     const owner = typeof method.customer === "string" ? method.customer : method.customer?.id;
     if (owner !== customer.id) {
       return NextResponse.json({ error: "Card not found" }, { status: 404 });
+    }
+
+    const active = await readActiveJobs(user.id);
+    if (active.error) {
+      return NextResponse.json(
+        { error: "Could not check your open jobs. Please try again." },
+        { status: 503 }
+      );
+    }
+
+    if (active.count) {
+      const methods = await stripe.paymentMethods.list({ customer: customer.id, type: "card" });
+      const defaultMethod = customer.invoice_settings?.default_payment_method;
+      const defaultId =
+        typeof defaultMethod === "string" ? defaultMethod : defaultMethod?.id ?? null;
+
+      if (methods.data.length <= 1) {
+        return NextResponse.json(
+          {
+            error:
+              "Add a replacement card before removing the only card on file while a job is still open. The $20 fee needs a card it can charge.",
+          },
+          { status: 409 }
+        );
+      }
+
+      if (id === defaultId) {
+        return NextResponse.json(
+          {
+                          error: `Make another card the default first. Changing the card that pays for an open job places a $${RESTOCKING_FEE.toFixed(
+                2
+              )} authorization hold on the new card for each open job.`,
+          },
+          { status: 409 }
+        );
+      }
     }
 
     await stripe.paymentMethods.detach(id);

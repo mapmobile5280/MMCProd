@@ -839,21 +839,58 @@ function BookingContent() {
         };
 
         if (editId) {
-          const { data: bData, error: bErr } = await supabase
-            .from("bookings")
-            .update(bookingData)
-            .eq("id", editId)
-            .select()
-            .single();
-          if (bErr) throw bErr;
-          booking = bData;
+          const nextDate = installRequired ? selectedDate?.toISOString() : null;
+          const nextTime = installRequired ? selectedTime : "No Installation";
 
-          await logAudit({
-            action: "UPDATE_BOOKING",
-            entityType: "booking",
-            entityId: booking.id,
-            metadata: { type: "edit", changes: bookingData }
+          // The whole edit is saved by the server, appointment included. That
+          // keeps a paid job editable (PostgREST refuses those updates) and
+          // keeps the late-change decision on the server: the browser never
+          // writes the fee metadata, and a move can no longer half-save.
+          const editFields: Record<string, unknown> = { ...bookingData };
+          delete editFields.booking_date;
+          delete editFields.scheduled_time;
+          delete editFields.metadata;
+          delete editFields.customer_email;
+          delete editFields.payment_method;
+
+          const editRes = await fetch(`/api/bookings/${editId}/edit`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", ...authHeaders },
+            body: JSON.stringify({
+              bookingDate: nextDate,
+              scheduledTime: nextTime,
+              updates: editFields,
+            }),
           });
+          const editData = await editRes.json().catch(() => ({}));
+          if (!editRes.ok || editData.error) {
+            throw new Error(editData.error || "Could not save the booking");
+          }
+
+          // A paid job keeps the amount it was paid on. If this edit changed the
+          // price, say so instead of letting the old total stand unmentioned.
+          if (editData.priceChange) {
+            const requested = Number(editData.priceChange.requestedTotal || 0);
+            const paid = Number(editData.priceChange.paidTotal || 0);
+            const difference = Number(editData.priceChange.difference || 0);
+            toast.warning(
+              difference > 0
+                ? `This job was already paid $${paid.toFixed(2)}, and the new selection comes to $${requested.toFixed(2)}: $${difference.toFixed(2)} more is owed. Nothing was charged now — the difference is flagged on the job.`
+                : `This job was already paid $${paid.toFixed(2)}, and the new selection comes to $${requested.toFixed(2)}: $${Math.abs(difference).toFixed(2)} less. Nothing was refunded now — the difference is flagged on the job.`
+            );
+          }
+
+          if (editData.fee && editData.fee.ok === false) {
+            toast.error(
+              `Booking updated, but the $20 late-change fee could not be captured: ${editData.fee.error}`
+            );
+          } else if (editData.fee?.ok && !editData.fee.alreadyCharged) {
+            toast.success(
+              `$${Number(editData.fee.amount || 20).toFixed(2)} late-reschedule fee captured`
+            );
+          }
+
+          booking = editData.booking;
         } else {
           const { data: bData, error: bErr } = await supabase.from("bookings").insert({
             ...bookingData,
@@ -922,7 +959,9 @@ function BookingContent() {
           setDepositAmount(Number(depositData.amount));
           setArrivalFeeClientSecret(depositData.clientSecret);
           setShowArrivalFeePayment(true);
-        } else if (editId && booking.payment_status === 'paid' && totalAmount <= booking.total_amount) {
+        } else if (editId && booking.payment_status === 'paid') {
+          // A paid job keeps the amount it was paid on; editing it never asks
+          // for a second payment.
           toast.success("Booking updated successfully!");
           router.push(`/book?success=true&booking_id=${booking.id}`);
         } else {

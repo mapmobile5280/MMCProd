@@ -37,6 +37,8 @@ type JobRow = {
   paid_amount: number | null;
   install_type: string | null;
   technician_name: string | null;
+  /** Late-change and price-edit markers live here. */
+  metadata?: Record<string, any> | null;
 };
 
 type Payment = {
@@ -170,6 +172,46 @@ export default function JobConsolePage() {
         return;
       }
       toast.success(data.code ? `${success}: ${data.code}` : success);
+      // A move inside the 24-hour window also pulls this job's $20 hold.
+      if (data.fee?.ok) {
+        toast.success(
+          data.fee.alreadyCharged
+            ? "Late-reschedule fee was already charged"
+            : `$${Number(data.fee.amount || 20).toFixed(2)} late-reschedule fee captured`
+        );
+      } else if (data.fee && data.fee.ok === false) {
+        toast.error(`Job moved, but the $20 fee was not captured: ${data.fee.error}`);
+      }
+      await open(detail.job.id);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  // A late change made straight through the API is stamped by the database but
+  // no route charged it. Settling it is an explicit operator action, never a
+  // side effect of opening the job.
+  const collectLateFee = async () => {
+    if (!detail) return;
+    setBusy("late_fee");
+    try {
+      const res = await fetch("/api/admin/late-change-fees", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...(await authHeader()) },
+        body: JSON.stringify({ bookingId: detail.job.id }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast.error(data.error || "Could not collect the late-change fee");
+        return;
+      }
+      if (data.collected) {
+        toast.success("Late-change fee collected from the card on file");
+      } else if (data.owed) {
+        toast.error("The fee is owed but could not be collected. Check the card on file and consent.");
+      } else {
+        toast.message("No late-change fee is owed for this job");
+      }
       await open(detail.job.id);
     } finally {
       setBusy(null);
@@ -324,6 +366,13 @@ export default function JobConsolePage() {
                   <p className="text-[10px] uppercase tracking-widest text-foreground/40">
                     Outstanding {money(Number(detail.job.total_amount || 0) - Number(detail.job.paid_amount || 0))}
                   </p>
+                  {detail.job.metadata?.edit_price_change && (
+                    <p className="text-[10px] font-bold uppercase tracking-widest text-amber-400">
+                      Customer edit priced this at {money(detail.job.metadata.edit_price_change.requestedTotal)} · paid{" "}
+                      {money(detail.job.metadata.edit_price_change.paidTotal)} · difference{" "}
+                      {money(detail.job.metadata.edit_price_change.difference)} outstanding
+                    </p>
+                  )}
                 </div>
                 <div className="space-y-1">
                   <p className="text-[10px] font-black uppercase tracking-widest text-foreground/40">Sale</p>
@@ -420,6 +469,30 @@ export default function JobConsolePage() {
                 )}
               </CardContent>
             </Card>
+
+            {detail.job.metadata?.late_reschedule_at && (
+              <Card className="glass-card border-white/10">
+                <CardContent className="space-y-3 p-6">
+                  <h3 className="flex items-center gap-2 text-xs font-black uppercase tracking-widest"><Wallet className="h-4 w-4 text-primary" /> Late-change fee</h3>
+                  <p className="text-xs text-foreground/60">
+                    This appointment was moved inside 24 hours of its original time, so the $20 fee is owed.
+                  </p>
+                  {detail.job.metadata?.restocking_fee_payment_intent_id ? (
+                    <p className="text-[10px] font-black uppercase tracking-widest text-primary">
+                      Fee collected · {detail.job.metadata.restocking_fee_payment_intent_id}
+                    </p>
+                  ) : (
+                    <Button
+                      disabled={busy === "late_fee"}
+                      onClick={() => void collectLateFee()}
+                      className="h-10 w-full border border-white/10 bg-white/5 text-[10px] font-black uppercase tracking-widest"
+                    >
+                      {busy === "late_fee" ? <Loader2 className="h-4 w-4 animate-spin" /> : "Collect $20 fee"}
+                    </Button>
+                  )}
+                </CardContent>
+              </Card>
+            )}
 
             <Card className="glass-card border-white/10">
               <CardContent className="space-y-3 p-6">
