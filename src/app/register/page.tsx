@@ -39,6 +39,44 @@ function RegisterContent() {
       });
 
       if (error) {
+        // The project uses Supabase's built-in mailer, which refuses after a
+        // couple of messages an hour (over_email_send_rate_limit). Losing the
+        // signup there is worse than deferring verification, so create the
+        // account confirmed and sign the customer straight in; the deferred
+        // verification is recorded on the user and in the audit log.
+        const mailerUnavailable =
+          (error as { status?: number }).status === 429 ||
+          /email|mail|smtp/i.test(error.message || "");
+
+        if (mailerUnavailable) {
+          const fallback = await fetch("/api/auth/signup-fallback", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ email, password, fullName }),
+          });
+          const payload = await fallback.json().catch(() => ({}));
+
+          if (fallback.ok && payload?.ok) {
+            const { data: signIn, error: signInError } = await supabase.auth.signInWithPassword({
+              email,
+              password,
+            });
+
+            if (!signInError && signIn?.session?.access_token) {
+              await fetch("/api/auth/ensure-profile", {
+                method: "POST",
+                headers: { Authorization: `Bearer ${signIn.session.access_token}` },
+              }).catch(() => null);
+              toast.success("Account created — you're signed in and ready to book.");
+              router.push(redirect);
+              return;
+            }
+          } else if (payload?.error) {
+            toast.error(payload.error);
+            return;
+          }
+        }
+
         toast.error(error.message);
         return;
       }

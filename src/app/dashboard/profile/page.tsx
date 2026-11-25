@@ -497,33 +497,41 @@ export default function ProfilePage() {
   const handleCancelBooking = async (bookingId: string) => {
     if (!confirm("Cancel this appointment?")) return;
     try {
-      const { error } = await supabase
-        .from("bookings")
-        .update({ status: "cancelled" })
-        .eq("id", bookingId);
-      if (error) throw error;
-      // Cancelling with more than 24 hours' notice voids the $20 card hold; the
-      // server decides from the appointment time and leaves it alone inside the
-      // window, where the fee may still apply.
-      try {
-        const { data: { session } } = await supabase.auth.getSession();
-        if (session?.access_token) {
-          await fetch("/api/payment-methods/holds", {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              Authorization: `Bearer ${session.access_token}`,
-            },
-            body: JSON.stringify({ bookingId }),
-          });
-        }
-      } catch {
-        // The authorization also expires on its own; never block the cancellation.
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
+      if (!session?.access_token) throw new Error("Please sign in again to cancel this appointment.");
+
+      // The server cancels the job and decides the fee from the appointment
+      // being cancelled: inside 24 hours the $20 hold is captured, with more
+      // notice it is released. Cancelling straight through PostgREST used to
+      // skip that, and it failed outright on a paid job.
+      const response = await fetch(`/api/bookings/${bookingId}/cancel`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${session.access_token}`,
+        },
+        body: JSON.stringify({}),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || data.error) {
+        throw new Error(data.error || "Could not cancel this appointment.");
       }
+
       setBookings(bookings.map((booking) => (booking.id === bookingId ? { ...booking, status: "cancelled" } : booking)));
-      toast.success("Appointment cancelled");
+
+      if (data.fee?.ok) {
+        toast.success(
+          `Appointment cancelled — $${Number(data.fee.amount).toFixed(2)} late-cancellation fee charged to your card on file`
+        );
+      } else if (data.fee && data.fee.ok === false) {
+        toast.warning(`Appointment cancelled. The fee still needs to be collected: ${data.fee.error}`);
+      } else {
+        toast.success("Appointment cancelled");
+      }
     } catch (error: any) {
-      toast.error("This appointment can no longer be cancelled online. Please contact support.");
+      toast.error(error?.message || "This appointment can no longer be cancelled online. Please contact support.");
     }
   };
 

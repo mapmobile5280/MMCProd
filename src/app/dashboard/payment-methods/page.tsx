@@ -288,7 +288,7 @@ export default function PaymentMethodsPage() {
         <DashboardNav />
 
         {jobsOpen && (
-          <div className="rounded-2xl border border-cyan-400/25 bg-cyan-400/10 px-5 py-4 text-xs font-bold uppercase tracking-widest text-cyan-200">
+          <div className="rounded-2xl border border-cyan-500/40 bg-cyan-500/15 px-5 py-4 text-xs font-bold uppercase tracking-widest text-foreground">
             A job is still open, so a card stays on file. You can add a card or make another one the
             default anytime — a {formatHold(cardPolicy?.holdAmount)} authorization is only placed
             when the card paying for a job changes, one per open job.
@@ -296,7 +296,7 @@ export default function PaymentMethodsPage() {
         )}
 
         {unavailable && (
-          <div className="rounded-2xl border border-amber-400/25 bg-amber-400/10 px-5 py-4 text-xs font-bold uppercase tracking-widest text-amber-300">
+          <div className="rounded-2xl border border-amber-500/40 bg-amber-500/15 px-5 py-4 text-xs font-bold uppercase tracking-widest text-foreground">
             Card storage is not configured on this deployment yet.
           </div>
         )}
