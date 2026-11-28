@@ -358,18 +358,31 @@
 }
 
 /*
- * Toasts. Sonner pins its toaster to the viewport, but the site header is also
- * fixed and its height changes per breakpoint (h-16, 4.5rem at xs, 5rem at lg,
- * 6.5rem at xl). Left alone, toasts land at 16px and render over/behind the
- * navbar instead of on top of the page, so the stack starts below the header.
+ * Notifications: always the top layer, always inside the viewport.
+ *
+ * Stacking. Notifications must sit above every modal and overlay on the site.
+ * The tallest overlay in the app is the service-network lightbox at z-[9999];
+ * the header is z-50, drawers and the assistant z-[60]-z-[80], the cookie
+ * banner and booking modal z-[100]. The toaster is pinned above all of them —
+ * at 100 it sat level with the cookie banner and below the lightbox.
+ *
+ * Position. Sonner pins the toaster to the viewport, but the site header is
+ * fixed too and its height changes per breakpoint (h-16, 4.5rem at xs, 5rem at
+ * lg, 6.5rem at xl), so the stack is offset below the header rather than at
+ * 16px where it rendered over the navbar. The offset also clears the notch on
+ * notched devices, so the first toast is never clipped by the physical edge.
  */
 [data-sonner-toaster] {
   --nav-height: 4rem;
-  z-index: 100 !important;
+  z-index: 2147483000 !important;
+  max-height: calc(100dvh - var(--nav-height) - 1.5rem);
 }
 
 [data-sonner-toaster][data-y-position="top"] {
-  top: calc(var(--nav-height) + 0.75rem) !important;
+  top: max(
+    calc(var(--nav-height) + 0.75rem),
+    calc(env(safe-area-inset-top, 0px) + 0.75rem)
+  ) !important;
   bottom: auto !important;
 }
 

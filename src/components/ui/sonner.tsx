@@ -15,6 +15,12 @@ const Toaster = ({ ...props }: ToasterProps) => {
     <Sonner
       theme={resolvedTheme}
       className="toaster group"
+      // Cap the stack so a burst of notifications can never grow past the
+      // viewport on a short screen, and show them expanded: collapsed cards sit
+      // as slivers behind the newest until hovered, which hides the message the
+      // user was just told.
+      visibleToasts={3}
+      expand
       style={
         {
           "--normal-bg": "var(--popover)",
