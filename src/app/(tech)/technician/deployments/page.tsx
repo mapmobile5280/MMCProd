@@ -9,6 +9,7 @@ import {
 import { useTechLocationBeacon } from "@/lib/use-tech-location-beacon";
 import { ARRIVAL_RADIUS_MILES } from "@/lib/tech-tracking";
 import { TechLiveMapModal } from "@/components/technician/TechLiveMapModal";
+import { NewJobDialog } from "@/components/technician/NewJobDialog";
 import { SignaturePad } from "@/components/technician/SignaturePad";
 
 import { useState, useEffect, useRef } from "react";
@@ -44,6 +45,7 @@ import {
   Timer,
   Navigation,
   Crosshair,
+  Plus,
   Radio
 } from "lucide-react";
 import { toast } from "sonner";
@@ -108,6 +110,7 @@ export default function DeploymentsHub() {
   const [arrivalDistance, setArrivalDistance] = useState<number | null>(null);
   const [arriving, setArriving] = useState(false);
   const [showLiveMap, setShowLiveMap] = useState(false);
+  const [showNewJob, setShowNewJob] = useState(false);
   const knownAvailableIds = useRef<Set<string>>(new Set());
   const initialLoadComplete = useRef(false);
   const arrivalRequest = useRef<string | null>(null);
@@ -698,6 +701,16 @@ export default function DeploymentsHub() {
             <Button
               variant="outline"
               size="sm"
+              onClick={() => setShowNewJob(true)}
+              title="New job"
+              className="h-10 shrink-0 rounded-xl border-primary/30 bg-primary/10 px-3 text-primary hover:bg-primary/20"
+            >
+              <Plus className="h-4 w-4 sm:mr-2" />
+              <span className="hidden sm:inline text-[10px] font-black uppercase tracking-widest">New Job</span>
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
               onClick={() => router.push("/technician/tools")}
               className="h-10 border-primary/30 text-primary hover:bg-primary/10 rounded-xl text-[10px] font-black uppercase tracking-widest"
             >
@@ -854,6 +867,12 @@ export default function DeploymentsHub() {
       {showLiveMap && activeJob && (
         <TechLiveMapModal bookingId={activeJob.id} onClose={() => setShowLiveMap(false)} />
       )}
+
+      <NewJobDialog
+        open={showNewJob}
+        onOpenChange={setShowNewJob}
+        onCreated={() => { void fetchDeployments(); }}
+      />
 
       <Dialog open={!!incomingJob} onOpenChange={(open) => !open && setIncomingJob(null)}>
         <DialogContent className="bg-[#0a0a0a] border-red-500/30 text-white rounded-[2rem] max-w-lg p-0 overflow-hidden">
