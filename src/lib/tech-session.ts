@@ -82,3 +82,20 @@ export function verifyTechSessionToken(
     return null;
   }
 }
+
+/**
+ * Whether a verified token still represents a live staff member.
+ *
+ * A signed token cannot be deleted, so revocation is a counter comparison:
+ * bumping `profiles.session_version` invalidates every token minted before it,
+ * and `staff_removed_at` kills them regardless of the counter.
+ */
+export function isTechSessionCurrent(
+  profile: { session_version?: number | string | null; staff_removed_at?: string | null; role?: string | null } | null | undefined,
+  payload: Pick<TechSessionPayload, "ver">
+): boolean {
+  if (!profile) return false;
+  if (profile.staff_removed_at) return false;
+  if (profile.role !== "admin" && profile.role !== "technician") return false;
+  return Number(profile.session_version ?? 0) === Number(payload.ver ?? 0);
+}

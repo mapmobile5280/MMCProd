@@ -108,7 +108,7 @@ export default function ShopHub() {
     if (!selectedJob || !selectedTech || verificationCode1 !== verificationCode2) return;
     setIsAssigning(true);
     try {
-      const res = await staffFetch("/api/admin/staff/accept-job", {
+      const res = await staffFetch(`/api/tech/jobs/${selectedJob.id}/accept`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

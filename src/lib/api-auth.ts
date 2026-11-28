@@ -1,8 +1,8 @@
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "./supabase-admin";
-import { verifyTechSessionToken } from "./tech-session";
+import { isTechSessionCurrent, verifyTechSessionToken } from "./tech-session";
 import { readTechCookie } from "./tech-cookie";
-import { isSameOrigin } from "./request-guard";
+import { isMutatingMethod, isSameOrigin } from "./request-guard";
 
 export type StaffRole = "admin" | "technician";
 
@@ -10,8 +10,6 @@ export interface StaffSession {
   userId: string;
   role: StaffRole;
 }
-
-const MUTATING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
 /**
  * Authenticates a staff API call.
@@ -72,7 +70,7 @@ export async function requireStaff(
 
   // A cookie is sent automatically by the browser, so a hub session carried in
   // one needs the same-origin check that header auth never needed.
-  if (cookieToken && MUTATING_METHODS.has(req.method) && !isSameOrigin(req)) {
+  if (cookieToken && isMutatingMethod(req.method) && !isSameOrigin(req)) {
     return { response: NextResponse.json({ error: "Forbidden" }, { status: 403 }) };
   }
 
@@ -88,11 +86,7 @@ export async function requireStaff(
 
   // Revocation: a session minted before the counter was bumped is dead, and a
   // technician who has been removed from staff loses access immediately.
-  if (
-    !profile ||
-    profile.staff_removed_at ||
-    Number(profile.session_version ?? 0) !== hubSession.ver
-  ) {
+  if (!profile || !isTechSessionCurrent(profile, hubSession)) {
     return { response: NextResponse.json({ error: "Session expired" }, { status: 401 }) };
   }
 

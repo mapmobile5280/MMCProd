@@ -53,6 +53,11 @@ export function rateLimit(key: string, limit: number, windowMs: number): RateLim
   return { ok: true, retryAfter: 0, remaining: limit - hits.length };
 }
 
+/** Methods that change state, and therefore need a CSRF-style check. */
+export function isMutatingMethod(method: string): boolean {
+  return ["POST", "PUT", "PATCH", "DELETE"].includes(method.toUpperCase());
+}
+
 function normaliseHost(value: string): string {
   try {
     return new URL(value).host.toLowerCase();

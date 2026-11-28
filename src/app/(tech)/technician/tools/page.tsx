@@ -127,7 +127,7 @@ export default function TechTools() {
   const startJob = async (bookingId: string) => {
     if (!techSession) return;
     try {
-      const res = await staffFetch("/api/admin/staff/start-job", {
+      const res = await staffFetch(`/api/tech/jobs/${bookingId}/start`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -149,7 +149,7 @@ export default function TechTools() {
     if (!techSession || !completingJob) return;
     setIsSubmittingCompletion(true);
     try {
-      const res = await staffFetch("/api/admin/staff/complete-job", {
+      const res = await staffFetch(`/api/tech/jobs/${completingJob.id}/complete`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

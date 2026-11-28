@@ -373,7 +373,7 @@ export default function DeploymentsHub() {
         console.warn("Geolocation failed, proceeding without distance check");
       }
 
-      const res = await staffFetch("/api/admin/staff/accept-job", {
+      const res = await staffFetch(`/api/tech/jobs/${bookingId}/accept`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -413,7 +413,7 @@ export default function DeploymentsHub() {
   const undoArrival = async (bookingId: string) => {
     if (!techSession) return;
     try {
-      const res = await staffFetch("/api/admin/staff/undo-arrival", {
+      const res = await staffFetch(`/api/tech/jobs/${bookingId}/undo-arrival`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ bookingId, techId: techSession.id }),
@@ -455,7 +455,7 @@ export default function DeploymentsHub() {
         }
       }
 
-      const response = await staffFetch("/api/admin/staff/arrive-job", {
+      const response = await staffFetch(`/api/tech/jobs/${bookingId}/arrive`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ bookingId, techId: techSession.id, techLat, techLon }),
@@ -553,7 +553,7 @@ export default function DeploymentsHub() {
   const startJob = async (bookingId: string) => {
     if (!techSession) return;
     try {
-      const res = await staffFetch("/api/admin/staff/start-job", {
+      const res = await staffFetch(`/api/tech/jobs/${bookingId}/start`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -575,7 +575,7 @@ export default function DeploymentsHub() {
     if (!techSession || !completingJob) return;
     setIsSubmittingCompletion(true);
     try {
-      const res = await staffFetch("/api/admin/staff/complete-job", {
+      const res = await staffFetch(`/api/tech/jobs/${completingJob.id}/complete`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
