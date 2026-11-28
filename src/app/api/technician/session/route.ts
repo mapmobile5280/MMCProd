@@ -1,17 +1,28 @@
 import { NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
-import { createTechSessionToken } from "@/lib/tech-session";
+import { createTechSessionToken, verifyTechSessionToken } from "@/lib/tech-session";
+import {
+  clearedTechSessionCookie,
+  readTechCookie,
+  techSessionCookie,
+} from "@/lib/tech-cookie";
 import { guardPaymentRequest } from "@/lib/payment-guard";
+import { rateLimit } from "@/lib/request-guard";
 
 export const dynamic = "force-dynamic";
 
+const NO_STORE = { "Cache-Control": "no-store" };
+
 /**
- * Exchange a technician map ID / access code for a short-lived signed hub
- * session. This keeps the access code out of subsequent API calls.
+ * Exchange a technician map ID / access code for a signed hub session.
+ *
+ * The token is returned in an HttpOnly cookie, never in the JSON body: keeping
+ * it out of JavaScript is the point of moving off localStorage. The body carries
+ * only what the hub needs to render a name and a map ID.
  */
 export async function POST(request: Request) {
-  // The hub unlocks with a 4-digit access code, so the attempt rate is the
-  // only thing standing between that code and a brute-force script.
+  // The hub unlocks with a short access code, so the attempt rate is the only
+  // thing standing between that code and a brute-force script.
   const blocked = await guardPaymentRequest(request, {
     bucket: "technician-session",
     limit: 10,
@@ -30,9 +41,19 @@ export async function POST(request: Request) {
     );
   }
 
+  // Per-map-ID attempt limit, so guessing against one technician is bounded even
+  // when the attempts come from many addresses.
+  const perMap = rateLimit(`technician-session-map:${mapId}`, 8, 15 * 60_000);
+  if (!perMap.ok) {
+    return NextResponse.json(
+      { error: "Too many attempts for this MAP ID. Try again later." },
+      { status: 429, headers: { "Retry-After": String(perMap.retryAfter) } }
+    );
+  }
+
   const { data: profile, error } = await supabaseAdmin
     .from("profiles")
-    .select("id, full_name, role, map_id, access_code")
+    .select("id, full_name, role, map_id, access_code, session_version, staff_removed_at")
     .eq("map_id", mapId)
     .eq("access_code", accessCode)
     .maybeSingle();
@@ -40,6 +61,7 @@ export async function POST(request: Request) {
   if (
     error ||
     !profile ||
+    profile.staff_removed_at ||
     (profile.role !== "admin" && profile.role !== "technician")
   ) {
     return NextResponse.json(
@@ -52,6 +74,7 @@ export async function POST(request: Request) {
     sub: profile.id,
     role: profile.role,
     mapId: profile.map_id || "ADMIN",
+    ver: Number(profile.session_version ?? 0),
   });
 
   if (!signed) {
@@ -63,7 +86,6 @@ export async function POST(request: Request) {
 
   return NextResponse.json(
     {
-      token: signed.token,
       expiresAt: signed.expiresAt,
       technician: {
         id: profile.id,
@@ -72,6 +94,62 @@ export async function POST(request: Request) {
         mapId: profile.map_id || "ADMIN",
       },
     },
-    { headers: { "Cache-Control": "no-store" } }
+    {
+      headers: {
+        ...NO_STORE,
+        "Set-Cookie": techSessionCookie(signed.token, signed.expiresAt),
+      },
+    }
+  );
+}
+
+/**
+ * Hydrates the hub from the cookie alone. Without this a technician opening the
+ * hub on a device with a valid session but no local storage would be shown the
+ * login form even though every API call would have succeeded.
+ */
+export async function GET(request: Request) {
+  const token = readTechCookie(request) ?? request.headers.get("x-tech-session");
+  const payload = verifyTechSessionToken(token);
+  if (!payload) {
+    return NextResponse.json({ error: "No active session" }, { status: 401, headers: NO_STORE });
+  }
+
+  const { data: profile } = await supabaseAdmin
+    .from("profiles")
+    .select("id, full_name, role, map_id, session_version, staff_removed_at")
+    .eq("id", payload.sub)
+    .maybeSingle();
+
+  if (
+    !profile ||
+    profile.staff_removed_at ||
+    Number(profile.session_version ?? 0) !== payload.ver
+  ) {
+    return NextResponse.json(
+      { error: "Session expired" },
+      { status: 401, headers: { ...NO_STORE, "Set-Cookie": clearedTechSessionCookie() } }
+    );
+  }
+
+  return NextResponse.json(
+    {
+      expiresAt: payload.exp,
+      technician: {
+        id: profile.id,
+        name: profile.full_name || "Technician",
+        role: profile.role,
+        mapId: profile.map_id || "ADMIN",
+      },
+    },
+    { headers: NO_STORE }
+  );
+}
+
+/** Sign out: the cookie is the session, so clearing it ends the session. */
+export async function DELETE() {
+  return NextResponse.json(
+    { success: true },
+    { headers: { ...NO_STORE, "Set-Cookie": clearedTechSessionCookie() } }
   );
 }

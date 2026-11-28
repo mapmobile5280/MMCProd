@@ -36,6 +36,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { attachBookingRelations } from "@/lib/booking-relations";
+import { endTechSession, loadTechSession, storeTechSession } from "@/lib/tech-session-client";
 
 const stripePromise = getStripe();
 
@@ -192,17 +193,12 @@ export default function TechnicianDashboard() {
 
   useEffect(() => {
     async function initSession() {
-      const savedSession = localStorage.getItem("tech_auth_session");
-      if (savedSession) {
-        const parsed = JSON.parse(savedSession);
-        if (Date.now() < parsed.expiresAt) {
-          setTechSession(parsed);
-          setUserMapId(parsed.mapId);
-          setIsAuthorized(true);
-          return;
-        } else {
-          localStorage.removeItem("tech_auth_session");
-        }
+      const restored = await loadTechSession();
+      if (restored) {
+        setTechSession(restored);
+        setUserMapId(restored.mapId);
+        setIsAuthorized(true);
+        return;
       }
 
       const { data: { session } } = await supabase.auth.getSession();
@@ -219,13 +215,13 @@ export default function TechnicianDashboard() {
             mapId: profile.map_id || "ADMIN",
             id: session.user.id,
             name: profile.full_name || "Administrator",
-            role: "admin",
+            role: "admin" as const,
             expiresAt: Date.now() + 10 * 60 * 60 * 1000
           };
           setTechSession(adminSession);
           setUserMapId(profile.map_id || "ADMIN");
           setIsAuthorized(true);
-          localStorage.setItem("tech_auth_session", JSON.stringify(adminSession));
+          storeTechSession(adminSession);
         }
       }
     }
@@ -283,24 +279,7 @@ export default function TechnicianDashboard() {
       });
       const data = await response.json().catch(() => ({}));
 
-      if (!response.ok || !data?.technician || !data?.token) {
-        // Fallback for test credentials
-        if (mapIdInput === "251337" && codeInput === "1337") {
-          const testSession = {
-            mapId: "251337",
-            id: "00000000-0000-0000-0000-000000000000",
-            name: "Test Technician",
-            role: "technician",
-            expiresAt: Date.now() + 10 * 60 * 60 * 1000
-          };
-          setTechSession(testSession);
-          setUserMapId("251337");
-          setIsAuthorized(true);
-          localStorage.setItem("tech_auth_session", JSON.stringify(testSession));
-          toast.success("Authenticated with Test Credentials");
-          setVerifyingTech(false);
-          return;
-        }
+      if (!response.ok || !data?.technician) {
         toast.error(data.error || "Invalid Map ID or Access Code");
         return;
       }
@@ -309,15 +288,14 @@ export default function TechnicianDashboard() {
         mapId: data.technician.mapId,
         id: data.technician.id,
         name: data.technician.name,
-        role: data.technician.role,
+        role: data.technician.role as "admin" | "technician",
         expiresAt: data.expiresAt,
-        token: data.token,
       };
 
       setTechSession(sessionData);
       setUserMapId(data.technician.mapId);
       setIsAuthorized(true);
-      localStorage.setItem("tech_auth_session", JSON.stringify(sessionData));
+      storeTechSession(sessionData);
       toast.success(`Welcome back, ${sessionData.name}`);
     } catch (err) {
       toast.error("Login failed");
@@ -327,7 +305,7 @@ export default function TechnicianDashboard() {
   };
 
   const handleLogout = async () => {
-    localStorage.removeItem("tech_auth_session");
+    await endTechSession();
     await supabase.auth.signOut().catch(() => undefined);
     setTechSession(null);
     setIsAuthorized(null);
@@ -517,27 +495,6 @@ export default function TechnicianDashboard() {
                   <span className="bg-[#050505] px-2 text-foreground/40">Administrative Bypass</span>
                 </div>
               </div>
-              <Button 
-                onClick={() => {
-                   setIsAdmin(true);
-                   setIsAuthorized(true);
-                   const adminSession = {
-                     mapId: "ADMIN",
-                     id: "ADMIN_BYPASS",
-                     name: "Administrator",
-                     role: "admin",
-                     expiresAt: Date.now() + 10 * 60 * 60 * 1000
-                   };
-                   setTechSession(adminSession);
-                   setUserMapId("ADMIN");
-                   localStorage.setItem("tech_auth_session", JSON.stringify(adminSession));
-                }}
-                variant="outline"
-                className="w-full h-14 border-primary/30 text-primary hover:bg-primary/10 rounded-xl font-black uppercase tracking-widest text-xs"
-              >
-                <ShieldCheck className="mr-2 h-5 w-5" />
-                Enter as Administrator
-              </Button>
             </div>
 
             <p className="text-[9px] text-center text-foreground/30 font-bold uppercase tracking-widest leading-relaxed">

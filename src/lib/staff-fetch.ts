@@ -3,9 +3,11 @@
 import { supabase } from "./supabase";
 
 /**
- * fetch() for the staff API routes. It attaches the signed-in user's Supabase
- * access token or, for map-ID technicians, the short-lived hub session token.
- * The routes require one of those credentials plus a staff role.
+ * fetch() for the staff API routes.
+ *
+ * The hub session lives in an HttpOnly cookie now, so the browser attaches it
+ * automatically on same-origin requests and nothing here touches the token. A
+ * signed-in admin still authenticates with their Supabase access token.
  */
 export async function staffFetch(input: string, init: RequestInit = {}) {
   const { data: { session } } = await supabase.auth.getSession();
@@ -19,17 +21,5 @@ export async function staffFetch(input: string, init: RequestInit = {}) {
     headers.Authorization = `Bearer ${session.access_token}`;
   }
 
-  if (typeof localStorage !== "undefined") {
-    try {
-      const saved = localStorage.getItem("tech_auth_session");
-      const parsed = saved ? JSON.parse(saved) : null;
-      if (parsed?.token && Number(parsed.expiresAt) > Date.now()) {
-        headers["x-tech-session"] = parsed.token;
-      }
-    } catch {
-      // A corrupt local session should not break the request; the API will 401.
-    }
-  }
-
-  return fetch(input, { ...init, headers });
+  return fetch(input, { ...init, headers, credentials: "same-origin" });
 }

@@ -1,6 +1,7 @@
 "use client";
 
 import { staffFetch } from "@/lib/staff-fetch";
+import { loadTechSession } from "@/lib/tech-session-client";
 
 import { useState, useEffect, useRef } from "react";
 import { supabase } from "@/lib/supabase";
@@ -79,14 +80,11 @@ export default function TechTools() {
   // Auth Initialization
   useEffect(() => {
     const initAuth = async () => {
-      const saved = localStorage.getItem("tech_auth_session");
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Date.now() < parsed.expiresAt) {
-          setTechSession(parsed);
-          setLoading(false);
-          return;
-        }
+      const restored = await loadTechSession();
+      if (restored) {
+        setTechSession(restored);
+        setLoading(false);
+        return;
       }
       router.push("/technician/deployments");
     };

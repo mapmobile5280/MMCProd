@@ -1,54 +1,47 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { createServerClient } from "@supabase/ssr";
+import { verifyTechSessionToken } from "@/lib/tech-session";
+import { readTechCookie } from "@/lib/tech-cookie";
 
 /**
- * Refreshes the Supabase session cookies on every gated request and redirects
- * anonymous visitors away from the signed-in areas before any page renders.
- * The layouts repeat the check server-side, so this is the fast path rather
- * than the only guard.
+ * Network boundary in front of the technician tools.
+ *
+ * Next.js 16 renamed `middleware` to `proxy`, and a proxy always runs on the
+ * Node.js runtime — which is why the HMAC check can live here. OpenNext's
+ * Cloudflare adapter needs `nodejs_compat` for this, which the project already
+ * declares.
+ *
+ * This is a *coarse* gate: it answers unauthenticated visitors with a redirect
+ * or a 401 instead of shipping the hub's HTML. It deliberately does not decide
+ * authorization — `requireStaff` re-verifies the session on every route, checks
+ * the revocation counter and enforces roles.
  */
-const PROTECTED = ["/admin", "/dashboard"];
+export function proxy(request: NextRequest) {
+  const { pathname } = request.nextUrl;
 
-export async function proxy(request: NextRequest) {
-  let response = NextResponse.next({ request });
+  const isPage = pathname === "/technician" ? false : pathname.startsWith("/technician/");
+  const isApi =
+    pathname.startsWith("/api/tech/") || pathname.startsWith("/api/admin/staff/");
+  if (!isPage && !isApi) return NextResponse.next();
 
-  const supabase = createServerClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-    {
-      cookies: {
-        getAll() {
-          return request.cookies.getAll();
-        },
-        setAll(items) {
-          items.forEach(({ name, value }) => request.cookies.set(name, value));
-          response = NextResponse.next({ request });
-          items.forEach(({ name, value, options }) => response.cookies.set(name, value, options));
-        },
-      },
+  const token = readTechCookie(request) ?? request.headers.get("x-tech-session");
+  const hubSession = verifyTechSessionToken(token);
+  const hasBearer = (request.headers.get("authorization") ?? "")
+    .toLowerCase()
+    .startsWith("bearer ");
+
+  if (!hubSession && !hasBearer) {
+    if (isApi) {
+      return NextResponse.json({ error: "Missing staff session" }, { status: 401 });
     }
-  );
-
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-
-  const { pathname, search } = request.nextUrl;
-
-  if (
-    !user &&
-    PROTECTED.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`))
-  ) {
-    const url = request.nextUrl.clone();
-    url.pathname = "/login";
-    url.search = `?redirect=${encodeURIComponent(pathname + search)}`;
-    return NextResponse.redirect(url);
+    const login = request.nextUrl.clone();
+    login.pathname = "/technician";
+    login.search = "";
+    return NextResponse.redirect(login);
   }
 
-  response.headers.set("X-Robots-Tag", "noindex, nofollow");
-  return response;
+  return NextResponse.next();
 }
 
 export const config = {
-  matcher: ["/admin/:path*", "/dashboard/:path*"],
+  matcher: ["/technician/:path*", "/api/tech/:path*", "/api/admin/staff/:path*"],
 };

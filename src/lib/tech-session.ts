@@ -5,6 +5,12 @@ export interface TechSessionPayload {
   role: "admin" | "technician";
   mapId: string;
   exp: number;
+  /**
+   * Mirrors `profiles.session_version` at issue time. Bumping the column
+   * invalidates every token carrying the old value, which is how a hub session
+   * is revoked without a session table.
+   */
+  ver: number;
 }
 
 const SESSION_TTL_MS = 10 * 60 * 60 * 1000;
@@ -71,7 +77,7 @@ export function verifyTechSessionToken(
     ) {
       return null;
     }
-    return payload;
+    return { ...payload, ver: Number(payload.ver ?? 0) };
   } catch {
     return null;
   }

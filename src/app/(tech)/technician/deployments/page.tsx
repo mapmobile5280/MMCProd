@@ -1,6 +1,11 @@
 "use client";
 
 import { staffFetch } from "@/lib/staff-fetch";
+import {
+  endTechSession,
+  loadTechSession,
+  storeTechSession,
+} from "@/lib/tech-session-client";
 import { useTechLocationBeacon } from "@/lib/use-tech-location-beacon";
 import { ARRIVAL_RADIUS_MILES } from "@/lib/tech-tracking";
 import { TechLiveMapModal } from "@/components/technician/TechLiveMapModal";
@@ -159,16 +164,13 @@ export default function DeploymentsHub() {
   // Auth Initialization
   useEffect(() => {
     const initAuth = async () => {
-      const saved = localStorage.getItem("tech_auth_session");
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Date.now() < parsed.expiresAt && parsed.token) {
-          setTechSession(parsed);
-          setLoading(false);
-          return;
-        } else {
-          localStorage.removeItem("tech_auth_session");
-        }
+      // The session token is in an HttpOnly cookie now; this only resolves the
+      // display identity, falling back to the cookie when storage is empty.
+      const restored = await loadTechSession();
+      if (restored) {
+        setTechSession(restored);
+        setLoading(false);
+        return;
       }
 
       const { data: { session } } = await supabase.auth.getSession();
@@ -188,7 +190,7 @@ export default function DeploymentsHub() {
             expiresAt: Date.now() + 10 * 60 * 60 * 1000
           };
           setTechSession(adminSession);
-          localStorage.setItem("tech_auth_session", JSON.stringify(adminSession));
+          storeTechSession(adminSession);
         }
       }
       setLoading(false);
@@ -323,7 +325,7 @@ export default function DeploymentsHub() {
       });
       const data = await response.json().catch(() => ({}));
 
-      if (!response.ok || !data?.technician || !data?.token) {
+      if (!response.ok || !data?.technician) {
         toast.error(data.error || "Invalid credentials or unauthorized");
         return;
       }
@@ -332,13 +334,12 @@ export default function DeploymentsHub() {
         mapId: data.technician.mapId,
         id: data.technician.id,
         name: data.technician.name,
-        role: data.technician.role,
+        role: data.technician.role as "admin" | "technician",
         expiresAt: data.expiresAt,
-        token: data.token,
       };
 
       setTechSession(sessionData);
-      localStorage.setItem("tech_auth_session", JSON.stringify(sessionData));
+      storeTechSession(sessionData);
       toast.success(`Session established: ${sessionData.name}`);
     } catch (err) {
       toast.error("Authentication failed");
@@ -348,7 +349,7 @@ export default function DeploymentsHub() {
   };
 
   const handleLogout = async () => {
-    localStorage.removeItem("tech_auth_session");
+    await endTechSession();
     await supabase.auth.signOut().catch(() => undefined);
     setTechSession(null);
     setShouldAlert(false);
