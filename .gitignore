@@ -56,3 +56,9 @@ backups/
 # local verification screenshots and agent scratch files
 /artifacts/
 .tmp-*
+
+# bun.lock is the single source of truth. npm tooling (e.g. `next upgrade`)
+# shells out to npm and would write a package-lock.json that silently drifts
+# from bun.lock — three Next versions behind and missing 40 packages last time —
+# so it is never committed.
+/package-lock.json
