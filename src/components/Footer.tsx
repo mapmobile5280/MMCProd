@@ -12,7 +12,7 @@ export function Footer() {
   return (
     <footer className="border-t border-foreground/10 bg-card py-16">
       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-        <div className="grid grid-cols-1 gap-12 md:grid-cols-4">
+        <div className="grid grid-cols-1 gap-10 xs:gap-12 md:grid-cols-4 3xl:gap-16">
           <div className="col-span-1 md:col-span-2">
               <Link href="/" className="flex items-center gap-2 h-16 w-40 relative">
                 <Image 
@@ -51,17 +51,17 @@ export function Footer() {
           <div>
             <h3 className="text-sm font-black uppercase tracking-widest text-primary">Contact</h3>
             <ul className="mt-4 space-y-3">
-              <li className="flex items-center gap-3 text-foreground/60">
-                <Phone className="h-4 w-4 text-primary" />
+              <li className="flex min-w-0 items-center gap-3 text-foreground/60">
+                <Phone className="h-4 w-4 shrink-0 text-primary" />
                 <a href={BUSINESS_PHONE_TEL} className="transition-colors hover:text-primary">{BUSINESS_PHONE_DISPLAY}</a>
               </li>
-              <li className="flex items-center gap-3 text-foreground/60">
-                <Mail className="h-4 w-4 text-primary" />
-                <a href={`mailto:${INSTALL_EMAIL}`} className="transition-colors hover:text-primary">{INSTALL_EMAIL}</a>
+              <li className="flex min-w-0 items-center gap-3 text-foreground/60">
+                <Mail className="h-4 w-4 shrink-0 text-primary" />
+                <a href={`mailto:${INSTALL_EMAIL}`} className="break-all transition-colors hover:text-primary">{INSTALL_EMAIL}</a>
               </li>
-              <li className="flex items-start gap-3 text-foreground/60">
+              <li className="flex min-w-0 items-start gap-3 text-foreground/60">
                 <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
-                <span>
+                <span className="break-words">
                   {BUSINESS_ADDRESS.street}
                   <br />
                   {BUSINESS_ADDRESS.city}, {BUSINESS_ADDRESS.state} {BUSINESS_ADDRESS.zip}
@@ -70,9 +70,9 @@ export function Footer() {
             </ul>
           </div>
         </div>
-      <div className="mt-16 border-t border-white/5 pt-8 flex flex-col md:flex-row justify-between items-center gap-4 text-sm text-foreground/40 relative">
+      <div className="mt-16 border-t border-white/5 pt-8 flex flex-col md:flex-row justify-between items-center gap-4 text-center text-sm text-foreground/40 relative md:text-left">
         <p>&copy; 2026 MAPmobile & Co. All rights reserved</p>
-        <div className="flex gap-6">
+        <div className="flex flex-wrap items-center justify-center gap-x-6 gap-y-2">
           <Link href="/terms" className="hover:text-foreground transition-colors">Terms</Link>
           <Link href="/privacy" className="hover:text-foreground transition-colors">Privacy</Link>
           <Link href="/refund-policy" className="hover:text-foreground transition-colors">Refund Policy</Link>

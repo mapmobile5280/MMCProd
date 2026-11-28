@@ -72,8 +72,8 @@ export function Navbar() {
   return (
     <nav className="fixed top-0 z-50 w-full border-b border-foreground/10 bg-background/80 backdrop-blur-lg">
       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-        <div className="flex h-16 items-center justify-between lg:h-20 xl:h-[6.5rem]">
-              <Link href="/" className="flex items-center gap-2 h-12 w-32 lg:h-16 lg:w-44 xl:h-24 xl:w-48 relative shrink-0">
+        <div className="flex h-16 items-center justify-between xs:h-[4.5rem] lg:h-20 xl:h-[6.5rem]">
+              <Link href="/" className="relative flex shrink-0 items-center gap-2 h-10 w-28 xs:h-12 xs:w-32 md:h-14 md:w-36 lg:h-16 lg:w-44 xl:h-24 xl:w-48">
                 <Image 
                   src="https://slelguoygbfzlpylpxfs.supabase.co/storage/v1/render/image/public/project-uploads/b6d040d1-fad3-40b6-acb5-529a409fa8e6/PENUP_20260106_122704-resized-1767728177530.webp?width=400&height=200&resize=contain" 
                   alt="MAPmobile"
@@ -83,8 +83,8 @@ export function Navbar() {
               </Link>
 
           {/* Desktop Links */}
-          <div className="hidden xl:block">
-            <div className="ml-4 flex items-baseline space-x-4 xl:space-x-2">
+          <div className="hidden lg:block">
+            <div className="ml-4 flex items-baseline space-x-4 xl:space-x-2 3xl:space-x-4">
               {navLinks.map((link) => (
                   <Link
                     key={link.name}
@@ -104,7 +104,7 @@ export function Navbar() {
                     <ThemeToggle />
                   </div>
                   <CartDrawer />
-                  <div className="hidden xl:flex items-center gap-4">
+                  <div className="hidden lg:flex items-center gap-4">
                     {!loading && (
                       user ? (
                         <Button asChild variant="ghost" className="rounded-2xl border border-foreground/10 bg-foreground/5 hover:bg-foreground/10 h-10 px-4 gap-3 group">
@@ -132,8 +132,8 @@ export function Navbar() {
 
 
             {/* Mobile menu button */}
-            <div className="xl:hidden">
-              <Button variant="ghost" size="icon" onClick={() => setIsOpen(!isOpen)}>
+            <div className="lg:hidden">
+              <Button variant="ghost" size="icon" onClick={() => setIsOpen(!isOpen)} aria-label="Toggle navigation">
                 {isOpen ? <X className="h-6 w-6" /> : <Menu className="h-6 w-6" />}
               </Button>
             </div>
@@ -146,7 +146,7 @@ export function Navbar() {
         <motion.div
           initial={{ opacity: 0, y: -20 }}
           animate={{ opacity: 1, y: 0 }}
-          className="xl:hidden border-b border-foreground/10 bg-background px-2 pb-3 pt-2 sm:px-3"
+                            className="max-h-[calc(100dvh-4rem)] overflow-y-auto overscroll-contain border-b border-foreground/10 bg-background px-2 pb-3 pt-2 sm:px-3 lg:hidden xs:max-h-[calc(100dvh-4.5rem)]"
         >
             {navLinks.map((link) => (
               <Link

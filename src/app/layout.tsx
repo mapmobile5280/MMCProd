@@ -66,7 +66,7 @@ export default function RootLayout({
           <CartProvider>
             <ThemeProvider>
               <Navbar />
-              <main className="min-h-screen pt-16 overflow-x-hidden max-w-[100vw] lg:pt-20 xl:pt-[6.5rem]">
+              <main className="min-h-screen overflow-x-hidden max-w-[100vw] pt-16 xs:pt-[4.5rem] lg:pt-20 xl:pt-[6.5rem]">
                 {children}
               </main>
               <Footer />

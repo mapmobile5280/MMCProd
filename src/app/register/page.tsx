@@ -39,11 +39,10 @@ function RegisterContent() {
       });
 
       if (error) {
-        // The project uses Supabase's built-in mailer, which refuses after a
-        // couple of messages an hour (over_email_send_rate_limit). Losing the
-        // signup there is worse than deferring verification, so create the
-        // account confirmed and sign the customer straight in; the deferred
-        // verification is recorded on the user and in the audit log.
+        // The project still uses Supabase's built-in mailer, which refuses after
+        // a couple of messages an hour (over_email_send_rate_limit). With the
+        // confirmed-signup fallback off, that is a dead end, so tell the
+        // customer plainly instead of showing Supabase's internal message.
         const mailerUnavailable =
           (error as { status?: number }).status === 429 ||
           /email|mail|smtp/i.test(error.message || "");
@@ -71,10 +70,13 @@ function RegisterContent() {
               router.push(redirect);
               return;
             }
-          } else if (payload?.error) {
-            toast.error(payload.error);
-            return;
           }
+
+          toast.error(
+            payload?.error ||
+              "We couldn't send your confirmation email. Please try again in a few minutes, or email support@mapmobileco.com and we'll set it up for you."
+          );
+          return;
         }
 
         toast.error(error.message);

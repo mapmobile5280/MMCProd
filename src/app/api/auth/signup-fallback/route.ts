@@ -19,14 +19,19 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
  * confirmed so the customer can start a job immediately, and the deferred
  * verification is recorded on the user and in the audit log.
  *
- * Disabled unless ALLOW_UNCONFIRMED_SIGNUP=1, so switching to real SMTP turns
- * the ordinary confirmed-signup flow back on without a code change.
+ * Off by default: only an explicit ALLOW_UNCONFIRMED_SIGNUP=1 turns it on, so
+ * production keeps requiring email confirmation. While it stays off, a signup
+ * whose confirmation mail cannot be sent fails loudly and creates no account.
  */
 export async function POST(request: NextRequest) {
   try {
     if (process.env.ALLOW_UNCONFIRMED_SIGNUP !== "1") {
       return NextResponse.json(
-        { error: "Email confirmation is required and email delivery is unavailable." },
+        {
+          error:
+            "We couldn't send your confirmation email, so no account was created. " +
+            "Please try again in a few minutes, or email support@mapmobileco.com and we'll set it up for you.",
+        },
         { status: 503 }
       );
     }

@@ -2,7 +2,26 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { LayoutDashboard, Calendar, Wrench, Users, Star, Settings, ChevronRight, MessageSquare, Package, User, ShieldCheck, Images, History as HistoryIcon, ClipboardList, TicketPercent } from "lucide-react";
+import { useEffect, useState } from "react";
+import {
+  LayoutDashboard,
+  Calendar,
+  Wrench,
+  Users,
+  Star,
+  Settings,
+  ChevronRight,
+  MessageSquare,
+  Package,
+  User,
+  ShieldCheck,
+  Images,
+  History as HistoryIcon,
+  ClipboardList,
+  TicketPercent,
+  Menu,
+  X,
+} from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import ErrorBoundary from "@/components/error-boundary";
@@ -26,6 +45,9 @@ const navigation = [
  * The admin chrome. Authorisation happens on the server in layout.tsx, so this
  * only has to draw the sidebar and the page — there is no client-side gate left
  * to hang on a spinner.
+ *
+ * Below lg the sidebar becomes a drawer so the console is usable on a phone or
+ * a tablet held upright; from lg up it stays permanently visible.
  */
 export default function AdminShell({
   children,
@@ -34,22 +56,60 @@ export default function AdminShell({
 }) {
   const pathname = usePathname();
   const router = useRouter();
+  const [open, setOpen] = useState(false);
 
-    return (
+  // /admin matches every console page as a prefix, so the longest match wins:
+  // otherwise every page would call itself "Dashboard" and highlight it.
+  const activeItem = navigation
+    .filter((item) => pathname === item.href || pathname.startsWith(item.href + "/"))
+    .sort((a, b) => b.href.length - a.href.length)[0];
+
+  // Navigating to another console page closes the drawer behind it.
+  useEffect(() => {
+    setOpen(false);
+  }, [pathname]);
+
+  return (
       <div className="flex min-h-screen bg-[#050505] dark">
+      {/* Drawer backdrop, only while the sidebar is over the page */}
+      {open && (
+        <button
+          type="button"
+          aria-label="Close menu"
+          onClick={() => setOpen(false)}
+          className="fixed inset-0 z-40 bg-black/70 backdrop-blur-sm lg:hidden"
+        />
+      )}
+
       {/* Sidebar */}
-      <aside className="w-64 border-r border-white/10 flex flex-col fixed h-full bg-[#0a0a0a]">
-        <div className="p-8">
-          <Link href="/" className="inline-flex items-center gap-2 text-xl font-black tracking-tighter">
-            <span className="text-white">MAP</span>
-            <span className="text-primary">MOBILE</span>
-          </Link>
-          <div className="mt-1 text-[10px] font-bold text-foreground/40 uppercase tracking-[0.2em]">Admin Control Panel</div>
+      <aside
+        className={cn(
+          "fixed inset-y-0 left-0 z-50 flex w-72 max-w-[85vw] flex-col border-r border-white/10 bg-[#0a0a0a] transition-transform duration-200 ease-out lg:w-64 lg:max-w-none lg:translate-x-0 2xl:w-72",
+          open ? "translate-x-0" : "-translate-x-full"
+        )}
+      >
+        <div className="flex items-start justify-between gap-3 p-5 sm:p-6 lg:p-8 2xl:p-10">
+          <div>
+            <Link href="/" className="inline-flex items-center gap-2 text-xl font-black tracking-tighter">
+              <span className="text-white">MAP</span>
+              <span className="text-primary">MOBILE</span>
+            </Link>
+            <div className="mt-1 text-[10px] font-bold text-foreground/40 uppercase tracking-[0.2em]">Admin Control Panel</div>
+          </div>
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={() => setOpen(false)}
+            className="shrink-0 text-foreground/60 hover:text-white lg:hidden"
+            aria-label="Close menu"
+          >
+            <X className="h-5 w-5" />
+          </Button>
         </div>
 
-        <nav className="flex-1 px-4 space-y-1">
+        <nav className="flex-1 overflow-y-auto overscroll-contain px-4 pb-4 space-y-1">
           {navigation.map((item) => {
-            const isActive = pathname === item.href || pathname.startsWith(item.href + '/');
+            const isActive = item.href === activeItem?.href;
             return (
               <Link
                 key={item.name}
@@ -61,45 +121,54 @@ export default function AdminShell({
                     : "text-foreground/60 hover:text-white hover:bg-white/5"
                 )}
               >
-                <item.icon className={cn("h-5 w-5", isActive ? "text-white" : "text-foreground/40 group-hover:text-primary")} />
+                <item.icon className={cn("h-5 w-5 shrink-0", isActive ? "text-white" : "text-foreground/40 group-hover:text-primary")} />
                 {item.name}
-                {isActive && <ChevronRight className="ml-auto h-4 w-4" />}
+                {isActive && <ChevronRight className="ml-auto h-4 w-4 shrink-0" />}
               </Link>
             );
           })}
         </nav>
 
-        <div className="p-4 mt-auto">
+        <div className="p-4 mt-auto border-t border-white/5">
           <Link
             href="/dashboard"
             className="flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-bold text-foreground/60 hover:text-white hover:bg-white/5 transition-all"
           >
-            <Settings className="h-5 w-5 text-foreground/40" />
+            <Settings className="h-5 w-5 shrink-0 text-foreground/40" />
             Back to User View
           </Link>
         </div>
       </aside>
 
       {/* Main Content */}
-      <main className="flex-1 ml-64 min-h-screen">
-          <header className="h-16 border-b border-white/10 flex items-center justify-between px-8 bg-[#0a0a0a]/50 backdrop-blur-md sticky top-0 z-40">
-            <div className="flex items-center gap-8">
-              <h1 className="text-sm font-bold uppercase tracking-widest text-foreground/60">
-                {navigation.find(n => pathname === n.href || pathname.startsWith(n.href + '/'))?.name || 'Admin'}
+      <main className="min-w-0 flex-1 min-h-screen lg:ml-64 2xl:ml-72">
+          <header className="h-16 border-b border-white/10 flex items-center justify-between gap-3 px-4 sm:px-6 lg:h-20 lg:px-8 2xl:px-10 bg-[#0a0a0a]/50 backdrop-blur-md sticky top-0 z-40">
+            <div className="flex min-w-0 items-center gap-3 sm:gap-6 lg:gap-8">
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={() => setOpen(true)}
+                className="shrink-0 text-foreground/60 hover:text-white lg:hidden"
+                aria-label="Open menu"
+              >
+                <Menu className="h-5 w-5" />
+              </Button>
+              <h1 className="truncate text-xs font-bold uppercase tracking-widest text-foreground/60 sm:text-sm">
+                {activeItem?.name || 'Admin'}
               </h1>
 
               <div className="hidden md:flex bg-white/5 border border-white/10 p-1 rounded-xl items-center gap-1">
                 <Button 
                   onClick={() => router.push("/dashboard")}
                   variant="ghost" 
-                  className="rounded-lg px-4 py-1.5 h-auto text-[9px] font-black uppercase tracking-widest text-foreground/40 hover:text-white hover:bg-white/5"
+                  className="rounded-lg px-3 py-1.5 h-auto text-[9px] font-black uppercase tracking-widest text-foreground/40 hover:text-white hover:bg-white/5 lg:px-4"
                 >
                   <User className="h-3 w-3 mr-2" />
                   Client View
                 </Button>
                 <Button 
                   variant="ghost" 
-                  className="rounded-lg px-4 py-1.5 h-auto text-[9px] font-black uppercase tracking-widest bg-primary text-white shadow-lg shadow-primary/20 hover:bg-primary"
+                  className="rounded-lg px-3 py-1.5 h-auto text-[9px] font-black uppercase tracking-widest bg-primary text-white shadow-lg shadow-primary/20 hover:bg-primary lg:px-4"
                 >
                   <ShieldCheck className="h-3 w-3 mr-2" />
                   Admin Panel
@@ -107,14 +176,14 @@ export default function AdminShell({
               </div>
             </div>
             
-            <div className="flex items-center gap-4">
+            <div className="flex shrink-0 items-center gap-4">
             <div className="h-8 w-8 rounded-full bg-primary/20 border border-primary/20 flex items-center justify-center">
               <span className="text-xs font-bold text-primary">AD</span>
             </div>
           </div>
         </header>
 
-          <div className="p-8">
+          <div className="p-4 sm:p-6 lg:p-8 2xl:p-10 4xl:p-12">
             <ErrorBoundary>
               {children}
             </ErrorBoundary>

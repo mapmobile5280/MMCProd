@@ -106,10 +106,10 @@ export default function ProductsPage() {
 
   const gridColumnsClass =
     gridColumns === 2
-      ? "grid-cols-1 sm:grid-cols-2"
+      ? "grid-cols-1 sm:grid-cols-2 3xl:grid-cols-3"
       : gridColumns === 3
-        ? "grid-cols-1 sm:grid-cols-2 lg:grid-cols-3"
-        : "grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4";
+        ? "grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 3xl:grid-cols-4"
+        : "grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 3xl:grid-cols-5";
 
   async function fetchProducts() {
     setLoading(true);
