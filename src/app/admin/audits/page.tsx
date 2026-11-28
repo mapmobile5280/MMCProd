@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from "react";
 import { supabase } from "@/lib/supabase";
+import { formatActivityDay, formatActivityTime } from "@/lib/datetime";
 import { 
   History, 
   Search, 
@@ -148,11 +149,11 @@ export default function AuditsPage() {
                     <div className="flex flex-col gap-1">
                       <div className="text-xs font-mono text-white flex items-center gap-2">
                         <Calendar className="h-3 w-3 text-primary/60" />
-                        {new Date(log.created_at).toLocaleDateString()}
+                        {formatActivityDay(log.created_at)}
                       </div>
                       <div className="text-[10px] font-mono text-foreground/40 flex items-center gap-2">
                         <Clock className="h-3 w-3" />
-                        {new Date(log.created_at).toLocaleTimeString()}
+                        {formatActivityTime(log.created_at)}
                       </div>
                     </div>
                   </td>

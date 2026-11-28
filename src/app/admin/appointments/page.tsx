@@ -3,6 +3,7 @@
 import { useState, useEffect } from "react";
 import { supabase } from "@/lib/supabase";
 import { staffFetch } from "@/lib/staff-fetch";
+import { formatCalendarDay } from "@/lib/datetime";
 import { 
   Calendar, 
   Clock, 
@@ -346,13 +347,13 @@ export default function AdminAppointmentsPage() {
                     {/* Left: Date & Status */}
                     <div className="md:w-48 p-6 bg-white/[0.02] flex flex-col items-center justify-center border-b md:border-b-0 md:border-r border-white/5">
                       <span className="text-[10px] font-black uppercase tracking-widest text-foreground/40 mb-1">
-                        {booking.booking_date ? new Date(booking.booking_date).toLocaleDateString('en-US', { weekday: 'short' }) : 'No Date'}
+                        {booking.booking_date ? formatCalendarDay(booking.booking_date, { weekday: 'short' }) : 'No Date'}
                       </span>
                       <span className="text-3xl font-black italic">
                         {booking.booking_date ? new Date(booking.booking_date).getDate() : '--'}
                       </span>
                       <span className="text-[10px] font-black uppercase tracking-widest text-foreground/40 mt-1">
-                        {booking.booking_date ? new Date(booking.booking_date).toLocaleDateString('en-US', { month: 'short', year: 'numeric' }) : ''}
+                        {booking.booking_date ? formatCalendarDay(booking.booking_date, { month: 'short', year: 'numeric' }) : ''}
                       </span>
                       <Badge className={`mt-4 ${
                         booking.status === 'confirmed' ? 'bg-green-500/10 text-green-500' :

@@ -1,5 +1,7 @@
 /** Shared formatting and status helpers for the customer job pages. */
 
+import { formatActivityDay, formatCalendarDay } from "@/lib/datetime";
+
 export function money(value: number | string | null | undefined) {
   const amount = Number(value || 0);
   return `$${amount.toLocaleString("en-US", {
@@ -12,26 +14,20 @@ export function bookingRef(id: string | null | undefined) {
   return id ? `#${String(id).slice(0, 8).toUpperCase()}` : "—";
 }
 
+/**
+ * The appointment day is a calendar date, not an instant: converting it would
+ * show the day before for anyone west of UTC.
+ */
 export function formatDay(value: string | null | undefined) {
   if (!value) return "Not scheduled";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "Not scheduled";
-  return date.toLocaleDateString("en-US", {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-  });
+  const day = formatCalendarDay(value);
+  return day === "—" ? "Not scheduled" : day;
 }
 
+/** An instant (order placed, payment taken) on the reader's own clock. */
 export function formatStamp(value: string | null | undefined) {
   if (!value) return "—";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "—";
-  return date.toLocaleDateString("en-US", {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-  });
+  return formatActivityDay(value);
 }
 
 export function vehicleLabel(booking: any) {

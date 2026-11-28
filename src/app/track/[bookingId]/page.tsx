@@ -3,6 +3,8 @@ import { CalendarDays, Car, CheckCircle2, CreditCard, MapPin, ShieldCheck } from
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { supabaseAdmin } from "@/lib/supabase-admin";
+import { formatCalendarDay } from "@/lib/datetime";
+import { LocalTime } from "@/components/LocalTime";
 import { verifyBookingToken } from "@/lib/booking-access";
 import { getServerUser } from "@/lib/supabase-server";
 import { PrintButton } from "@/components/PrintButton";
@@ -23,17 +25,20 @@ function money(value: number | string | null | undefined): string {
   return `$${Number(value || 0).toFixed(2)}`;
 }
 
-function dateLabel(value?: string | null): string {
+/**
+ * The appointment is a calendar day, so it is read from the stored day rather
+ * than converted into a zone. Instants (order placed, payment taken) are shown
+ * with <LocalTime>, which uses the reader's own clock.
+ */
+function appointmentDay(value?: string | null): string {
   if (!value) return "Not scheduled";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return date.toLocaleDateString("en-US", {
-    timeZone: "America/Denver",
+  const label = formatCalendarDay(value, {
     weekday: "long",
     month: "long",
     day: "numeric",
     year: "numeric",
   });
+  return label === "—" ? value : label;
 }
 
 function maskEmail(value?: string | null): string {
@@ -123,7 +128,7 @@ export default async function TrackBookingPage({
             {booking.customer_legal_name ? `Thanks, ${booking.customer_legal_name.split(" ")[0]}` : "Your order"}
           </h1>
           <p className="text-foreground/60 text-sm mt-1">
-            Placed {dateLabel(booking.created_at)} · Order {booking.id.slice(0, 8).toUpperCase()}
+            Placed <LocalTime value={booking.created_at} /> · Order {booking.id.slice(0, 8).toUpperCase()}
           </p>
         </div>
 
@@ -138,7 +143,7 @@ export default async function TrackBookingPage({
             <div className="flex items-start gap-3">
               <CalendarDays className="h-4 w-4 text-primary mt-0.5" />
               <div>
-                <p className="font-bold">{dateLabel(booking.booking_date)}</p>
+                <p className="font-bold">{appointmentDay(booking.booking_date)}</p>
                 <p className="text-foreground/50">
                   {booking.scheduled_time && booking.scheduled_time !== "No Installation"
                     ? booking.scheduled_time
@@ -196,7 +201,7 @@ export default async function TrackBookingPage({
                         {(payment.payment_type || "payment").replace(/_/g, " ")}
                       </p>
                       <p className="text-[10px] uppercase tracking-widest text-foreground/40">
-                        {dateLabel(payment.created_at)}
+                        <LocalTime value={payment.created_at} />
                         {payment.payment_method ? ` · ${payment.payment_method}` : ""}
                       </p>
                     </div>

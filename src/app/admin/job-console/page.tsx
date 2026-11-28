@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/lib/supabase";
+import { formatActivity, formatCalendarDay } from "@/lib/datetime";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent } from "@/components/ui/card";
@@ -106,14 +107,7 @@ const money = (value: number | null | undefined) => `$${Number(value || 0).toFix
  * "Invalid Date" on every row. Take the calendar day and read it at local noon,
  * which is also the only reading that survives a timezone offset.
  */
-const dateLabel = (value: string | null | undefined) => {
-  if (!value) return "—";
-  const day = String(value).slice(0, 10);
-  const parsed = new Date(`${day}T12:00:00`);
-  return Number.isNaN(parsed.getTime())
-    ? "—"
-    : parsed.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
-};
+const dateLabel = (value: string | null | undefined) => formatCalendarDay(value);
 
 export default function JobConsolePage() {
   const [q, setQ] = useState("");
@@ -555,7 +549,7 @@ export default function JobConsolePage() {
                   <tbody>
                     {detail.payments.map((row) => (
                       <tr key={row.id} className="border-t border-white/5">
-                        <td className="py-2">{new Date(row.created_at).toLocaleString()}</td>
+                        <td className="py-2">{formatActivity(row.created_at)}</td>
                         <td className="py-2 uppercase">{row.payment_type || "full"}</td>
                         <td className="py-2 uppercase">{row.payment_method || "—"}</td>
                         <td className="py-2">
@@ -617,7 +611,7 @@ export default function JobConsolePage() {
                         <p className="text-[10px] font-black uppercase tracking-widest text-primary">{entry.action}</p>
                         <p className="text-sm">{entry.detail}</p>
                         <p className="text-[9px] uppercase tracking-widest text-foreground/40">
-                          {new Date(entry.at).toLocaleString()} · {entry.by} ({entry.role})
+                          {formatActivity(entry.at)} · {entry.by} ({entry.role})
                         </p>
                       </div>
                     ))}
