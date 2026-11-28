@@ -133,6 +133,8 @@ export type TrackingPayload = {
   waitingForTech: boolean;
   appointment: { date: string | null; window: string | null; day: string | null };
   destination: { latitude: number | null; longitude: number | null; label: string | null };
+  /** The customer's vehicle, so the sheet can say what is being worked on. */
+  vehicle: { label: string | null; type: string | null } | null;
   tech: TrackingTech | null;
   fix: TrackingFix | null;
   /** Straight-line miles from the tech to the customer, when both points exist. */

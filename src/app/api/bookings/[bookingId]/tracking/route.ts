@@ -86,7 +86,7 @@ export async function GET(
     const { data: booking, error } = await supabase
       .from("bookings")
       .select(
-        "id, user_id, status, payment_status, paid_amount, total_amount, metadata, assigned_tech_id, latitude, longitude, booking_date, scheduled_time, address_id"
+        "id, user_id, status, payment_status, paid_amount, total_amount, metadata, assigned_tech_id, latitude, longitude, booking_date, scheduled_time, address_id, vehicle_id, vehicle_year, vehicle_make, vehicle_model"
       )
       .eq("id", bookingId)
       .maybeSingle();
@@ -95,6 +95,25 @@ export async function GET(
     if (!booking) {
       return NextResponse.json({ error: "Job not found" }, { status: 404 });
     }
+
+    // Vehicles have no foreign key on bookings either, so the row (when one is
+    // linked) is read separately and the inline columns are the fallback.
+    let vehicleRow: any = null;
+    if (booking.vehicle_id) {
+      const { data } = await supabase
+        .from("vehicles")
+        .select("year, make, model, type")
+        .eq("id", booking.vehicle_id)
+        .maybeSingle();
+      vehicleRow = data ?? null;
+    }
+    const vehicleParts = vehicleRow
+      ? [vehicleRow.year, vehicleRow.make, vehicleRow.model]
+      : [booking.vehicle_year, booking.vehicle_make, booking.vehicle_model];
+    const vehicleLabelText = vehicleParts.filter(Boolean).join(" ").trim();
+    const vehicle = vehicleLabelText
+      ? { label: vehicleLabelText, type: vehicleRow?.type ?? null }
+      : null;
 
     let address: any = null;
     if (booking.address_id) {
@@ -218,6 +237,7 @@ export async function GET(
         day: booking.booking_date ? String(booking.booking_date).slice(0, 10) : null,
       },
       destination,
+      vehicle,
       tech,
       fix,
       distanceMiles: miles,
