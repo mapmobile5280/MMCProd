@@ -76,9 +76,7 @@ export function Footer() {
           <Link href="/terms" className="hover:text-foreground transition-colors">Terms</Link>
           <Link href="/privacy" className="hover:text-foreground transition-colors">Privacy</Link>
           <Link href="/refund-policy" className="hover:text-foreground transition-colors">Refund Policy</Link>
-          <Link href="/technician" className="opacity-10 hover:opacity-100 transition-opacity">Tech Portal</Link>
         </div>
-        <Link href="/technician" className="absolute -bottom-8 right-0 opacity-0 hover:opacity-20 text-[8px] cursor-default px-2 py-1">.</Link>
       </div>
       </div>
     </footer>

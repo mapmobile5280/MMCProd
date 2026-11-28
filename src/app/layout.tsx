@@ -1,9 +1,6 @@
 import type { Metadata } from "next";
 import "./globals.css";
-import { Navbar } from "@/components/Navbar";
-import { Footer } from "@/components/Footer";
-import { CookieBanner } from "@/components/CookieBanner";
-import { AssistantWidget } from "@/components/AssistantWidget";
+import { SiteFrame } from "@/components/SiteFrame";
 import { Toaster } from "@/components/ui/sonner";
 import { CartProvider } from "@/context/CartContext";
 import { ThemeProvider } from "@/context/ThemeContext";
@@ -73,13 +70,7 @@ export default function RootLayout({
           <CartProvider>
             <ThemeProvider>
               <SoundProvider>
-              <Navbar />
-              <main className="min-h-screen overflow-x-hidden max-w-[100vw] pt-16 xs:pt-[4.5rem] lg:pt-20 xl:pt-[6.5rem]">
-                {children}
-              </main>
-              <Footer />
-              <AssistantWidget />
-              <CookieBanner />
+              <SiteFrame>{children}</SiteFrame>
               <Toaster position="top-center" />
               </SoundProvider>
             </ThemeProvider>

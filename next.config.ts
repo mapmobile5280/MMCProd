@@ -42,6 +42,18 @@ const nextConfig: NextConfig = {
     // this app follows the security path.
     agentUpgrade: "security",
   },
+  async redirects() {
+    return [
+      {
+        // The per-booking technician page is gone: the hub's job sheet replaced
+        // it. Only booking UUIDs match, so /technician/deployments/shop is not
+        // swallowed by the dynamic segment.
+        source: "/technician/deployments/:bookingId([0-9a-fA-F-]{36})",
+        destination: "/technician/deployments",
+        permanent: true,
+      },
+    ];
+  },
   async headers() {
     return [{ source: "/:path*", headers: SECURITY_HEADERS }];
   },

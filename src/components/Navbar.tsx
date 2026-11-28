@@ -61,10 +61,6 @@ export function Navbar() {
     { name: "Contact", href: "/contact" },
   ];
 
-    if (user?.profile?.role === "admin" || user?.profile?.role === "technician") {
-      navLinks.push({ name: "Tech Portal", href: "/technician" });
-    }
-
     if (user?.profile?.role === "admin") {
       navLinks.push({ name: "Admin", href: "/admin" });
     }
