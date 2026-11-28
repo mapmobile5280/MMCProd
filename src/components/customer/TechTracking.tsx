@@ -17,6 +17,9 @@ import {
   X,
 } from "lucide-react";
 import { supabase } from "@/lib/supabase";
+import { staffFetch } from "@/lib/staff-fetch";
+import { useLiveFix } from "@/lib/use-live-fix";
+import { slideMarker } from "@/lib/map-slide";
 import {
   ARRIVAL_RADIUS_MILES,
   CARD_POLL_MS,
@@ -63,6 +66,23 @@ export function TechTracking({ bookingId }: { bookingId: string }) {
   const [data, setData] = useState<TrackingResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
+  // The same map is available as a link, which is how a customer forwards it to
+  // whoever will actually be home when the technician arrives.
+  const [shareState, setShareState] = useState<"idle" | "busy" | "copied" | "error">("idle");
+  const shareLink = useCallback(async () => {
+    setShareState("busy");
+    try {
+      const res = await staffFetch(`/api/bookings/${bookingId}/tracking-link`, { method: "POST" });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok || !body.url) throw new Error(body.error || "Could not create the link");
+      await navigator.clipboard?.writeText(body.url).catch(() => undefined);
+      setShareState("copied");
+      window.setTimeout(() => setShareState("idle"), 4000);
+    } catch {
+      setShareState("error");
+      window.setTimeout(() => setShareState("idle"), 4000);
+    }
+  }, [bookingId]);
   const [loading, setLoading] = useState(true);
 
   const load = useCallback(async () => {
@@ -113,6 +133,10 @@ export function TechTracking({ bookingId }: { bookingId: string }) {
     [data]
   );
 
+  // Declared before the early returns below: a hook after them would change the
+  // hook order the moment a job goes from waiting to assigned.
+  const countdown = useArrivalCountdown(data?.arrivalAt);
+
   if (loading && !data && !error) {
     return (
       <div className="flex items-center gap-3 rounded-3xl border border-white/10 bg-white/[0.03] px-5 py-4 text-xs font-bold uppercase tracking-widest text-foreground/50">
@@ -154,7 +178,8 @@ export function TechTracking({ bookingId }: { bookingId: string }) {
     );
   }
 
-  const countdown = useArrivalCountdown(data.arrivalAt);
+  // The card shows the arrival time from its own 2-minute poll; only the map ticks.
+  const eta = data.etaMinutes;
   const stale = data.fix?.stale ?? false;
 
   return (
@@ -181,13 +206,11 @@ export function TechTracking({ bookingId }: { bookingId: string }) {
           <div className="text-right">
             {data.arrived ? (
               <p className="text-sm font-black uppercase tracking-widest text-emerald-300">On site</p>
-            ) : countdown !== null ? (
+            ) : eta !== null ? (
               <>
-                <p className="text-2xl font-black leading-none text-primary">
-                  {formatCountdown(countdown)}
-                </p>
+                <p className="text-2xl font-black leading-none text-primary">{eta} min</p>
                 <p className="text-[9px] font-bold uppercase tracking-widest text-foreground/45">
-                  live route estimate
+                  away · refreshed every 2 min
                 </p>
               </>
             ) : (
@@ -212,6 +235,26 @@ export function TechTracking({ bookingId }: { bookingId: string }) {
               className={`h-1.5 w-1.5 rounded-full ${stale ? "bg-amber-400" : "animate-pulse bg-emerald-400"}`}
             />
             {stale ? "Last known" : "Live"} · {formatFixAge(data.fix?.updatedAt)}
+          </span>
+        </button>
+        <button
+          type="button"
+          onClick={shareLink}
+          disabled={shareState === "busy"}
+          className="flex w-full items-center justify-between gap-2 border-t border-white/10 px-5 py-3 text-left transition-colors hover:bg-primary/10"
+        >
+          <span className="flex items-center gap-2 text-[10px] font-black uppercase tracking-widest text-foreground/60">
+            <MessageSquare className="h-3.5 w-3.5" />
+            Share the live map
+          </span>
+          <span className="text-[9px] font-bold uppercase tracking-widest text-foreground/40">
+            {shareState === "busy"
+              ? "Creating link"
+              : shareState === "copied"
+                ? "Link copied"
+                : shareState === "error"
+                  ? "Try again"
+                  : "Copy link"}
           </span>
         </button>
       </div>
@@ -247,23 +290,29 @@ function useArrivalCountdown(arrivalAt: string | null | undefined) {
   return secondsUntil(arrivalAt, now);
 }
 
-function TrackingScreen({
+export function TrackingScreen({
   data,
   label,
   onClose,
   onRefresh,
+  standalone = false,
+  livePath,
 }: {
   data: TrackingResponse;
   label: string;
   onClose: () => void;
   onRefresh: () => void;
+  /** Public link view: no close button, the map is the whole page. */
+  standalone?: boolean;
+  /** Where the fast position loop reads from (token view vs signed-in view). */
+  livePath?: string;
 }) {
   const countdown = useArrivalCountdown(data.arrivalAt);
   const stale = data.fix?.stale ?? false;
 
   return (
     <div className="fixed inset-0 z-[9999] overflow-hidden bg-[#050d12] text-white">
-      <LiveTrackMap data={data} />
+      <LiveTrackMap data={data} livePath={livePath} />
 
       {/* Scrims keep the map readable under the floating cards. */}
       <div className="pointer-events-none absolute inset-x-0 top-0 h-56 bg-gradient-to-b from-black/85 via-black/45 to-transparent" />
@@ -285,14 +334,16 @@ function TrackingScreen({
             </p>
           )}
         </div>
-        <button
-          type="button"
-          onClick={onClose}
-          className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-white/10 bg-black/70 text-white/70 backdrop-blur-md transition-colors hover:text-primary"
-          aria-label="Close tracking map"
-        >
-          <X className="h-5 w-5" />
-        </button>
+        {!standalone && (
+          <button
+            type="button"
+            onClick={onClose}
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-white/10 bg-black/70 text-white/70 backdrop-blur-md transition-colors hover:text-primary"
+            aria-label="Close tracking map"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        )}
       </div>
 
       {/* Arrival card */}
@@ -423,7 +474,10 @@ function TrackingScreen({
  * with the technician, a glowing route between them, then two markers — a
  * vehicle rotated to its heading and a pin on the destination.
  */
-function LiveTrackMap({ data }: { data: TrackingResponse }) {
+function LiveTrackMap({ data, livePath }: { data: TrackingResponse; livePath?: string }) {
+  // One-second position feed for the map only. The overlay's own data keeps its
+  // slower cadence, so opening the map does not speed up the rest of the page.
+  const liveFix = useLiveFix(data.bookingId, Boolean(MAPBOX_TOKEN), livePath);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<mapboxgl.Map | null>(null);
   const techMarkerRef = useRef<mapboxgl.Marker | null>(null);
@@ -525,7 +579,8 @@ function LiveTrackMap({ data }: { data: TrackingResponse }) {
     const map = mapRef.current;
     if (!map || !ready) return;
     const brand = brandColor();
-    const { destination, fix } = data;
+    const { destination } = data;
+    const fix = liveFix ?? data.fix;
     const hasDest = destination.latitude !== null && destination.longitude !== null;
 
     if (hasDest) {
@@ -554,7 +609,10 @@ function LiveTrackMap({ data }: { data: TrackingResponse }) {
       if (hasDest) {
         // The routed geometry when routing answered, otherwise a straight line
         // between the tech and the address.
-        const routedGeometry = data.route?.geometry;
+        // The routed polyline is drawn from where it was calculated. Once the map
+        // follows a live fix, the line runs from the current position so the
+        // marker never floats away from its own route.
+        const routedGeometry = liveFix ? null : data.route?.geometry;
         const coordinates: [number, number][] =
           routedGeometry && routedGeometry.length > 1
             ? routedGeometry
@@ -585,7 +643,7 @@ function LiveTrackMap({ data }: { data: TrackingResponse }) {
           .setLngLat([fix.longitude, fix.latitude])
           .addTo(map);
       } else {
-        techMarkerRef.current.setLngLat([fix.longitude, fix.latitude]);
+        slideMarker(techMarkerRef.current, [fix.longitude, fix.latitude]);
       }
 
       // Point the car the way it is actually heading.
@@ -607,7 +665,7 @@ function LiveTrackMap({ data }: { data: TrackingResponse }) {
       map.fitBounds(bounds, { padding: { top: 150, bottom: 260, left: 60, right: 60 }, maxZoom: 14.5, duration: 0 });
       fittedRef.current = true;
     }
-  }, [data, ready]);
+  }, [data, ready, liveFix]);
 
   if (!MAPBOX_TOKEN) {
     const { destination, fix } = data;

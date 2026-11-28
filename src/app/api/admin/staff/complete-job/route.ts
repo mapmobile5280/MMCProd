@@ -15,7 +15,9 @@ export async function POST(req: Request) {
       vehicleYear, 
       vehicleMake, 
       vehicleModel, 
-      installType 
+      installType,
+      notes,
+      signature,
     } = await req.json();
 
     if (!bookingId || !techId) {
@@ -67,6 +69,13 @@ export async function POST(req: Request) {
           ...(bookingData.metadata || {}),
           job_phase: 'completed',
           completed_at: completionTime.toISOString(),
+          // Sign-off travels with the job: notes from the tech, signature from
+          // the customer. Neither is exposed by the public tracking link.
+          completion_notes: typeof notes === "string" ? notes.slice(0, 4000) : null,
+          signature_data_url:
+            typeof signature === "string" && signature.startsWith("data:image/")
+              ? signature.slice(0, 400_000)
+              : null,
         },
         updated_at: new Date().toISOString()
       })

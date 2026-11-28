@@ -1,0 +1,200 @@
+import { NextRequest, NextResponse } from "next/server";
+import { createClient } from "@supabase/supabase-js";
+import {
+  ARRIVAL_RADIUS_MILES,
+  distanceMiles,
+  etaMinutes,
+  fixAgeSeconds,
+  fixIsStale,
+  type TrackingPayload,
+} from "@/lib/tech-tracking";
+import { routeToAddress } from "@/lib/tech-routing";
+import { bookingByTrackingToken } from "@/lib/tracking-token";
+
+const supabase = createClient(
+  process.env.NEXT_PUBLIC_SUPABASE_URL!,
+  process.env.SUPABASE_SERVICE_ROLE_KEY!
+);
+
+/**
+ * The customer view of an assigned job, reached through the tracking link.
+ *
+ * This is what a customer opens from a text message, so it carries no session:
+ * the unguessable token in the path is the credential. It exposes only what the
+ * customer already knows or is about to see — their own address, the technician's
+ * name and arrival, and the site's contact routing. No customer phone number, no
+ * notes, no audit trail, and no other booking id.
+ *
+ * A completed or cancelled job stops resolving after a grace window, so a link
+ * forwarded months ago cannot be used to read a stale job.
+ */
+const LINK_GRACE_MS = 24 * 60 * 60 * 1000;
+
+export async function GET(
+  _request: NextRequest,
+  context: { params: Promise<{ token: string }> }
+) {
+  const { token } = await context.params;
+  const match = await bookingByTrackingToken(token);
+
+  if (!match) {
+    return NextResponse.json({ error: "This tracking link is not valid." }, { status: 404 });
+  }
+
+  try {
+    const { data: booking } = await supabase
+      .from("bookings")
+      .select(
+        "id, status, metadata, assigned_tech_id, latitude, longitude, booking_date, scheduled_time, address_id, vehicle_id, vehicle_year, vehicle_make, vehicle_model, updated_at"
+      )
+      .eq("id", match.id)
+      .maybeSingle();
+
+    if (!booking) {
+      return NextResponse.json({ error: "This tracking link is not valid." }, { status: 404 });
+    }
+
+    const closed = ["completed", "cancelled"].includes(String(booking.status));
+    const closedAt = (booking.metadata || {}).completed_at || booking.updated_at;
+    if (closed && closedAt && Date.now() - new Date(closedAt).getTime() > LINK_GRACE_MS) {
+      return NextResponse.json({ error: "This job has finished." }, { status: 410 });
+    }
+
+    let address: any = null;
+    if (booking.address_id) {
+      const { data } = await supabase
+        .from("addresses")
+        .select("street, city, state")
+        .eq("id", booking.address_id)
+        .maybeSingle();
+      address = data ?? null;
+    }
+
+    let vehicleRow: any = null;
+    if (booking.vehicle_id) {
+      const { data } = await supabase
+        .from("vehicles")
+        .select("year, make, model, type")
+        .eq("id", booking.vehicle_id)
+        .maybeSingle();
+      vehicleRow = data ?? null;
+    }
+    const vehicleParts = vehicleRow
+      ? [vehicleRow.year, vehicleRow.make, vehicleRow.model]
+      : [booking.vehicle_year, booking.vehicle_make, booking.vehicle_model];
+    const vehicleLabel = vehicleParts.filter(Boolean).join(" ").trim();
+
+    let tech: TrackingPayload["tech"] = null;
+    let fix: TrackingPayload["fix"] = null;
+
+    if (booking.assigned_tech_id) {
+      const { data: techProfile } = await supabase
+        .from("profiles")
+        .select("id, full_name, map_id, phone_number")
+        .eq("id", booking.assigned_tech_id)
+        .maybeSingle();
+
+      if (techProfile) {
+        const name = String(techProfile.full_name || "Your technician").trim();
+        tech = {
+          id: techProfile.id,
+          name,
+          mapId: techProfile.map_id ?? null,
+          phone: techProfile.phone_number ?? null,
+          initials: name
+            .split(/\s+/)
+            .slice(0, 2)
+            .map((part) => part[0]?.toUpperCase() || "")
+            .join(""),
+        };
+      }
+
+      const { data: location } = await supabase
+        .from("tech_locations")
+        .select("latitude, longitude, heading, speed_mps, accuracy_m, updated_at, booking_id")
+        .eq("tech_id", booking.assigned_tech_id)
+        .maybeSingle();
+
+      if (location && (!location.booking_id || location.booking_id === booking.id)) {
+        fix = {
+          latitude: Number(location.latitude),
+          longitude: Number(location.longitude),
+          heading: location.heading === null ? null : Number(location.heading),
+          speedMps: location.speed_mps === null ? null : Number(location.speed_mps),
+          accuracyM: location.accuracy_m === null ? null : Number(location.accuracy_m),
+          updatedAt: location.updated_at,
+          ageSeconds: fixAgeSeconds(location.updated_at) ?? 0,
+          stale: fixIsStale(location.updated_at),
+        };
+      }
+    }
+
+    const destination = {
+      latitude: booking.latitude === null ? null : Number(booking.latitude),
+      longitude: booking.longitude === null ? null : Number(booking.longitude),
+      label: address ? [address.street, address.city, address.state].filter(Boolean).join(", ") : null,
+    };
+
+    const hasBoth = fix && destination.latitude !== null && destination.longitude !== null;
+    const miles = hasBoth
+      ? Math.round(distanceMiles(fix!.latitude, fix!.longitude, destination.latitude!, destination.longitude!) * 100) / 100
+      : null;
+    const routed = hasBoth
+      ? await routeToAddress(fix!.latitude, fix!.longitude, destination.latitude!, destination.longitude!)
+      : null;
+
+    const metadata = booking.metadata || {};
+    const phase: string | null = metadata.job_phase || null;
+    const arrived = Boolean(phase && ["arrived", "in_progress", "completed"].includes(phase));
+
+    const payload: TrackingPayload = {
+      bookingId: booking.id,
+      status: String(booking.status || ""),
+      phase,
+      waitingForTech: false,
+      appointment: {
+        date: booking.booking_date ?? null,
+        window: booking.scheduled_time ?? null,
+        day: booking.booking_date ? String(booking.booking_date).slice(0, 10) : null,
+      },
+      destination,
+      vehicle: vehicleLabel ? { label: vehicleLabel, type: vehicleRow?.type ?? null } : null,
+      tech,
+      fix,
+      distanceMiles: routed?.distanceMiles ?? miles,
+      etaMinutes: routed
+        ? Math.max(1, Math.ceil(routed.durationSeconds / 60))
+        : miles === null
+          ? null
+          : etaMinutes(miles),
+      arrivalAt: routed
+        ? new Date(Date.now() + routed.durationSeconds * 1000).toISOString()
+        : miles === null
+          ? null
+          : new Date(Date.now() + etaMinutes(miles) * 60_000).toISOString(),
+      route: routed
+        ? { ...routed, source: "mapbox" as const }
+        : miles === null
+          ? null
+          : { geometry: null, durationSeconds: null, distanceMiles: miles, source: "straight" as const },
+      arrived,
+      contact: {
+        call: tech?.phone ? String(tech.phone).replace(/[^\d+]/g, "") : null,
+        sms: tech?.phone ? String(tech.phone).replace(/[^\d+]/g, "") : null,
+      },
+      // Only the milestones a customer should see; the audit trail stays internal.
+      events: [
+        metadata.en_route_at ? { action: "en_route", at: metadata.en_route_at, summary: "Technician assigned and on the way" } : null,
+        metadata.arrived_at ? { action: "arrived", at: metadata.arrived_at, summary: "Technician arrived on site" } : null,
+        metadata.started_at ? { action: "started", at: metadata.started_at, summary: "Installation started" } : null,
+        metadata.completed_at ? { action: "completed", at: metadata.completed_at, summary: "Installation complete" } : null,
+      ].filter(Boolean) as TrackingPayload["events"],
+      updatedAt: new Date().toISOString(),
+    };
+
+    return NextResponse.json(payload, { headers: { "Cache-Control": "no-store" } });
+  } catch (err: any) {
+    console.error("Public tracking read failed:", err);
+    return NextResponse.json({ error: "Could not load tracking" }, { status: 500 });
+  }
+}

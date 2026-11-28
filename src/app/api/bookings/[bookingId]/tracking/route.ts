@@ -10,6 +10,7 @@ import {
   type TrackingEvent,
   type TrackingPayload,
 } from "@/lib/tech-tracking";
+import { routeToAddress } from "@/lib/tech-routing";
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -32,50 +33,6 @@ function addressLabel(address: any) {
   if (!address) return null;
   const parts = [address.street, address.city, address.state].filter(Boolean);
   return parts.length ? parts.join(", ") : null;
-}
-
-/**
- * Routed ETA from the technician's latest fix to the address.
- *
- * Mapbox Directions with live traffic, when a public token is configured. The
- * straight-line estimate is only a fallback: a road route can easily be twice
- * the crow-flies distance, so the fallback is labelled as such in the payload.
- * A short timeout keeps a slow routing service from stalling the poll.
- */
-async function routeToAddress(
-  fromLat: number,
-  fromLon: number,
-  toLat: number,
-  toLon: number
-): Promise<{ durationSeconds: number; distanceMiles: number; geometry: [number, number][] | null } | null> {
-  const token = process.env.NEXT_PUBLIC_MAPBOX_ACCESS_TOKEN || "";
-  if (!token) return null;
-
-  const url =
-    `https://api.mapbox.com/directions/v5/mapbox/driving-traffic/` +
-    `${fromLon},${fromLat};${toLon},${toLat}` +
-    `?geometries=geojson&overview=full&access_token=${token}`;
-
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 3500);
-  try {
-    const response = await fetch(url, { signal: controller.signal, cache: "no-store" });
-    if (!response.ok) return null;
-    const json = (await response.json()) as {
-      routes?: Array<{ duration?: number; distance?: number; geometry?: { coordinates?: [number, number][] } }>;
-    };
-    const route = json.routes?.[0];
-    if (!route?.duration || !route.distance) return null;
-    return {
-      durationSeconds: Math.round(route.duration),
-      distanceMiles: Math.round((route.distance / 1609.34) * 100) / 100,
-      geometry: route.geometry?.coordinates ?? null,
-    };
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timer);
-  }
 }
 
 function eventSummary(action: string | null, metadata: any): string {

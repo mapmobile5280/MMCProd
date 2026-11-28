@@ -12,8 +12,12 @@
  *     straight-line distance alone flatters a cross-town route.
  */
 
-/** Matches the arrival geofence the technician app enforces. */
-export const ARRIVAL_RADIUS_MILES = 0.25;
+/**
+ * Arrival geofence. 0.08 mi is ~129 m, matching ServiceTitan's 125 m auto-arrive
+ * radius: close enough that "arrived" means at the address, loose enough that a
+ * phone GPS fix in a parking lot still triggers it.
+ */
+export const ARRIVAL_RADIUS_MILES = 0.08;
 
 /** The moving ring drawn around the technician on the customer map. */
 export const TECH_RING_RADIUS_MILES = 0.35;
@@ -21,7 +25,11 @@ export const TECH_RING_RADIUS_MILES = 0.35;
 /** A fix older than this is shown as stale instead of live. */
 export const FIX_LIVE_SECONDS = 120;
 
-/** Customer card refresh; the map modal polls faster while it is open. */
+/**
+ * Customer card refresh, and the tracking map refresh while it is open.
+ * The two are deliberately independent: opening the map does not speed up the
+ * card, and the card's slower poll does not slow the map down.
+ */
 export const CARD_POLL_MS = 120_000;
 export const MAP_POLL_MS = 15_000;
 
@@ -114,6 +122,31 @@ export function formatCountdown(seconds: number | null): string {
   if (seconds <= 60) return "Arriving now";
   return `${Math.ceil(seconds / 60)} min`;
 }
+
+/**
+ * What the technician's own job screen needs: the same route and arrival maths
+ * the customer sees, plus the job details only the crew may read.
+ */
+export type TechJobPayload = {
+  bookingId: string;
+  status: string;
+  phase: string | null;
+  phaseLabel: string;
+  customer: { name: string | null; phone: string | null };
+  destination: { latitude: number | null; longitude: number | null; label: string | null };
+  service: string | null;
+  vehicle: string | null;
+  appointment: { date: string | null; window: string | null };
+  tech: { id: string; name: string; mapId: string | null };
+  fix: TrackingPayload["fix"];
+  distanceMiles: number | null;
+  etaMinutes: number | null;
+  arrivalAt: string | null;
+  route: TrackingPayload["route"];
+  arrived: boolean;
+  canStart: boolean;
+  completed: boolean;
+};
 
 export type TrackingTech = {
   id: string;

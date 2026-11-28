@@ -2,6 +2,9 @@
 
 import { staffFetch } from "@/lib/staff-fetch";
 import { useTechLocationBeacon } from "@/lib/use-tech-location-beacon";
+import { ARRIVAL_RADIUS_MILES } from "@/lib/tech-tracking";
+import { TechLiveMapModal } from "@/components/technician/TechLiveMapModal";
+import { SignaturePad } from "@/components/technician/SignaturePad";
 
 import { useState, useEffect, useRef } from "react";
 import { supabase } from "@/lib/supabase";
@@ -96,6 +99,7 @@ export default function DeploymentsHub() {
   const [incomingJob, setIncomingJob] = useState<Booking | null>(null);
   const [arrivalDistance, setArrivalDistance] = useState<number | null>(null);
   const [arriving, setArriving] = useState(false);
+  const [showLiveMap, setShowLiveMap] = useState(false);
   const knownAvailableIds = useRef<Set<string>>(new Set());
   const initialLoadComplete = useRef(false);
   const arrivalRequest = useRef<string | null>(null);
@@ -108,6 +112,9 @@ export default function DeploymentsHub() {
   const [vehicleModel, setVehicleModel] = useState("");
   const [installType, setInstallType] = useState("");
   const [isSubmittingCompletion, setIsSubmittingCompletion] = useState(false);
+  // Production sign-off: what was done, and the customer's signature on it.
+  const [completionNotes, setCompletionNotes] = useState("");
+  const [signature, setSignature] = useState<string | null>(null);
 
   const activeJob = myDeployments.find(
     (deployment) => deployment.status === "in_progress" || deployment.status === "confirmed"
@@ -410,6 +417,25 @@ export default function DeploymentsHub() {
     }
   };
 
+  // Auto-arrive is reversible: GPS drifts, and a tech driving past the address
+  // should not have their on-site clock started by a bad fix.
+  const undoArrival = async (bookingId: string) => {
+    if (!techSession) return;
+    try {
+      const res = await staffFetch("/api/admin/staff/undo-arrival", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ bookingId, techId: techSession.id }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "Could not undo arrival");
+      toast.success("Arrival undone — back to en route");
+      fetchDeployments();
+    } catch (err: any) {
+      toast.error(err?.message || "Could not undo arrival");
+    }
+  };
+
   const arriveJob = async (
     bookingId: string,
     coords?: { latitude: number; longitude: number },
@@ -451,7 +477,14 @@ export default function DeploymentsHub() {
       }
 
       setArrivalDistance(data.distanceMiles ?? 0);
-      toast.success("Arrival confirmed. Start the install when you are ready.");
+      if (silent) {
+        toast.success("You're on site — arrival logged", {
+          duration: 20000,
+          action: { label: "Undo", onClick: () => void undoArrival(bookingId) },
+        });
+      } else {
+        toast.success("Arrival confirmed. Start the install when you are ready.");
+      }
       fetchDeployments();
     } catch (error: any) {
       if (!silent) toast.error(error?.message || "Could not confirm arrival");
@@ -461,8 +494,9 @@ export default function DeploymentsHub() {
     }
   };
 
-  // Uber-style geofence: while en route, watch the technician and unlock arrival
-  // as soon as they are within a quarter mile of the customer.
+  // Geofence: while en route, watch the technician and log arrival as soon as they
+  // are inside the shared arrival radius (~129 m). The undo toast above covers a
+  // false positive from a passing drive-by or a bad fix.
   useEffect(() => {
     if (
       !activeJob ||
@@ -487,7 +521,7 @@ export default function DeploymentsHub() {
         );
         setArrivalDistance(distance);
 
-        if (distance <= 0.25 && Date.now() - lastArrivalAttempt.current > 15000) {
+        if (distance <= ARRIVAL_RADIUS_MILES && Date.now() - lastArrivalAttempt.current > 15000) {
           lastArrivalAttempt.current = Date.now();
           arriveJob(activeJob.id, { latitude: lat, longitude: lon }, true);
         }
@@ -559,7 +593,9 @@ export default function DeploymentsHub() {
           vehicleYear,
           vehicleMake,
           vehicleModel,
-          installType
+          installType,
+          notes: completionNotes || null,
+          signature: signature || null,
         }),
       });
 
@@ -797,6 +833,10 @@ export default function DeploymentsHub() {
       </main>
 
       {/* New Deployment Pop-up */}
+      {showLiveMap && activeJob && (
+        <TechLiveMapModal bookingId={activeJob.id} onClose={() => setShowLiveMap(false)} />
+      )}
+
       <Dialog open={!!incomingJob} onOpenChange={(open) => !open && setIncomingJob(null)}>
         <DialogContent className="bg-[#0a0a0a] border-red-500/30 text-white rounded-[2rem] max-w-lg p-0 overflow-hidden">
           <div className="bg-red-500/15 p-6 border-b border-red-500/20 flex items-center gap-4">
@@ -914,6 +954,29 @@ export default function DeploymentsHub() {
                 <option value="Marine" className="bg-black">Marine Audio</option>
                 <option value="Other" className="bg-black">Other Specialty</option>
               </select>
+            </div>
+
+            <div className="space-y-2">
+              <Label className="text-[10px] font-black uppercase tracking-widest text-primary">
+                Work notes
+              </Label>
+              <textarea
+                value={completionNotes}
+                onChange={(e) => setCompletionNotes(e.target.value)}
+                rows={3}
+                placeholder="What was installed, anything the customer should know"
+                className="w-full resize-none rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm font-medium text-white placeholder:text-white/25 focus:outline-none focus:ring-2 focus:ring-primary/50"
+              />
+            </div>
+
+            <div className="space-y-2">
+              <Label className="text-[10px] font-black uppercase tracking-widest text-primary">
+                Customer signature
+              </Label>
+              <SignaturePad value={signature} onChange={setSignature} />
+              <p className="text-[9px] font-bold uppercase tracking-widest text-foreground/30">
+                Optional — captured with the job record, never sent anywhere else
+              </p>
             </div>
           </div>
 
@@ -1094,6 +1157,14 @@ export default function DeploymentsHub() {
                       </div>
 
                       <div className="pt-4 space-y-3">
+                        <Button
+                          onClick={() => setShowLiveMap(true)}
+                          variant="outline"
+                          className="w-full h-14 border-primary/30 bg-primary/10 rounded-2xl font-black uppercase tracking-widest text-[10px] text-primary"
+                        >
+                          <MapPin className="mr-2 h-4 w-4" />
+                          Live Map
+                        </Button>
                         {activeJob.status === 'confirmed' && activePhase !== 'arrived' ? (
                           <>
                             <div className="flex items-center gap-3 rounded-2xl border border-amber-500/20 bg-amber-500/5 p-4">
@@ -1136,6 +1207,8 @@ export default function DeploymentsHub() {
                           <Button 
                             onClick={() => {
                               setCompletingJob(activeJob);
+      setCompletionNotes("");
+      setSignature(null);
                               setShowDashboard(false);
                             }}
                             className="w-full h-16 bg-green-600 hover:bg-green-500 text-white border-none rounded-2xl font-black uppercase tracking-widest text-sm shadow-xl shadow-green-500/20"
