@@ -18,6 +18,7 @@ import {
 import { supabase } from "@/lib/supabase";
 import { attachBookingRelations } from "@/lib/booking-relations";
 import { DashboardNav } from "@/components/dashboard/DashboardNav";
+import { TechTracking } from "@/components/customer/TechTracking";
 import { realBookings } from "@/lib/seeded-jobs";
 import { Button } from "@/components/ui/button";
 import {
@@ -144,6 +145,28 @@ export default function JobsPage() {
     load();
   }, [router]);
 
+  // The job the customer is watching in real time: one a technician has taken,
+  // or a paid, scheduled job still waiting for someone to accept it.
+  const trackedJob = useMemo(() => {
+    const live = realBookings(bookings);
+    const withTech = live.find(
+      (booking) =>
+        booking.assigned_tech_id &&
+        ["confirmed", "assigned", "en_route", "arrived", "in_progress"].includes(
+          String(booking.status)
+        )
+    );
+    if (withTech) return withTech;
+    return live.find(
+      (booking) =>
+        !booking.assigned_tech_id &&
+        Number(booking.paid_amount || 0) > 0 &&
+        Boolean(booking.scheduled_time) &&
+        booking.scheduled_time !== "No Installation" &&
+        !["completed", "cancelled"].includes(String(booking.status))
+    );
+  }, [bookings]);
+
   const stats = useMemo(() => {
     // Seeded map coverage is demo history and must not inflate the balance due.
     const active = realBookings(bookings).filter((b) =>
@@ -244,6 +267,8 @@ export default function JobsPage() {
             </button>
           ))}
         </div>
+
+        {trackedJob && <TechTracking bookingId={trackedJob.id} />}
 
         {visible.length === 0 ? (
           <div className="glass-card rounded-3xl border border-white/10 bg-white/[0.03] p-12 text-center">

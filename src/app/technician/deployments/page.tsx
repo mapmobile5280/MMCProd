@@ -1,6 +1,7 @@
 "use client";
 
 import { staffFetch } from "@/lib/staff-fetch";
+import { useTechLocationBeacon } from "@/lib/use-tech-location-beacon";
 
 import { useState, useEffect, useRef } from "react";
 import { supabase } from "@/lib/supabase";
@@ -114,6 +115,11 @@ export default function DeploymentsHub() {
   const activePhase =
     activeJob?.metadata?.job_phase ||
     (activeJob?.status === "in_progress" ? "in_progress" : "en_route");
+
+  // Feed the customer's live map while driving to the job. The loop stops the
+  // moment the tech is on site or the job ends, so the beacon only runs when
+  // the customer actually has something to watch.
+  useTechLocationBeacon(activeJob?.id ?? null, Boolean(activeJob) && activePhase === "en_route");
   const activeAddress =
     activeJob?.service_address ||
     [activeJob?.address?.street, activeJob?.address?.city, activeJob?.address?.state]

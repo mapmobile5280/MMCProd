@@ -1,0 +1,169 @@
+/**
+ * Shared maths and shapes for live technician tracking.
+ *
+ * Safe on both sides of the wire: the API builds a TrackingPayload, the customer
+ * map renders one. No server-only imports live here.
+ *
+ * The numbers mirror how ride-hailing apps behave at small scale:
+ *   - a GPS fix is "live" for two minutes, after which it is shown as stale
+ *     rather than pretending the tech is still there;
+ *   - arrival is a geofence, not a button: inside 0.25 mi the tech is on site;
+ *   - ETA is distance at an urban average speed plus a short buffer, because
+ *     straight-line distance alone flatters a cross-town route.
+ */
+
+/** Matches the arrival geofence the technician app enforces. */
+export const ARRIVAL_RADIUS_MILES = 0.25;
+
+/** The moving ring drawn around the technician on the customer map. */
+export const TECH_RING_RADIUS_MILES = 0.35;
+
+/** A fix older than this is shown as stale instead of live. */
+export const FIX_LIVE_SECONDS = 120;
+
+/** Customer card refresh; the map modal polls faster while it is open. */
+export const CARD_POLL_MS = 120_000;
+export const MAP_POLL_MS = 15_000;
+
+/** Urban surface-street average used for the approximate ETA. */
+export const ETA_AVERAGE_MPH = 28;
+export const ETA_BUFFER_MINUTES = 3;
+
+const EARTH_RADIUS_MILES = 3958.8;
+
+export function distanceMiles(
+  lat1: number,
+  lon1: number,
+  lat2: number,
+  lon2: number
+): number {
+  const dLat = ((lat2 - lat1) * Math.PI) / 180;
+  const dLon = ((lon2 - lon1) * Math.PI) / 180;
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos((lat1 * Math.PI) / 180) *
+      Math.cos((lat2 * Math.PI) / 180) *
+      Math.sin(dLon / 2) ** 2;
+  return EARTH_RADIUS_MILES * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+/** Approximate driving minutes for a straight-line distance. */
+export function etaMinutes(miles: number): number {
+  if (!Number.isFinite(miles) || miles < 0) return 0;
+  const driving = (miles / ETA_AVERAGE_MPH) * 60;
+  return Math.max(1, Math.round(driving + ETA_BUFFER_MINUTES));
+}
+
+export function fixAgeSeconds(updatedAt: string | null | undefined): number | null {
+  if (!updatedAt) return null;
+  const then = new Date(updatedAt).getTime();
+  if (!Number.isFinite(then)) return null;
+  return Math.max(0, Math.round((Date.now() - then) / 1000));
+}
+
+export function fixIsStale(updatedAt: string | null | undefined): boolean {
+  const age = fixAgeSeconds(updatedAt);
+  return age === null ? true : age > FIX_LIVE_SECONDS;
+}
+
+export function formatFixAge(updatedAt: string | null | undefined): string {
+  const age = fixAgeSeconds(updatedAt);
+  if (age === null) return "no signal yet";
+  if (age < 45) return "just now";
+  if (age < 90) return "1 min ago";
+  const minutes = Math.round(age / 60);
+  return `${minutes} min ago`;
+}
+
+/** A GeoJSON ring approximating a circle — used for both geofences. */
+export function circlePolygon(
+  longitude: number,
+  latitude: number,
+  radiusMiles: number,
+  steps = 64
+): GeoJSON.Feature<GeoJSON.Polygon> {
+  const latDelta = radiusMiles / 69;
+  const lonDelta =
+    radiusMiles / (69 * Math.max(0.15, Math.cos((latitude * Math.PI) / 180)));
+  const ring: [number, number][] = [];
+  for (let i = 0; i <= steps; i += 1) {
+    const angle = (i / steps) * Math.PI * 2;
+    ring.push([
+      longitude + Math.cos(angle) * lonDelta,
+      latitude + Math.sin(angle) * latDelta,
+    ]);
+  }
+  return {
+    type: "Feature",
+    properties: {},
+    geometry: { type: "Polygon", coordinates: [ring] },
+  };
+}
+
+export type TrackingTech = {
+  id: string;
+  name: string;
+  mapId: string | null;
+  phone: string | null;
+  initials: string;
+};
+
+export type TrackingFix = {
+  latitude: number;
+  longitude: number;
+  heading: number | null;
+  speedMps: number | null;
+  accuracyM: number | null;
+  updatedAt: string;
+  ageSeconds: number;
+  stale: boolean;
+};
+
+export type TrackingEvent = {
+  action: string | null;
+  at: string | null;
+  summary: string;
+};
+
+export type TrackingPayload = {
+  bookingId: string;
+  status: string;
+  phase: string | null;
+  /** Paid and scheduled, but no technician has claimed it yet. */
+  waitingForTech: boolean;
+  appointment: { date: string | null; window: string | null; day: string | null };
+  destination: { latitude: number | null; longitude: number | null; label: string | null };
+  tech: TrackingTech | null;
+  fix: TrackingFix | null;
+  /** Straight-line miles from the tech to the customer, when both points exist. */
+  distanceMiles: number | null;
+  /** Approximate driving minutes; null when there is nothing to measure. */
+  etaMinutes: number | null;
+  arrived: boolean;
+  contact: { call: string | null; sms: string | null };
+  events: TrackingEvent[];
+  updatedAt: string;
+};
+
+/** One-line description of a job phase, used in the customer timeline. */
+export function phaseLabel(phase: string | null | undefined, status: string | null | undefined) {
+  const key = phase || status || "";
+  switch (key) {
+    case "waiting":
+      return "Waiting for a technician";
+    case "assigned":
+    case "confirmed":
+    case "en_route":
+      return "Technician on the way";
+    case "arrived":
+      return "Technician has arrived";
+    case "in_progress":
+      return "Installation in progress";
+    case "completed":
+      return "Installation complete";
+    case "cancelled":
+      return "Cancelled";
+    default:
+      return "Scheduled";
+  }
+}

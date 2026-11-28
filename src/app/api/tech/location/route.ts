@@ -1,0 +1,143 @@
+import { NextResponse } from "next/server";
+import { requireStaff } from "@/lib/api-auth";
+import { supabaseAdmin } from "@/lib/supabase-admin";
+import { logAudit } from "@/lib/audit-logger";
+
+/**
+ * Ingest one GPS fix from the technician app.
+ *
+ * Rows are upserted by tech_id, so the table holds the latest position rather
+ * than a trail: a fix that arrives late cannot drag the map backwards, because
+ * an older timestamp never overwrites a newer one. Reads for the customer map
+ * are cheap and always current.
+ *
+ * Auth: staff session (technician hub session or Supabase token). A tech may
+ * only post their own position; an admin may post on behalf of a tech.
+ */
+export async function POST(request: Request) {
+  const auth = await requireStaff(request);
+  if ("response" in auth) return auth.response;
+
+  try {
+    const body = await request.json().catch(() => ({}));
+    const latitude = Number(body.latitude);
+    const longitude = Number(body.longitude);
+    const bookingId: string | null = body.bookingId || null;
+    const techId: string = body.techId || auth.session.userId;
+
+    if (auth.session.role !== "admin" && techId !== auth.session.userId) {
+      return NextResponse.json(
+        { error: "You can only report your own location." },
+        { status: 403 }
+      );
+    }
+
+    if (!Number.isFinite(latitude) || latitude < -90 || latitude > 90) {
+      return NextResponse.json({ error: "latitude is out of range" }, { status: 400 });
+    }
+    if (!Number.isFinite(longitude) || longitude < -180 || longitude > 180) {
+      return NextResponse.json({ error: "longitude is out of range" }, { status: 400 });
+    }
+
+    // A booking id must belong to this tech, otherwise a position could be
+    // attached to someone else's job and shown to the wrong customer.
+    if (bookingId) {
+      const { data: booking } = await supabaseAdmin
+        .from("bookings")
+        .select("id, assigned_tech_id, metadata, status")
+        .eq("id", bookingId)
+        .maybeSingle();
+
+      if (!booking || booking.assigned_tech_id !== techId) {
+        return NextResponse.json(
+          { error: "That job is not assigned to you." },
+          { status: 403 }
+        );
+      }
+    }
+
+    const { data: existing } = await supabaseAdmin
+      .from("tech_locations")
+      .select("booking_id, updated_at")
+      .eq("tech_id", techId)
+      .maybeSingle();
+
+    const numeric = (value: unknown) => {
+      const parsed = Number(value);
+      return Number.isFinite(parsed) ? parsed : null;
+    };
+
+    const row = {
+      tech_id: techId,
+      booking_id: bookingId,
+      latitude,
+      longitude,
+      heading: numeric(body.heading),
+      speed_mps: numeric(body.speedMps ?? body.speed),
+      accuracy_m: numeric(body.accuracyM ?? body.accuracy),
+      updated_at: new Date().toISOString(),
+    };
+
+    // Never move the map backwards: ignore a fix that is older than the one on
+    // file (a buffered update can arrive after a newer one).
+    if (existing?.updated_at && new Date(existing.updated_at) > new Date(row.updated_at)) {
+      return NextResponse.json({ success: true, ignored: "stale fix" });
+    }
+
+    const { error } = await supabaseAdmin
+      .from("tech_locations")
+      .upsert(row, { onConflict: "tech_id" });
+
+    if (error) throw error;
+
+    // The customer should only start seeing a moving map once the tech is
+    // actually driving to them, so the first fix against a job flips the phase.
+    if (bookingId) {
+      const { data: current } = await supabaseAdmin
+        .from("bookings")
+        .select("metadata")
+        .eq("id", bookingId)
+        .maybeSingle();
+      const phase = current?.metadata?.job_phase;
+      if (!phase || phase === "assigned") {
+        await supabaseAdmin
+          .from("bookings")
+          .update({
+            metadata: {
+              ...(current?.metadata || {}),
+              job_phase: "en_route",
+              en_route_at: current?.metadata?.en_route_at || row.updated_at,
+            },
+            updated_at: row.updated_at,
+          })
+          .eq("id", bookingId);
+      }
+    }
+
+    // One audit line per job, not per ping: a fix every 30 s would bury the log.
+    if (bookingId && existing?.booking_id !== bookingId) {
+      await logAudit({
+        client: supabaseAdmin,
+        performedBy: techId,
+        action: "UPDATE_STATUS",
+        entityType: "booking",
+        entityId: bookingId,
+        metadata: {
+          type: "tech_location_started",
+          tech_id: techId,
+          at: row.updated_at,
+        },
+      });
+    }
+
+    return NextResponse.json({
+      success: true,
+      updatedAt: row.updated_at,
+      tracking: bookingId ? true : false,
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Could not save location";
+    console.error("Tech location error:", message);
+    return NextResponse.json({ error: message }, { status: 500 });
+  }
+}

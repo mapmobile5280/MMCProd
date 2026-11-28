@@ -30,6 +30,21 @@ export type SoundState = {
 const STORAGE_KEY = "mapmobile.sound";
 const DEFAULT_STATE: SoundState = { music: true, sfx: true, volume: 0.7 };
 
+/**
+ * Optional licensed background track.
+ *
+ * Set NEXT_PUBLIC_BG_MUSIC_URL to an audio file the shop has the rights to use
+ * (mp3/m4a/ogg/wav) and it becomes the music bed: the file plays on repeat, with
+ * the loop window covering its first NEXT_PUBLIC_BG_MUSIC_LOOP_SECONDS seconds
+ * (300 = five minutes by default). Without a URL — or if the file is missing or
+ * cannot be decoded — the generative bed below plays instead, so the site is
+ * never silent and nothing is fetched that was not asked for.
+ */
+const TRACK_URL = process.env.NEXT_PUBLIC_BG_MUSIC_URL ?? "";
+const TRACK_LOOP_SECONDS = Number(process.env.NEXT_PUBLIC_BG_MUSIC_LOOP_SECONDS ?? 300);
+/** Music bus level; the SFX bus sits louder so interface sounds stay audible. */
+const MUSIC_LEVEL = 0.34;
+
 const TEMPO = 104;
 /** One eighth note in seconds. */
 const EIGHTH = 60 / TEMPO / 2;
@@ -85,6 +100,10 @@ class SoundEngine {
   private state: SoundState = DEFAULT_STATE;
   private loaded = false;
   private musicTimer: number | null = null;
+  /** Decoded licensed track, plus the source currently playing it. */
+  private musicBuffer: AudioBuffer | null = null;
+  private musicSource: AudioBufferSourceNode | null = null;
+  private trackLoading = false;
   private nextStepTime = 0;
   private step = 0;
   /** Proof of life for diagnostics: how many notes the bed has scheduled. */
@@ -181,7 +200,7 @@ class SoundEngine {
       this.sfxBus = this.ctx.createGain();
 
       this.master.gain.value = this.getState().volume;
-      this.musicBus.gain.value = 0.34;
+      this.musicBus.gain.value = MUSIC_LEVEL;
       this.sfxBus.gain.value = 0.9;
 
       this.musicBus.connect(this.master);
@@ -245,6 +264,14 @@ class SoundEngine {
       context: this.ctx ? this.ctx.state : "not-created",
       sampleRate: this.ctx?.sampleRate ?? null,
       musicRunning: this.musicTimer !== null,
+      track: TRACK_URL
+        ? {
+            url: TRACK_URL,
+            loopSeconds: TRACK_LOOP_SECONDS,
+            loaded: this.musicBuffer !== null,
+            playing: this.musicSource !== null,
+          }
+        : null,
       tempo: TEMPO,
       notesScheduled: this.notesScheduled,
       activeRisers: this.risers.length,
@@ -256,6 +283,53 @@ class SoundEngine {
   }
 
   private startMusic() {
+    if (!this.ctx || !this.musicBus) return;
+    if (this.ctx.state === "suspended") return;
+
+    if (TRACK_URL) {
+      if (this.musicSource || this.trackLoading) return;
+      void this.startTrack();
+      return;
+    }
+    this.startGenerativeBed();
+  }
+
+  /**
+   * Play the configured file on repeat over its first TRACK_LOOP_SECONDS. Falls
+   * back to the generative bed if the file cannot be fetched or decoded, so a
+   * missing asset is a quiet downgrade rather than silence or an error.
+   */
+  private async startTrack() {
+    const ctx = this.ctx;
+    if (!ctx || !this.musicBus) return;
+    this.trackLoading = true;
+    try {
+      if (!this.musicBuffer) {
+        const response = await fetch(TRACK_URL);
+        if (!response.ok) throw new Error(`music ${response.status}`);
+        this.musicBuffer = await ctx.decodeAudioData(await response.arrayBuffer());
+      }
+      const buffer = this.musicBuffer;
+      if (!buffer || !this.musicBus || !ctx || this.musicSource) return;
+      if (!this.getState().music) return;
+
+      const source = ctx.createBufferSource();
+      source.buffer = buffer;
+      source.loop = true;
+      source.loopStart = 0;
+      source.loopEnd = Math.min(TRACK_LOOP_SECONDS, buffer.duration);
+      source.connect(this.musicBus);
+      source.start();
+      this.musicSource = source;
+    } catch {
+      this.musicBuffer = null;
+      this.startGenerativeBed();
+    } finally {
+      this.trackLoading = false;
+    }
+  }
+
+  private startGenerativeBed() {
     if (!this.ctx || !this.musicBus || this.musicTimer !== null) return;
     if (this.ctx.state === "suspended") return;
 
@@ -393,6 +467,15 @@ class SoundEngine {
   }
 
   private stopMusic() {
+    if (this.musicSource) {
+      try {
+        this.musicSource.stop();
+      } catch {
+        /* already ended */
+      }
+      this.musicSource.disconnect();
+      this.musicSource = null;
+    }
     if (this.musicTimer !== null) {
       window.clearInterval(this.musicTimer);
       this.musicTimer = null;
@@ -406,7 +489,7 @@ class SoundEngine {
       const bus = this.musicBus;
       window.setTimeout(() => {
         bus.gain.cancelScheduledValues(0);
-        bus.gain.value = 0.34;
+        bus.gain.value = MUSIC_LEVEL;
       }, 1200);
     }
   }

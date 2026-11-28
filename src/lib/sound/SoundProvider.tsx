@@ -59,22 +59,20 @@ export function SoundProvider({ children }: { children: React.ReactNode }) {
     return sound.subscribe(() => setState(sound.getState()));
   }, []);
 
-  // Autoplay: nothing can play until a gesture, so the first one unlocks.
+  // Autoplay: nothing can play until a gesture, and a press alone is not one.
+  // Music unlocks on the first completed click — press + release on the same
+  // target, which a mouse click, a touch tap and keyboard activation all
+  // produce. Holding a button or finger down, or starting a scroll on top of a
+  // control, does not start the music.
   useEffect(() => {
     const unlock = () => {
       sound.unlock();
       setReady(true);
-      window.removeEventListener("pointerdown", unlock, true);
-      window.removeEventListener("keydown", unlock, true);
-      window.removeEventListener("touchstart", unlock, true);
+      window.removeEventListener("click", unlock, true);
     };
-    window.addEventListener("pointerdown", unlock, true);
-    window.addEventListener("keydown", unlock, true);
-    window.addEventListener("touchstart", unlock, true);
+    window.addEventListener("click", unlock, true);
     return () => {
-      window.removeEventListener("pointerdown", unlock, true);
-      window.removeEventListener("keydown", unlock, true);
-      window.removeEventListener("touchstart", unlock, true);
+      window.removeEventListener("click", unlock, true);
     };
   }, []);
 
