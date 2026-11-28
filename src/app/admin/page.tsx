@@ -20,6 +20,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import Link from "next/link";
 import { useDiagnostics } from "@/hooks/use-diagnostics";
+import { attachBookingRelations } from "@/lib/booking-relations";
 import {
   newestRealBookings,
   realBookings,
@@ -38,6 +39,46 @@ export default function AdminDashboardPage() {
   });
   const [recentBookings, setRecentBookings] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [health, setHealth] = useState<{
+    status: string;
+    checkedAt: string;
+    checks: { id: string; label: string; ok: boolean; ms: number; detail?: string }[];
+  } | null>(null);
+  const [healthLoading, setHealthLoading] = useState(false);
+
+  // The health card used to be static copy claiming everything was fine. It now
+  // shows the result of the same live probes the API runs.
+  const fetchHealth = useCallback(async () => {
+    setHealthLoading(true);
+    try {
+      const { data: { session } } = await supabase.auth.getSession();
+      const response = await fetch("/api/admin/diagnostics", {
+        headers: session?.access_token ? { Authorization: `Bearer ${session.access_token}` } : {},
+        cache: "no-store",
+      });
+      const body = await response.json().catch(() => null);
+      if (!response.ok || !body?.checks) {
+        throw new Error(body?.error || `Diagnostics returned HTTP ${response.status}`);
+      }
+      setHealth(body);
+    } catch (error) {
+      setHealth({
+        status: "unreachable",
+        checkedAt: new Date().toISOString(),
+        checks: [
+          {
+            id: "diagnostics-endpoint",
+            label: "Diagnostics endpoint",
+            ok: false,
+            ms: 0,
+            detail: (error as Error).message,
+          },
+        ],
+      });
+    } finally {
+      setHealthLoading(false);
+    }
+  }, []);
 
   const fetchStats = useCallback(async () => {
     setLoading(true);
@@ -99,19 +140,13 @@ export default function AdminDashboardPage() {
       const realRecentIds = newestRealBookings(realRows, 5).map((booking) => booking.id);
 
       const { data: recent, error: recentError } = realRecentIds.length
-        ? await supabase
-            .from("bookings")
-            .select(`
-              *,
-              user:user_id (full_name, email),
-              service:service_id (name)
-            `)
-            .in("id", realRecentIds)
-            .order("created_at", { ascending: false })
+                  ? await supabase.from("bookings").select("*").in("id", realRecentIds).order("created_at", { ascending: false })
         : { data: [], error: null };
 
       if (recentError) throw recentError;
-      setRecentBookings(recent || []);
+      // bookings declares no foreign keys, so PostgREST embeds fail with
+      // PGRST200; customer and service names are joined explicitly instead.
+      setRecentBookings(await attachBookingRelations(supabase, recent || []));
       clearError();
     } catch (error) {
       console.error("Error fetching stats:", error);
@@ -123,6 +158,7 @@ export default function AdminDashboardPage() {
 
   useEffect(() => {
     fetchStats();
+    fetchHealth();
 
     // Set up realtime subscription
     const channel = supabase
@@ -134,7 +170,7 @@ export default function AdminDashboardPage() {
       )
       .on(
         'postgres_changes',
-        { event: '*', schema: 'public', table: 'payments' },
+        { event: '*', schema: 'public', table: 'booking_payments' },
         () => fetchStats()
       )
       .on(
@@ -147,7 +183,7 @@ export default function AdminDashboardPage() {
     return () => {
       supabase.removeChannel(channel);
     };
-  }, [fetchStats]);
+  }, [fetchStats, fetchHealth]);
 
   const statCards = [
     { name: 'Total Revenue', value: `$${stats.totalRevenue.toLocaleString()}`, icon: DollarIcon, trend: '+12.5%', color: 'text-green-500' },
@@ -194,6 +230,12 @@ export default function AdminDashboardPage() {
                 )}
               </div>
               <p className="text-sm font-bold text-white mt-1">{lastError.message}</p>
+              {lastError.technicalDetails?.message && (
+                <p className="text-[11px] font-mono text-red-400/90 mt-1 break-words">
+                  {String(lastError.technicalDetails.message)}
+                  {lastError.technicalDetails.code ? ` (${lastError.technicalDetails.code})` : ""}
+                </p>
+              )}
               {lastError.troubleshooting && (
                 <div className="flex items-center gap-2 mt-2 text-[10px] font-black uppercase tracking-widest text-foreground/40 bg-white/5 p-2 rounded-lg border border-white/5">
                   <Terminal className="h-3 w-3" />
@@ -330,14 +372,47 @@ export default function AdminDashboardPage() {
             <TrendingIcon className="absolute -bottom-4 -right-4 h-32 w-32 text-white/5 group-hover:scale-110 transition-transform duration-500" />
             <h4 className="text-[10px] font-black uppercase tracking-widest opacity-60">System Health</h4>
             <div className="flex items-center gap-2 mt-2">
-              <CheckIcon className="h-5 w-5" />
-              <p className="text-xl font-black uppercase tracking-tighter italic">Operational</p>
+              {!health || healthLoading ? (
+                <ClockIcon className="h-5 w-5 animate-pulse" />
+              ) : health.status === "operational" ? (
+                <CheckIcon className="h-5 w-5" />
+              ) : (
+                <AlertIcon className="h-5 w-5" />
+              )}
+              <p className="text-xl font-black uppercase tracking-tighter italic">
+                {healthLoading && !health
+                  ? "Checking…"
+                  : !health
+                    ? "Not checked"
+                    : health.status === "operational"
+                      ? "Operational"
+                      : "Degraded"}
+              </p>
             </div>
             <p className="text-xs mt-4 opacity-80 leading-relaxed font-medium">
-              All payment systems and Supabase databases are running optimally. No service interruptions reported in last 24h.
+              {health
+                ? `Live check of ${health.checks.length} services — ${health.checks.filter((check) => !check.ok).length} failing — ${new Date(health.checkedAt).toLocaleTimeString()}`
+                : "Running a live check of the Supabase tables and Stripe connectivity."}
             </p>
-            <Button variant="link" className="text-white text-[10px] font-black uppercase p-0 h-auto mt-6">
-              View Status Page →
+            {health && health.checks.some((check) => !check.ok) && (
+              <ul className="mt-3 space-y-1">
+                {health.checks
+                  .filter((check) => !check.ok)
+                  .map((check) => (
+                    <li key={check.id} className="text-[10px] font-bold bg-black/25 rounded px-2 py-1">
+                      {check.label}:{" "}
+                      <span className="font-mono font-normal break-words">{check.detail}</span>
+                    </li>
+                  ))}
+              </ul>
+            )}
+            <Button
+              variant="link"
+              onClick={fetchHealth}
+              disabled={healthLoading}
+              className="text-white text-[10px] font-black uppercase p-0 h-auto mt-6"
+            >
+              {healthLoading ? "Checking…" : "Re-check Now →"}
             </Button>
           </Card>
         </div>

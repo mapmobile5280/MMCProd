@@ -35,6 +35,7 @@ import {
   Wrench
 } from "lucide-react";
 import { toast } from "sonner";
+import { attachBookingRelations } from "@/lib/booking-relations";
 
 const stripePromise = getStripe();
 
@@ -254,17 +255,12 @@ export default function TechnicianDashboard() {
       } else {
         const { data, error } = await supabase
           .from("bookings")
-          .select(`
-            *,
-            user:user_id (email, full_name),
-            service:service_id (name),
-            vehicle:vehicle_id (make, model, year),
-            address:address_id (street, city)
-          `)
+          .select("*")
           .eq("id", searchId)
           .single();
         if (error) throw error;
-        setBooking(data);
+        const [withRelations] = await attachBookingRelations(supabase, [data]);
+        setBooking(withRelations ?? data);
       }
     } catch (err) {
       toast.error("Could not find booking. Check the ID and try again.");

@@ -1,0 +1,99 @@
+import { NextRequest, NextResponse } from "next/server";
+import { createClient } from "@supabase/supabase-js";
+import { requireOperator } from "@/lib/admin-auth";
+import { stripe } from "@/lib/stripe";
+import { attachBookingRelations } from "@/lib/booking-relations";
+
+export const dynamic = "force-dynamic";
+
+const supabase = createClient(
+  process.env.NEXT_PUBLIC_SUPABASE_URL!,
+  process.env.SUPABASE_SERVICE_ROLE_KEY!
+);
+
+type HealthCheck = {
+  id: string;
+  label: string;
+  ok: boolean;
+  ms: number;
+  detail?: string;
+};
+
+/**
+ * Runs one probe and records how long it took. A probe throws to report a
+ * failure; the thrown message is what the dashboard shows, so it has to be the
+ * real reason (PostgREST code + message), not a generic label.
+ */
+async function timed(
+  id: string,
+  label: string,
+  probe: () => Promise<string | void>
+): Promise<HealthCheck> {
+  const startedAt = Date.now();
+  try {
+    const detail = await probe();
+    return { id, label, ok: true, ms: Date.now() - startedAt, detail: detail || undefined };
+  } catch (error: any) {
+    return {
+      id,
+      label,
+      ok: false,
+      ms: Date.now() - startedAt,
+      detail: error?.message || String(error),
+    };
+  }
+}
+
+function tableCheck(table: string, columns: string, label: string) {
+  return timed(table, label, async () => {
+    const { error, count } = await supabase
+      .from(table)
+      .select(columns, { count: "exact", head: true });
+    if (error) throw new Error(error.message);
+    return `${count ?? 0} rows`;
+  });
+}
+
+export async function GET(request: NextRequest) {
+  const auth = await requireOperator(request);
+  if (!auth.ok) return auth.response;
+
+  const checks = await Promise.all([
+    tableCheck("bookings", "id,status,created_at", "Bookings table"),
+    tableCheck("profiles", "id,full_name,email", "Profiles table"),
+    tableCheck("booking_payments", "amount,status,booking_id", "Payments ledger"),
+    tableCheck("services", "id,name", "Services table"),
+    tableCheck("vehicles", "id,make,model", "Vehicles table"),
+    tableCheck("addresses", "id,street,city,state", "Addresses table"),
+    timed("booking-relations", "Booking relation joins", async () => {
+      const { data, error } = await supabase
+        .from("bookings")
+        .select("*")
+        .order("created_at", { ascending: false })
+        .limit(5);
+      if (error) throw new Error(error.message);
+      const rows = await attachBookingRelations(supabase, data || []);
+      return rows.length ? `${rows.length} recent bookings joined` : "no bookings yet";
+    }),
+    timed("stripe", "Stripe API", async () => {
+      if (!stripe) throw new Error("STRIPE_SECRET_KEY is not set");
+      const recent = await stripe.paymentIntents.list({ limit: 1 });
+      return `reachable (${recent.data.length} recent intent${recent.data.length === 1 ? "" : "s"})`;
+    }),
+    timed("stripe-webhook", "Stripe webhook secret", async () => {
+      if (!process.env.STRIPE_WEBHOOK_SECRET) throw new Error("STRIPE_WEBHOOK_SECRET is not set");
+      return "configured";
+    }),
+  ]);
+
+  const failing = checks.filter((check) => !check.ok);
+
+  return NextResponse.json(
+    {
+      status: failing.length === 0 ? "operational" : "degraded",
+      checkedAt: new Date().toISOString(),
+      checks,
+    },
+    { headers: { "Cache-Control": "no-store" } }
+  );
+}

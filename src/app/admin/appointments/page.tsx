@@ -47,6 +47,7 @@ import {
 
 import { useDiagnostics } from "@/hooks/use-diagnostics";
 import { realBookings } from "@/lib/seeded-jobs";
+import { attachBookingRelations } from "@/lib/booking-relations";
 
 export default function AdminAppointmentsPage() {
   const { reportError } = useDiagnostics();
@@ -91,20 +92,15 @@ export default function AdminAppointmentsPage() {
         // Run cleanup of expired bookings
         await supabase.rpc('run_cleanup');
 
+        // No foreign keys exist for these columns, so embeds fail (PGRST200).
         const { data, error } = await supabase
           .from("bookings")
-          .select(`
-            *,
-            user:user_id (full_name, email),
-            service:service_id (name),
-            vehicle:vehicle_id (make, model, year),
-            address:address_id (street, city, state)
-          `)
+          .select("*")
           .order("booking_date", { ascending: false });
 
         if (error) throw error;
         // Seeded map coverage never reaches the real appointment queue.
-        setBookings(realBookings(data));
+        setBookings(realBookings(await attachBookingRelations(supabase, data || [])));
       } catch (error: any) {
         reportError('F55667', error);
       } finally {

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { stripe } from '@/lib/stripe';
 import { createClient } from '@supabase/supabase-js';
+import { fetchBookingWithRelations } from '@/lib/booking-relations';
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -24,15 +25,8 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Minimum payment amount is $0.50' }, { status: 400 });
     }
 
-    const { data: booking, error: bookingError } = await supabase
-      .from('bookings')
-      .select(`
-        *,
-        service:service_id (name),
-        user:user_id (email, full_name)
-      `)
-      .eq('id', bookingId)
-      .single();
+    // Embeds fail here: bookings has no foreign keys for PostgREST to follow.
+    const { booking, error: bookingError } = await fetchBookingWithRelations(supabase, bookingId);
 
     if (bookingError || !booking) {
       return NextResponse.json({ error: 'Booking not found' }, { status: 404 });

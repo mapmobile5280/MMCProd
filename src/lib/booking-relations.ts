@@ -10,18 +10,23 @@ type AnyDbClient = {
   from: (table: string) => any;
 };
 
-export interface BookingWithRelations {
-  [key: string]: any;
+export type BookingRelations = {
   service: any | null;
   vehicle: any | null;
   address: any | null;
   assigned_tech: any | null;
+  /** The customer profile behind user_id; guest orders have none. */
+  user: any | null;
+};
+
+export interface BookingWithRelations extends BookingRelations {
+  [key: string]: any;
 }
 
-export async function attachBookingRelations(
+export async function attachBookingRelations<T extends Record<string, any>>(
   db: AnyDbClient,
-  bookings: Record<string, any>[]
-): Promise<BookingWithRelations[]> {
+  bookings: T[]
+): Promise<Array<T & BookingRelations>> {
   if (bookings.length === 0) return [];
 
   const idsFor = (column: string) =>
@@ -31,8 +36,9 @@ export async function attachBookingRelations(
   const vehicleIds = idsFor("vehicle_id");
   const addressIds = idsFor("address_id");
   const techIds = idsFor("assigned_tech_id");
+  const userIds = idsFor("user_id");
 
-  const [services, vehicles, addresses, techs] = await Promise.all([
+  const [services, vehicles, addresses, techs, users] = await Promise.all([
     serviceIds.length
       ? db.from("services").select("*").in("id", serviceIds)
       : Promise.resolve({ data: [] }),
@@ -45,6 +51,9 @@ export async function attachBookingRelations(
     techIds.length
       ? db.from("profiles").select("id, full_name, map_id").in("id", techIds)
       : Promise.resolve({ data: [] }),
+    userIds.length
+      ? db.from("profiles").select("id, full_name, email").in("id", userIds)
+      : Promise.resolve({ data: [] }),
   ]);
 
   const mapRows = (rows: Record<string, any>[] | null | undefined) =>
@@ -54,6 +63,7 @@ export async function attachBookingRelations(
   const vehicleMap = mapRows(vehicles?.data);
   const addressMap = mapRows(addresses?.data);
   const techMap = mapRows(techs?.data);
+  const userMap = mapRows(users?.data);
 
   return bookings.map((booking) => ({
     ...booking,
@@ -61,6 +71,7 @@ export async function attachBookingRelations(
     vehicle: vehicleMap.get(booking.vehicle_id) ?? null,
     address: addressMap.get(booking.address_id) ?? null,
     assigned_tech: techMap.get(booking.assigned_tech_id) ?? null,
+    user: userMap.get(booking.user_id) ?? null,
   }));
 }
 
@@ -78,7 +89,7 @@ export async function fetchBookingWithRelations(
     return { booking: null, error: error?.message || "Booking not found" };
   }
 
-  const [serviceResult, vehicleResult, addressResult, techResult] = await Promise.all([
+  const [serviceResult, vehicleResult, addressResult, techResult, userResult] = await Promise.all([
     booking.service_id
       ? db.from("services").select("*").eq("id", booking.service_id).maybeSingle()
       : Promise.resolve({ data: null }),
@@ -95,6 +106,13 @@ export async function fetchBookingWithRelations(
           .eq("id", booking.assigned_tech_id)
           .maybeSingle()
       : Promise.resolve({ data: null }),
+    booking.user_id
+      ? db
+          .from("profiles")
+          .select("id, full_name, email")
+          .eq("id", booking.user_id)
+          .maybeSingle()
+      : Promise.resolve({ data: null }),
   ]);
 
   return {
@@ -104,6 +122,7 @@ export async function fetchBookingWithRelations(
       vehicle: vehicleResult?.data ?? null,
       address: addressResult?.data ?? null,
       assigned_tech: techResult?.data ?? null,
+      user: userResult?.data ?? null,
     },
     error: null,
   };

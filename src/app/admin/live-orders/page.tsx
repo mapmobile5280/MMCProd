@@ -36,6 +36,7 @@ import {
 } from "@/components/ui/dialog";
 
 import { useDiagnostics } from "@/hooks/use-diagnostics";
+import { attachBookingRelations } from "@/lib/booking-relations";
 
 export default function LiveOrdersPage() {
   const { reportError } = useDiagnostics();
@@ -52,23 +53,20 @@ export default function LiveOrdersPage() {
     else setRefreshing(true);
 
     try {
+      // bookings declares no foreign keys, so PostgREST embeds fail (PGRST200).
       const { data, error } = await supabase
         .from("bookings")
-        .select(`
-          *,
-          user:user_id (full_name, email),
-          service:service_id (name),
-          vehicle:vehicle_id (make, model, year),
-          address:address_id (street, city, state)
-        `)
+        .select("*")
         .in('status', ['pending', 'confirmed', 'in_progress', 'completed'])
         .order("created_at", { ascending: false });
 
       if (error) throw error;
 
+      const rows = await attachBookingRelations(supabase, data || []);
+
       // Check for new orders to trigger pop-up
-      if (!isInitial && data && data.length > orders.length) {
-        const latestOrder = data[0];
+      if (!isInitial && rows.length > orders.length) {
+        const latestOrder = rows[0];
         const isAlreadyKnown = orders.find(o => o.id === latestOrder.id);
         if (!isAlreadyKnown) {
           setNewOrder(latestOrder);
@@ -79,7 +77,7 @@ export default function LiveOrdersPage() {
         }
       }
 
-        setOrders(data || []);
+        setOrders(rows);
       } catch (error: any) {
         reportError('F55667', error);
       } finally {
