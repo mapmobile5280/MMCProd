@@ -268,6 +268,20 @@ async function detail(bookingId: string) {
   const opsLog = await readAuditLog(booking.id, readLegacyOps(booking.metadata));
   const metadata = (booking.metadata || {}) as Record<string, unknown>;
 
+  // Ledger rows only store the operator's user id in performed_by, which is what
+  // the console used to print. Resolve those ids once so the column names a
+  // person instead of a uuid.
+  const paymentRows = paymentsRes.data || [];
+  const payeeIds = Array.from(
+    new Set(paymentRows.map((row) => row.performed_by).filter(Boolean))
+  ) as string[];
+  const { data: payees } = payeeIds.length
+    ? await supabase.from("profiles").select("id, full_name, email").in("id", payeeIds)
+    : { data: [] as Array<{ id: string; full_name: string | null; email: string | null }> };
+  const payeeName = new Map(
+    (payees || []).map((person) => [person.id, person.full_name || person.email || null])
+  );
+
   return NextResponse.json(
     {
       job: {
@@ -285,7 +299,10 @@ async function detail(bookingId: string) {
         is_cash_sale: metadata.sale_channel === "in_store_cash",
         ops_log: opsLog,
       },
-      payments: paymentsRes.data || [],
+      payments: paymentRows.map((row) => ({
+        ...row,
+        performed_by_name: row.performed_by ? payeeName.get(row.performed_by) || null : null,
+      })),
       technicians: techRes.data || [],
       history: jobs,
       loyalty: {

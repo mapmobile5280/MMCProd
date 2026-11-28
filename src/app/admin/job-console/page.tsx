@@ -48,6 +48,8 @@ type Payment = {
   payment_method: string | null;
   payment_type: string | null;
   performed_by: string | null;
+  /** Resolved by the API: the operator's name, or their email as a fallback. */
+  performed_by_name?: string | null;
   status: string;
   notes: string | null;
   created_at: string;
@@ -98,8 +100,20 @@ async function authHeader() {
 }
 
 const money = (value: number | null | undefined) => `$${Number(value || 0).toFixed(2)}`;
-const dateLabel = (value: string | null | undefined) =>
-  value ? new Date(`${value}T12:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : "—";
+/**
+ * booking_date arrives either as `YYYY-MM-DD` or as a full timestamp
+ * (`2026-11-27T00:00:00+00:00`), and appending a time to the timestamp produced
+ * "Invalid Date" on every row. Take the calendar day and read it at local noon,
+ * which is also the only reading that survives a timezone offset.
+ */
+const dateLabel = (value: string | null | undefined) => {
+  if (!value) return "—";
+  const day = String(value).slice(0, 10);
+  const parsed = new Date(`${day}T12:00:00`);
+  return Number.isNaN(parsed.getTime())
+    ? "—"
+    : parsed.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+};
 
 export default function JobConsolePage() {
   const [q, setQ] = useState("");
@@ -544,7 +558,9 @@ export default function JobConsolePage() {
                         <td className="py-2">{new Date(row.created_at).toLocaleString()}</td>
                         <td className="py-2 uppercase">{row.payment_type || "full"}</td>
                         <td className="py-2 uppercase">{row.payment_method || "—"}</td>
-                        <td className="py-2">{row.performed_by || "—"}</td>
+                        <td className="py-2">
+                          {row.performed_by_name || (row.performed_by ? row.performed_by.slice(0, 8) : "—")}
+                        </td>
                         <td className="py-2 text-foreground/50">{row.notes || "—"}</td>
                         <td className={`py-2 text-right font-bold ${row.amount < 0 ? "text-amber-400" : "text-primary"}`}>{money(row.amount)}</td>
                       </tr>
