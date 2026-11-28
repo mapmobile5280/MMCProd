@@ -19,7 +19,6 @@
 export type VoiceName =
   | "tap"
   | "toggle"
-  | "hover"
   | "enter"
   | "exit"
   | "success"
@@ -154,15 +153,6 @@ function toggle({ ctx, destination, when }: VoiceRequest) {
     from: 1080,
     duration: 0.06,
     peak: 0.24,
-  });
-}
-
-/** Hover tick — deliberately the quietest voice in the palette. */
-function hover({ ctx, destination, when }: VoiceRequest) {
-  tone(ctx, destination, when, {
-    from: 1500,
-    duration: 0.03,
-    peak: 0.075,
   });
 }
 
@@ -333,7 +323,6 @@ function error({ ctx, destination, when }: VoiceRequest) {
 export const VOICES: Record<VoiceName, (request: VoiceRequest) => void> = {
   tap,
   toggle,
-  hover,
   enter,
   exit,
   success,

@@ -29,7 +29,7 @@ const INTERACTIVE =
 /**
  * One place wires the whole site to the sound system:
  *   - first gesture unlocks audio (browser autoplay rule) and fades the bed in
- *   - pointerdown on anything interactive is a tap/toggle
+ *   - clicking anything interactive is a tap/toggle (hover never sounds)
  *   - clicking an internal link is an exit, and a riser starts if the route takes
  *     longer than a beat; arriving resolves the riser and plays the enter figure
  *   - leaving the page attempts a final exit sweep
@@ -79,8 +79,14 @@ export function SoundProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   // Feedback for every interactive element — no per-component wiring.
+  //
+  // Bound to click, not pointerdown: a pointerdown also fires when a finger
+  // starts a scroll on top of a button, and when a press is dragged off and
+  // cancelled, so it sounded on things that were never pressed. A click only
+  // happens on activation (and native keyboard activation fires one too), so
+  // hovering, scrolling and cancelled presses stay silent.
   useEffect(() => {
-    const onPointerDown = (event: PointerEvent) => {
+    const onClick = (event: MouseEvent) => {
       const target = event.target as HTMLElement | null;
       const interactive = target?.closest(INTERACTIVE);
       if (!interactive) return;
@@ -95,11 +101,15 @@ export function SoundProvider({ children }: { children: React.ReactNode }) {
         return;
       }
 
+      // Internal links get their own exit sweep from the navigation handler;
+      // stacking a tap on top of it would double every navigation sound.
+      if (interactive.matches("a[href]")) return;
+
       const isSwitch = interactive.matches('[role="switch"], [aria-pressed]');
       sound.play(isSwitch ? "toggle" : "tap");
     };
-    document.addEventListener("pointerdown", onPointerDown, true);
-    return () => document.removeEventListener("pointerdown", onPointerDown, true);
+    document.addEventListener("click", onClick, true);
+    return () => document.removeEventListener("click", onClick, true);
   }, []);
 
   // Navigation: exit + riser on the way out, resolved on arrival.
