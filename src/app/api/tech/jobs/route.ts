@@ -182,10 +182,12 @@ export async function POST(request: Request) {
           manual_entry: true,
           entered_by: auth.session.userId,
           job_minutes: estimatedMinutes,
-          job_phase: assignedTechId ? "en_route" : null,
-          ...(assignedTechId ? { en_route_at: now.toISOString() } : {}),
+          // Assigned jobs wait as "accepted" until the technician heads out.
+          job_phase: assignedTechId ? "accepted" : null,
           assignment_source: assignedTechId ? "manual" : value.assignmentMode,
-          ...(assignedTechId ? { assigned_at: now.toISOString() } : {}),
+          ...(assignedTechId
+            ? { assigned_at: now.toISOString(), accepted_at: now.toISOString() }
+            : {}),
         },
       })
       .select("id, booking_date, scheduled_time, assigned_tech_id, payment_status")

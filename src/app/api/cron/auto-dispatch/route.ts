@@ -211,12 +211,13 @@ export async function GET(request: NextRequest) {
         .from("bookings")
         .update({
           assigned_tech_id: winner.techId,
-          assigned_at: now.toISOString(),
           status: "confirmed",
           metadata: {
             ...(booking.metadata ?? {}),
-            job_phase: "en_route",
-            en_route_at: now.toISOString(),
+            // Assigned, not driving: the technician heads out on the day.
+            job_phase: "accepted",
+            accepted_at: now.toISOString(),
+            assigned_at: now.toISOString(),
             assignment_source: "auto_dispatch",
             assignment_reason: decision.reason,
             assignment_distance_miles:

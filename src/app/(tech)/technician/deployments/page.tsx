@@ -10,6 +10,7 @@ import { useTechLocationBeacon } from "@/lib/use-tech-location-beacon";
 import { ARRIVAL_RADIUS_MILES } from "@/lib/tech-tracking";
 import { TechLiveMapModal } from "@/components/technician/TechLiveMapModal";
 import { NewJobDialog } from "@/components/technician/NewJobDialog";
+import { canGoEnRoute } from "@/lib/job-window";
 import { SignaturePad } from "@/components/technician/SignaturePad";
 
 import { useState, useEffect, useRef } from "react";
@@ -44,6 +45,7 @@ import {
   CheckCircle,
   Timer,
   Navigation,
+  CalendarClock,
   Crosshair,
   Plus,
   Radio
@@ -111,6 +113,7 @@ export default function DeploymentsHub() {
   const [arriving, setArriving] = useState(false);
   const [showLiveMap, setShowLiveMap] = useState(false);
   const [showNewJob, setShowNewJob] = useState(false);
+  const [startingRoute, setStartingRoute] = useState(false);
   const knownAvailableIds = useRef<Set<string>>(new Set());
   const initialLoadComplete = useRef(false);
   const arrivalRequest = useRef<string | null>(null);
@@ -130,9 +133,20 @@ export default function DeploymentsHub() {
   const activeJob = myDeployments.find(
     (deployment) => deployment.status === "in_progress" || deployment.status === "confirmed"
   );
+  // A claimed job is only "accepted": it does not become a drive until its own
+  // day and window arrive, so the default here is accepted, not en_route.
   const activePhase =
     activeJob?.metadata?.job_phase ||
-    (activeJob?.status === "in_progress" ? "in_progress" : "en_route");
+    (activeJob?.status === "in_progress" ? "in_progress" : "accepted");
+
+  const routeDecision = activeJob
+    ? canGoEnRoute(
+        new Date(),
+        activeJob.booking_date,
+        activeJob.scheduled_time,
+        activeJob.metadata?.job_minutes ? Number(activeJob.metadata.job_minutes) : undefined
+      )
+    : null;
 
   // Feed the customer's live map while driving to the job. The loop stops the
   // moment the tech is on site or the job ends, so the beacon only runs when
@@ -427,6 +441,29 @@ export default function DeploymentsHub() {
       fetchDeployments();
     } catch (err: any) {
       toast.error(err?.message || "Could not undo arrival");
+    }
+  };
+
+  const beginRoute = async (bookingId: string) => {
+    if (!techSession || startingRoute) return;
+    setStartingRoute(true);
+    try {
+      const response = await staffFetch(`/api/tech/jobs/${bookingId}/en-route`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ techId: techSession.id }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        toast.error(data.error || "You cannot head out to this job yet");
+        return;
+      }
+      toast.success("On my way — the customer can watch your progress.");
+      fetchDeployments();
+    } catch (error: any) {
+      toast.error(error?.message || "Could not start the route");
+    } finally {
+      setStartingRoute(false);
     }
   };
 
@@ -1202,7 +1239,35 @@ export default function DeploymentsHub() {
                           <MapPin className="mr-2 h-4 w-4" />
                           Live Map
                         </Button>
-                        {activeJob.status === 'confirmed' && activePhase !== 'arrived' ? (
+                        {activeJob.status === 'confirmed' && activePhase === 'accepted' ? (
+                          <div className="space-y-3">
+                            <div className="flex items-center gap-3 rounded-2xl border border-white/10 bg-white/[0.03] p-4">
+                              <CalendarClock className="h-5 w-5 text-primary" />
+                              <div className="flex-1">
+                                <p className="text-[9px] font-black uppercase tracking-widest text-primary">Scheduled</p>
+                                <p className="text-[11px] font-bold text-white/60">
+                                  {activeJob.booking_date
+                                    ? new Date(activeJob.booking_date).toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' })
+                                    : 'Date to be confirmed'}
+                                  {activeJob.scheduled_time ? ` at ${activeJob.scheduled_time}` : ''}
+                                </p>
+                              </div>
+                            </div>
+                            <Button
+                              onClick={() => beginRoute(activeJob.id)}
+                              disabled={startingRoute || !routeDecision?.allowed}
+                              className="w-full h-14 blue-gradient text-white border-none rounded-2xl font-black uppercase tracking-widest text-[10px] disabled:opacity-50"
+                            >
+                              {startingRoute ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Navigation className="mr-2 h-4 w-4" />}
+                              {routeDecision?.allowed ? 'On my way' : 'Opens on the day'}
+                            </Button>
+                            {!routeDecision?.allowed ? (
+                              <p className="text-center text-[9px] font-black uppercase tracking-widest text-white/30">
+                                {routeDecision?.reason ?? 'This job is not due yet.'}
+                              </p>
+                            ) : null}
+                          </div>
+                        ) : activeJob.status === 'confirmed' && activePhase !== 'arrived' ? (
                           <>
                             <div className="flex items-center gap-3 rounded-2xl border border-amber-500/20 bg-amber-500/5 p-4">
                               <Crosshair className={`h-5 w-5 text-amber-500 ${arriving ? 'animate-pulse' : ''}`} />

@@ -48,7 +48,9 @@ export async function POST(req: Request) {
     // 2. Fetch Booking Details
     const { data: booking, error: bookingError } = await supabaseAdmin
       .from("bookings")
-      .select("*, address:address_id(*)")
+      // No embed here: `bookings` has no declared FK to `addresses`, so the join
+      // errors out and turns every accept into a 404.
+      .select("*")
       .eq("id", bookingId)
       .single();
 
@@ -121,18 +123,23 @@ export async function POST(req: Request) {
     // 2.4. Current Status Logic
     if (techProfile.tech_status === 'deployed') {
       // Must be within 30 mins of expected completion of current job
+      // `.single()` throws when the technician has no job in progress, which is
+      // the normal case; `maybeSingle` keeps the branch meaningful.
       const { data: currentJobs } = await supabaseAdmin
         .from("bookings")
         .select("*")
         .eq("assigned_tech_id", techId)
         .eq("status", "in_progress")
-        .single();
+        .maybeSingle();
 
       if (currentJobs) {
         // Simple logic: if in_progress, check if they've been working long enough or estimate completion
         // For this spec, we'll assume they must be within 30 mins of their "expected" completion.
         // We'll use a 2-hour window as default if no data exists.
-        const startTime = new Date(currentJobs.start_time || currentJobs.assigned_at);
+        // `bookings` has no assigned_at column; the claim time is in metadata.
+        const startTime = new Date(
+          currentJobs.start_time || currentJobs.metadata?.accepted_at || currentJobs.created_at
+        );
         const expectedCompletion = new Date(startTime.getTime() + 2 * 60 * 60000); // 2h default
         const thirtyMinsBeforeCompletion = new Date(expectedCompletion.getTime() - 30 * 60000);
         
@@ -144,15 +151,18 @@ export async function POST(req: Request) {
 
     // --- SUCCESS: ASSIGN JOB ---
 
+    // Accepting is only a claim. The drive to the customer starts later, on the
+    // job's own day, via /api/tech/jobs/[id]/en-route: a job booked two weeks out
+    // must not put the technician "en route" for a fortnight. `bookings` has no
+    // assigned_at column either, so the claim time lives in metadata.
     const updateData: any = {
       assigned_tech_id: techId,
-      assigned_at: now.toISOString(),
       status: "confirmed",
       last_attempted_tech_id: techId,
       metadata: {
         ...(booking.metadata || {}),
-        job_phase: "en_route",
-        en_route_at: now.toISOString(),
+        job_phase: "accepted",
+        accepted_at: now.toISOString(),
       },
     };
 
@@ -167,7 +177,7 @@ export async function POST(req: Request) {
       .eq("id", bookingId)
       .is("assigned_tech_id", null)
       .in("status", ["confirmed", "pending"])
-      .select("*, service:service_id(name)")
+      .select()
       .maybeSingle();
 
     if (updateError) throw updateError;
@@ -178,12 +188,8 @@ export async function POST(req: Request) {
       );
     }
 
-    // The technician is now driving to the customer. Arrival is confirmed by
-    // the geofence (or a manual arrival fallback) before work can start.
-    await supabaseAdmin
-      .from("profiles")
-      .update({ tech_status: 'en_route' })
-      .eq("id", techId);
+    // Status changes happen when the technician actually heads out or arrives,
+    // not when the job is claimed weeks in advance.
 
     // Log audit
     await logAudit({
