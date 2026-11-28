@@ -194,6 +194,9 @@ export async function POST(req: Request) {
     // Log audit
     await logAudit({
       client: supabaseAdmin,
+      // The service-role client has no session, so the actor must be named or
+      // the audit row is silently dropped.
+      performedBy: auth.session.userId,
       action: "UPDATE_BOOKING",
       entityType: "booking",
       entityId: bookingId,
@@ -210,7 +213,11 @@ export async function POST(req: Request) {
     return NextResponse.json({ 
       success: true, 
       booking: updatedBooking,
-      message: updateData.opt_in_at ? "Job accepted. You are en route; you have 15 minutes to finish the current installation." : "Job accepted. You are en route."
+      // Accepting is a claim, not a departure: the drive starts on the job's
+      // own day through /en-route, so this message must not announce one.
+      message: updateData.opt_in_at
+        ? "Job accepted. Finish the current installation within 15 minutes."
+        : "Job accepted. You can head out on the job's date.",
     });
   } catch (error: any) {
     console.error("Accept Job Error:", error);
