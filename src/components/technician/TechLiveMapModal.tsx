@@ -72,7 +72,7 @@ export function TechLiveMapModal({ bookingId, onClose }: { bookingId: string; on
   if (typeof document === "undefined") return null;
 
   return createPortal(
-    <div className="fixed inset-0 z-[9999] overflow-hidden bg-[#050d12] text-white">
+    <div className="fixed inset-0 z-[9999] overflow-hidden bg-[#050d12] text-white dark-surface">
       {job ? (
         <TechJobMap
           bookingId={bookingId}

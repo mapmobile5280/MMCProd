@@ -173,7 +173,13 @@ export function TechJobMap({
 
   if (!MAPBOX_TOKEN) {
     return (
-      <div className="flex h-56 flex-col items-center justify-center gap-2 rounded-2xl border border-white/10 bg-[#050d12] px-6 text-center">
+      <div
+      className={
+        fill
+          ? "flex h-full flex-col items-center justify-center gap-2 bg-[#050d12] px-8 pt-32 pb-28 text-center"
+          : "flex h-56 flex-col items-center justify-center gap-2 rounded-2xl border border-white/10 bg-[#050d12] px-6 text-center"
+      }
+    >
         <MapPin className="h-5 w-5 text-primary" />
         <p className="text-[10px] font-black uppercase tracking-widest text-white/60">
           Map tiles are not configured

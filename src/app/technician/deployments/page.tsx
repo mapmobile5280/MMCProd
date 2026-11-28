@@ -201,49 +201,18 @@ export default function DeploymentsHub() {
       // Release expired grace periods
       await staffFetch("/api/admin/staff/release-expired-jobs", { method: "POST" });
 
-      // Fetch Tech Profile
-      const { data: profile } = await supabase
-        .from("profiles")
-        .select("*")
-        .eq("id", techSession.id)
-        .single();
-      
-      setTechProfile(profile);
+      // The board is read on the server: a map-ID technician has no Supabase
+      // session, and `bookings_select` is granted to authenticated users only, so
+      // the browser query returned nothing and the hub looked empty.
+      const feedRes = await staffFetch("/api/tech/deployments", { cache: "no-store" });
+      const feed = await feedRes.json().catch(() => ({}));
+      if (!feedRes.ok) throw new Error(feed.error || "Could not load deployments");
 
-      // Fetch My Current Jobs
-      const { data: myJobs, error: myError } = await supabase
-        .from("bookings")
-        .select(`
-          *,
-          service:service_id(name),
-          vehicle:vehicle_id(make, model, year, type),
-          address:address_id(street, city, state)
-        `)
-        .eq("assigned_tech_id", techSession.id)
-        .in("status", ["confirmed", "in_progress"])
-        .in("payment_status", ["paid", "partial"])
-        .order("created_at", { ascending: false });
+      setTechProfile(feed.profile ?? null);
+      setMyDeployments((feed.mine || []) as Booking[]);
 
-      if (myError) throw myError;
-      setMyDeployments(myJobs || []);
+      const nextAvailable: Booking[] = feed.available || [];
 
-      // Fetch Available Jobs
-      const { data, error } = await supabase
-        .from("bookings")
-        .select(`
-          *,
-          service:service_id(name),
-          vehicle:vehicle_id(make, model, year, type),
-          address:address_id(street, city, state)
-        `)
-        .in("status", ["confirmed", "pending"])
-        .in("payment_status", ["paid", "partial"])
-        .is("assigned_tech_id", null)
-        .order("created_at", { ascending: false });
-
-      if (error) throw error;
-
-      const nextAvailable = data || [];
       if (initialLoadComplete.current && !isMuted) {
         const newJob = nextAvailable.find(
           (job) => !knownAvailableIds.current.has(job.id)
@@ -896,7 +865,7 @@ export default function DeploymentsHub() {
 
       {/* Completion Dialog */}
       <Dialog open={!!completingJob} onOpenChange={(o) => !o && setCompletingJob(null)}>
-        <DialogContent className="bg-[#0a0a0a] border-white/10 text-white rounded-[2rem] max-w-lg p-8">
+        <DialogContent style={{ color: "#ffffff" }} className="bg-[#0a0a0a] border-white/10 text-white dark-surface rounded-[2rem] max-w-lg p-8">
           <DialogHeader>
             <DialogTitle className="text-2xl font-black uppercase italic tracking-tighter">
               Complete <span className="text-primary">Installation</span>
@@ -1067,7 +1036,7 @@ export default function DeploymentsHub() {
               animate={{ y: 0 }}
               exit={{ y: "100%" }}
               transition={{ type: "spring", damping: 25, stiffness: 200 }}
-              className="fixed bottom-0 left-0 right-0 max-h-[90vh] bg-[#0a0a0a] border-t border-white/10 rounded-t-[2.5rem] shadow-2xl z-[80] overflow-y-auto"
+              style={{ color: "#ffffff" }} className="fixed bottom-0 left-0 right-0 max-h-[90vh] overflow-y-auto rounded-t-[2.5rem] border-t border-white/10 bg-[#0a0a0a] text-white dark-surface shadow-2xl z-[80]"
             >
               <div className="sticky top-0 bg-[#0a0a0a]/80 backdrop-blur-md p-6 border-b border-white/5 flex items-center justify-between">
                 <div className="flex items-center gap-3">

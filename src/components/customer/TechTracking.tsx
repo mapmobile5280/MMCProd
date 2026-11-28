@@ -451,7 +451,7 @@ export function TrackingScreen({
             <span
               className={`h-1.5 w-1.5 rounded-full ${stale ? "bg-amber-400" : "animate-pulse bg-emerald-400"}`}
             />
-            {stale ? "Last known position" : "Live"} · {formatFixAge(data.fix?.updatedAt)} · 15s refresh
+            {stale ? "Last known position" : "Live"} · {formatFixAge(data.fix?.updatedAt)} · refreshes every 4s
           </span>
           <button
             type="button"

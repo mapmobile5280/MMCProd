@@ -161,6 +161,27 @@
   }
 }
 
+/* Overlays (sheets, modals, the live map) are dark no matter which theme the
+   page is in. Without this, the light-mode recolouring above paints near-black
+   headings and body copy onto their near-black surfaces. */
+.light .dark-surface h1,
+.light .dark-surface h2,
+.light .dark-surface h3 {
+  color: #ffffff;
+}
+
+.light .dark-surface .text-foreground\/30,
+.light .dark-surface .text-foreground\/40,
+.light .dark-surface .text-foreground\/50,
+.light .dark-surface .text-foreground\/60,
+.light .dark-surface .text-muted-foreground {
+  color: rgb(255 255 255 / 0.72);
+}
+
+.dark-surface ::placeholder {
+  color: rgb(255 255 255 / 0.45);
+}
+
 /* The dark theme's low alpha text steps are unreadable on a white page. */
 .light .text-foreground\/30,
 .light .text-foreground\/40 {
