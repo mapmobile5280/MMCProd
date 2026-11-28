@@ -37,6 +37,11 @@ const SECURITY_HEADERS = [
 
 const nextConfig: NextConfig = {
   poweredByHeader: false,
+  experimental: {
+    // Recorded by `next upgrade --agent=security` so later upgrade runs know
+    // this app follows the security path.
+    agentUpgrade: "security",
+  },
   async headers() {
     return [{ source: "/:path*", headers: SECURITY_HEADERS }];
   },
