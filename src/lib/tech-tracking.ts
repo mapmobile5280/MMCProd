@@ -100,6 +100,21 @@ export function circlePolygon(
   };
 }
 
+/** Seconds left until an arrival timestamp, for the live countdown. */
+export function secondsUntil(arrivalAt: string | null | undefined, now = Date.now()): number | null {
+  if (!arrivalAt) return null;
+  const target = new Date(arrivalAt).getTime();
+  if (!Number.isFinite(target)) return null;
+  return Math.max(0, Math.round((target - now) / 1000));
+}
+
+/** "Arriving now", "1 min" or "12 min", from a second count. */
+export function formatCountdown(seconds: number | null): string {
+  if (seconds === null) return "—";
+  if (seconds <= 60) return "Arriving now";
+  return `${Math.ceil(seconds / 60)} min`;
+}
+
 export type TrackingTech = {
   id: string;
   name: string;
@@ -139,8 +154,21 @@ export type TrackingPayload = {
   fix: TrackingFix | null;
   /** Straight-line miles from the tech to the customer, when both points exist. */
   distanceMiles: number | null;
-  /** Approximate driving minutes; null when there is nothing to measure. */
+  /** Driving minutes, whole; null when there is nothing to measure. */
   etaMinutes: number | null;
+  /**
+   * When the technician is expected to reach the address. The client counts down
+   * to this between polls, so the number moves every second instead of jumping.
+   */
+  arrivalAt: string | null;
+  /** The driving route used for the ETA, when a routing service answered. */
+  route: {
+    /** [lon, lat] pairs, ready for a GeoJSON LineString. */
+    geometry: [number, number][] | null;
+    durationSeconds: number | null;
+    distanceMiles: number | null;
+    source: "mapbox" | "straight";
+  } | null;
   arrived: boolean;
   contact: { call: string | null; sms: string | null };
   events: TrackingEvent[];

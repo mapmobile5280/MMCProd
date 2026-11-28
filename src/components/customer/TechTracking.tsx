@@ -23,8 +23,10 @@ import {
   MAP_POLL_MS,
   TECH_RING_RADIUS_MILES,
   circlePolygon,
+  formatCountdown,
   formatFixAge,
   phaseLabel,
+  secondsUntil,
   type TrackingPayload,
 } from "@/lib/tech-tracking";
 
@@ -152,7 +154,7 @@ export function TechTracking({ bookingId }: { bookingId: string }) {
     );
   }
 
-  const eta = data.etaMinutes;
+  const countdown = useArrivalCountdown(data.arrivalAt);
   const stale = data.fix?.stale ?? false;
 
   return (
@@ -179,11 +181,13 @@ export function TechTracking({ bookingId }: { bookingId: string }) {
           <div className="text-right">
             {data.arrived ? (
               <p className="text-sm font-black uppercase tracking-widest text-emerald-300">On site</p>
-            ) : eta !== null ? (
+            ) : countdown !== null ? (
               <>
-                <p className="text-2xl font-black leading-none text-primary">{eta}</p>
+                <p className="text-2xl font-black leading-none text-primary">
+                  {formatCountdown(countdown)}
+                </p>
                 <p className="text-[9px] font-bold uppercase tracking-widest text-foreground/45">
-                  min away · approx
+                  live route estimate
                 </p>
               </>
             ) : (
@@ -229,6 +233,20 @@ export function TechTracking({ bookingId }: { bookingId: string }) {
   );
 }
 
+/**
+ * Counts down to the arrival time the server computed from the technician's
+ * latest position. The API is polled every 15 s, but a number that only moves on
+ * poll looks frozen; this ticks every second and is reset by each new payload.
+ */
+function useArrivalCountdown(arrivalAt: string | null | undefined) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(Date.now()), 1_000);
+    return () => window.clearInterval(id);
+  }, [arrivalAt]);
+  return secondsUntil(arrivalAt, now);
+}
+
 function TrackingScreen({
   data,
   label,
@@ -240,7 +258,7 @@ function TrackingScreen({
   onClose: () => void;
   onRefresh: () => void;
 }) {
-  const eta = data.etaMinutes;
+  const countdown = useArrivalCountdown(data.arrivalAt);
   const stale = data.fix?.stale ?? false;
 
   return (
@@ -284,9 +302,9 @@ function TrackingScreen({
         </p>
         {data.arrived ? (
           <p className="text-xl font-black uppercase tracking-tight text-emerald-300">On site</p>
-        ) : eta !== null ? (
+        ) : countdown !== null ? (
           <>
-            <p className="text-3xl font-black leading-none text-primary">{eta} min</p>
+            <p className="text-3xl font-black leading-none text-primary">{formatCountdown(countdown)}</p>
             <p className="mt-0.5 text-[10px] font-bold uppercase tracking-widest text-white/45">
               {data.distanceMiles?.toFixed(1) ?? "—"} mi away
             </p>
@@ -360,7 +378,7 @@ function TrackingScreen({
           <div>
             <p className="text-[8px] font-black uppercase tracking-widest text-white/35">Arriving</p>
             <p className="text-xs font-black uppercase text-white/85">
-              {data.arrived ? "On site" : eta !== null ? `${eta} min` : "—"}
+              {data.arrived ? "On site" : countdown !== null ? formatCountdown(countdown) : "—"}
             </p>
           </div>
           <div>
@@ -534,16 +552,20 @@ function LiveTrackMap({ data }: { data: TrackingResponse }) {
       );
 
       if (hasDest) {
+        // The routed geometry when routing answered, otherwise a straight line
+        // between the tech and the address.
+        const routedGeometry = data.route?.geometry;
+        const coordinates: [number, number][] =
+          routedGeometry && routedGeometry.length > 1
+            ? routedGeometry
+            : [
+                [fix.longitude, fix.latitude],
+                [destination.longitude!, destination.latitude!],
+              ];
         (map.getSource("route") as mapboxgl.GeoJSONSource | undefined)?.setData({
           type: "Feature",
           properties: {},
-          geometry: {
-            type: "LineString",
-            coordinates: [
-              [fix.longitude, fix.latitude],
-              [destination.longitude!, destination.latitude!],
-            ],
-          },
+          geometry: { type: "LineString", coordinates },
         });
       }
 

@@ -34,6 +34,50 @@ function addressLabel(address: any) {
   return parts.length ? parts.join(", ") : null;
 }
 
+/**
+ * Routed ETA from the technician's latest fix to the address.
+ *
+ * Mapbox Directions with live traffic, when a public token is configured. The
+ * straight-line estimate is only a fallback: a road route can easily be twice
+ * the crow-flies distance, so the fallback is labelled as such in the payload.
+ * A short timeout keeps a slow routing service from stalling the poll.
+ */
+async function routeToAddress(
+  fromLat: number,
+  fromLon: number,
+  toLat: number,
+  toLon: number
+): Promise<{ durationSeconds: number; distanceMiles: number; geometry: [number, number][] | null } | null> {
+  const token = process.env.NEXT_PUBLIC_MAPBOX_ACCESS_TOKEN || "";
+  if (!token) return null;
+
+  const url =
+    `https://api.mapbox.com/directions/v5/mapbox/driving-traffic/` +
+    `${fromLon},${fromLat};${toLon},${toLat}` +
+    `?geometries=geojson&overview=full&access_token=${token}`;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 3500);
+  try {
+    const response = await fetch(url, { signal: controller.signal, cache: "no-store" });
+    if (!response.ok) return null;
+    const json = (await response.json()) as {
+      routes?: Array<{ duration?: number; distance?: number; geometry?: { coordinates?: [number, number][] } }>;
+    };
+    const route = json.routes?.[0];
+    if (!route?.duration || !route.distance) return null;
+    return {
+      durationSeconds: Math.round(route.duration),
+      distanceMiles: Math.round((route.distance / 1609.34) * 100) / 100,
+      geometry: route.geometry?.coordinates ?? null,
+    };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 function eventSummary(action: string | null, metadata: any): string {
   const type = metadata?.type || action || "update";
   switch (type) {
@@ -202,6 +246,19 @@ export async function GET(
         ) / 100;
     }
 
+    // Route from the current fix. Recomputing on every poll is the point: the
+    // ETA follows the technician as they drive, rather than being fixed when
+    // the job was accepted.
+    let routed: { durationSeconds: number; distanceMiles: number; geometry: [number, number][] | null } | null = null;
+    if (fix && destination.latitude !== null && destination.longitude !== null) {
+      routed = await routeToAddress(
+        fix.latitude,
+        fix.longitude,
+        destination.latitude,
+        destination.longitude
+      );
+    }
+
     const paid = Number(booking.paid_amount || 0);
     const scheduled = Boolean(booking.scheduled_time) && booking.scheduled_time !== "No Installation";
     const waitingForTech =
@@ -240,8 +297,22 @@ export async function GET(
       vehicle,
       tech,
       fix,
-      distanceMiles: miles,
-      etaMinutes: miles === null ? null : etaMinutes(miles),
+      distanceMiles: routed?.distanceMiles ?? miles,
+      etaMinutes: routed
+        ? Math.max(1, Math.ceil(routed.durationSeconds / 60))
+        : miles === null
+          ? null
+          : etaMinutes(miles),
+      arrivalAt: routed
+        ? new Date(Date.now() + routed.durationSeconds * 1000).toISOString()
+        : miles === null
+          ? null
+          : new Date(Date.now() + etaMinutes(miles) * 60_000).toISOString(),
+      route: routed
+        ? { ...routed, source: "mapbox" as const }
+        : miles === null
+          ? null
+          : { geometry: null, durationSeconds: null, distanceMiles: miles, source: "straight" as const },
       arrived:
         phase === "arrived" ||
         phase === "in_progress" ||
