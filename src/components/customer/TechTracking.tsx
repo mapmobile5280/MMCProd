@@ -244,7 +244,7 @@ function TrackingScreen({
   const stale = data.fix?.stale ?? false;
 
   return (
-    <div className="fixed inset-0 z-[9999] overflow-hidden bg-[#050d12] text-foreground">
+    <div className="fixed inset-0 z-[9999] overflow-hidden bg-[#050d12] text-white">
       <LiveTrackMap data={data} />
 
       {/* Scrims keep the map readable under the floating cards. */}
@@ -254,7 +254,7 @@ function TrackingScreen({
       {/* Destination card */}
       <div className="absolute inset-x-3 top-3 flex items-start gap-2">
         <div className="min-w-0 flex-1 rounded-3xl border border-white/10 bg-black/70 px-4 py-3 backdrop-blur-md">
-          <p className="flex items-center gap-1.5 text-[9px] font-black uppercase tracking-widest text-foreground/45">
+          <p className="flex items-center gap-1.5 text-[9px] font-black uppercase tracking-widest text-white/45">
             <MapPin className="h-3 w-3 text-primary" />
             Installing at
           </p>
@@ -262,7 +262,7 @@ function TrackingScreen({
             {data.destination.label || "Your address"}
           </p>
           {data.appointment?.window && (
-            <p className="mt-0.5 text-[10px] font-bold uppercase tracking-widest text-foreground/40">
+            <p className="mt-0.5 text-[10px] font-bold uppercase tracking-widest text-white/40">
               Appointment {data.appointment.window}
             </p>
           )}
@@ -270,7 +270,7 @@ function TrackingScreen({
         <button
           type="button"
           onClick={onClose}
-          className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-white/10 bg-black/70 text-foreground/70 backdrop-blur-md transition-colors hover:text-primary"
+          className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-white/10 bg-black/70 text-white/70 backdrop-blur-md transition-colors hover:text-primary"
           aria-label="Close tracking map"
         >
           <X className="h-5 w-5" />
@@ -279,7 +279,7 @@ function TrackingScreen({
 
       {/* Arrival card */}
       <div className="absolute right-3 top-24 rounded-3xl border border-white/10 bg-black/70 px-4 py-3 text-right backdrop-blur-md">
-        <p className="text-[9px] font-black uppercase tracking-widest text-foreground/45">
+        <p className="text-[9px] font-black uppercase tracking-widest text-white/45">
           {data.arrived ? "Status" : "Arriving in"}
         </p>
         {data.arrived ? (
@@ -287,25 +287,25 @@ function TrackingScreen({
         ) : eta !== null ? (
           <>
             <p className="text-3xl font-black leading-none text-primary">{eta} min</p>
-            <p className="mt-0.5 text-[10px] font-bold uppercase tracking-widest text-foreground/45">
+            <p className="mt-0.5 text-[10px] font-bold uppercase tracking-widest text-white/45">
               {data.distanceMiles?.toFixed(1) ?? "—"} mi away
             </p>
           </>
         ) : (
-          <p className="text-xl font-black uppercase tracking-tight text-foreground/60">Locating</p>
+          <p className="text-xl font-black uppercase tracking-tight text-white/60">Locating</p>
         )}
       </div>
 
       {/* Status bubble */}
       <div className="absolute bottom-[calc(15rem+env(safe-area-inset-bottom))] left-3 flex items-center gap-2 rounded-2xl border border-white/10 bg-black/75 px-3 py-2 backdrop-blur-md">
         <Car className="h-4 w-4 text-primary" />
-        <p className="text-[11px] font-bold leading-tight text-foreground/80">
+        <p className="text-[11px] font-bold leading-tight text-white/80">
           {data.arrived ? "Your technician is on site" : label}
         </p>
       </div>
 
       {/* Bottom sheet */}
-      <div className="absolute inset-x-0 bottom-0 rounded-t-[2rem] border-t border-white/10 bg-[#0a141a]/95 pb-[calc(0.75rem+env(safe-area-inset-bottom))] backdrop-blur-xl">
+      <div className="absolute inset-x-0 bottom-0 max-h-[72dvh] overflow-y-auto rounded-t-[2rem] border-t border-white/10 bg-[#0a141a] pb-[calc(0.75rem+env(safe-area-inset-bottom))] backdrop-blur-xl">
         <div className="mx-auto mt-2 h-1 w-10 rounded-full bg-white/20" />
 
         <div className="flex items-start justify-between gap-3 px-5 pt-3">
@@ -317,7 +317,7 @@ function TrackingScreen({
               <p className="truncate text-base font-black uppercase leading-tight tracking-tight">
                 {data.tech?.name || "Technician assigned"}
               </p>
-              <p className="text-[10px] font-bold uppercase tracking-widest text-foreground/45">
+              <p className="text-[10px] font-bold uppercase tracking-widest text-white/45">
                 {data.tech?.mapId ? `Tech ${data.tech.mapId}` : "Mobile install crew"}
                 {data.vehicle?.label ? ` · ${data.vehicle.label}` : ""}
               </p>
@@ -337,7 +337,7 @@ function TrackingScreen({
             {data.contact.sms && (
               <a
                 href={data.contact.sms}
-                className="flex h-11 w-11 items-center justify-center rounded-full border border-white/15 text-foreground/75 transition-colors hover:border-primary/50 hover:text-primary"
+                className="flex h-11 w-11 items-center justify-center rounded-full border border-white/15 text-white/75 transition-colors hover:border-primary/50 hover:text-primary"
                 aria-label="Text technician"
               >
                 <MessageSquare className="h-4 w-4" />
@@ -349,7 +349,7 @@ function TrackingScreen({
         {data.vehicle?.label && (
           <div className="mx-5 mt-3 flex items-center gap-2 rounded-2xl border border-white/10 bg-white/[0.03] px-3 py-2">
             <Car className="h-4 w-4 text-primary" />
-            <p className="text-[10px] font-bold uppercase tracking-widest text-foreground/60">
+            <p className="text-[10px] font-bold uppercase tracking-widest text-white/60">
               {data.vehicle.label}
               {data.vehicle.type ? ` · ${data.vehicle.type}` : ""}
             </p>
@@ -358,27 +358,27 @@ function TrackingScreen({
 
         <div className="mx-5 mt-3 grid grid-cols-3 gap-2 border-t border-white/10 pt-3">
           <div>
-            <p className="text-[8px] font-black uppercase tracking-widest text-foreground/35">Arriving</p>
-            <p className="text-xs font-black uppercase text-foreground/85">
+            <p className="text-[8px] font-black uppercase tracking-widest text-white/35">Arriving</p>
+            <p className="text-xs font-black uppercase text-white/85">
               {data.arrived ? "On site" : eta !== null ? `${eta} min` : "—"}
             </p>
           </div>
           <div>
-            <p className="text-[8px] font-black uppercase tracking-widest text-foreground/35">Distance</p>
-            <p className="text-xs font-black uppercase text-foreground/85">
+            <p className="text-[8px] font-black uppercase tracking-widest text-white/35">Distance</p>
+            <p className="text-xs font-black uppercase text-white/85">
               {data.distanceMiles !== null ? `${data.distanceMiles.toFixed(1)} mi` : "—"}
             </p>
           </div>
           <div>
-            <p className="text-[8px] font-black uppercase tracking-widest text-foreground/35">Vehicle</p>
-            <p className="truncate text-xs font-black uppercase text-foreground/85">
+            <p className="text-[8px] font-black uppercase tracking-widest text-white/35">Vehicle</p>
+            <p className="truncate text-xs font-black uppercase text-white/85">
               {data.vehicle?.label || "—"}
             </p>
           </div>
         </div>
 
         <div className="mt-3 flex items-center justify-between px-5">
-          <span className="flex items-center gap-1.5 text-[9px] font-bold uppercase tracking-widest text-foreground/35">
+          <span className="flex items-center gap-1.5 text-[9px] font-bold uppercase tracking-widest text-white/35">
             <span
               className={`h-1.5 w-1.5 rounded-full ${stale ? "bg-amber-400" : "animate-pulse bg-emerald-400"}`}
             />
@@ -387,7 +387,7 @@ function TrackingScreen({
           <button
             type="button"
             onClick={onRefresh}
-            className="flex items-center gap-1.5 rounded-lg px-2 py-1 text-[9px] font-bold uppercase tracking-widest text-foreground/45 transition-colors hover:text-primary"
+            className="flex items-center gap-1.5 rounded-lg px-2 py-1 text-[9px] font-bold uppercase tracking-widest text-white/45 transition-colors hover:text-primary"
           >
             <RefreshCw className="h-3 w-3" />
             Refresh
@@ -596,10 +596,10 @@ function LiveTrackMap({ data }: { data: TrackingResponse }) {
     return (
       <div className="flex h-full w-full flex-col items-center justify-center gap-3 bg-[#050d12] p-8 text-center">
         <MapPin className="h-7 w-7 text-primary" />
-        <p className="text-[11px] font-black uppercase tracking-widest text-foreground/60">
+        <p className="text-[11px] font-black uppercase tracking-widest text-white/60">
           Map tiles are not configured
         </p>
-        <p className="max-w-xs text-[11px] leading-relaxed text-foreground/40">
+        <p className="max-w-xs text-[11px] leading-relaxed text-white/40">
           {destination.label || "Your address"}
           {fix
             ? ` · technician last seen ${formatFixAge(data.fix?.updatedAt)}${
@@ -657,7 +657,7 @@ function LiveTrackMap({ data }: { data: TrackingResponse }) {
         </MapControl>
       </div>
 
-      <div className="pointer-events-none absolute left-3 bottom-[calc(16rem+env(safe-area-inset-bottom))] rounded-xl border border-white/10 bg-black/70 px-2.5 py-1.5 text-[8px] font-black uppercase tracking-widest text-foreground/50 backdrop-blur">
+      <div className="pointer-events-none absolute left-3 bottom-[calc(16rem+env(safe-area-inset-bottom))] rounded-xl border border-white/10 bg-black/70 px-2.5 py-1.5 text-[8px] font-black uppercase tracking-widest text-white/50 backdrop-blur">
         2D · arrival zone {ARRIVAL_RADIUS_MILES} mi
       </div>
 
