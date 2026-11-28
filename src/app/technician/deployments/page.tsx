@@ -81,6 +81,9 @@ export default function DeploymentsHub() {
   const [myDeployments, setMyDeployments] = useState<Booking[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  // A failed feed must never be indistinguishable from an empty board.
+  const [feedError, setFeedError] = useState<string | null>(null);
+  const [retryingFeed, setRetryingFeed] = useState(false);
   
   // UI State
   const [isMuted, setIsMuted] = useState(false);
@@ -198,8 +201,9 @@ export default function DeploymentsHub() {
     if (!techSession) return;
     setRefreshing(true);
     try {
-      // Release expired grace periods
-      await staffFetch("/api/admin/staff/release-expired-jobs", { method: "POST" });
+      // Releasing expired grace periods is housekeeping: if it fails the board
+      // still loads, so it must not decide whether the feed succeeds.
+      await staffFetch("/api/admin/staff/release-expired-jobs", { method: "POST" }).catch(() => {});
 
       // The board is read on the server: a map-ID technician has no Supabase
       // session, and `bookings_select` is granted to authenticated users only, so
@@ -208,6 +212,7 @@ export default function DeploymentsHub() {
       const feed = await feedRes.json().catch(() => ({}));
       if (!feedRes.ok) throw new Error(feed.error || "Could not load deployments");
 
+      setFeedError(null);
       setTechProfile(feed.profile ?? null);
       setMyDeployments((feed.mine || []) as Booking[]);
 
@@ -235,8 +240,24 @@ export default function DeploymentsHub() {
       }
     } catch (err) {
       console.error("Fetch Error:", err);
+      const raw = err instanceof Error ? err.message : "";
+      // A dropped connection surfaces as "Failed to fetch"; say something useful.
+      setFeedError(
+        !raw || /failed to fetch|networkerror|load failed/i.test(raw)
+          ? "The deployment feed could not be reached. Check the connection and retry."
+          : raw
+      );
     } finally {
       setRefreshing(false);
+    }
+  };
+
+  const retryFeed = async () => {
+    setRetryingFeed(true);
+    try {
+      await fetchDeployments();
+    } finally {
+      setRetryingFeed(false);
     }
   };
 
@@ -590,7 +611,7 @@ export default function DeploymentsHub() {
 
   if (!techSession) {
     return (
-      <div className="min-h-screen bg-[#050505] flex flex-col items-center justify-center p-6 font-sans">
+      <div className="min-h-screen bg-[#050505] flex flex-col items-center justify-center p-6 font-sans dark-surface">
         <motion.div 
           initial={{ opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}
@@ -652,7 +673,7 @@ export default function DeploymentsHub() {
   }
 
   return (
-    <div className="min-h-screen bg-[#050505] text-white selection:bg-primary/30 pb-24">
+    <div className="min-h-screen bg-[#050505] text-white dark-surface selection:bg-primary/30 pb-24">
       <audio ref={audioRef} src="/sounds/alert.mp3" />
       
       <header className="sticky top-0 z-50 bg-black/80 backdrop-blur-xl border-b border-white/5 p-4 md:p-6">
@@ -719,6 +740,33 @@ export default function DeploymentsHub() {
       </header>
 
       <main className="max-w-7xl mx-auto p-4 md:p-8 space-y-12">
+        {feedError && (
+          <div
+            role="alert"
+            className="flex flex-col gap-4 rounded-3xl border border-red-500/30 bg-red-500/10 p-5 sm:flex-row sm:items-center sm:justify-between"
+          >
+            <div className="flex items-start gap-3">
+              <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-red-400" />
+              <div>
+                <p className="text-sm font-black uppercase tracking-widest text-red-300">
+                  Deployment feed unavailable
+                </p>
+                <p className="mt-1 text-xs font-medium text-foreground/70">{feedError}</p>
+                <p className="mt-1 text-[10px] font-black uppercase tracking-widest text-foreground/40">
+                  Showing the board as of {lastChecked.toLocaleTimeString()} — retry to refresh
+                </p>
+              </div>
+            </div>
+            <Button
+              onClick={retryFeed}
+              disabled={retryingFeed}
+              className="h-11 shrink-0 rounded-xl border-none bg-red-500 text-white font-black uppercase tracking-widest text-[11px] hover:bg-red-400"
+            >
+              {retryingFeed ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Activity className="mr-2 h-4 w-4" />}
+              Retry
+            </Button>
+          </div>
+        )}
         {/* Alerts Section (Available) */}
         <section className="space-y-6">
           <div className="flex items-center justify-between">
@@ -1195,8 +1243,25 @@ export default function DeploymentsHub() {
                       <Timer className="h-8 w-8 text-foreground/20" />
                     </div>
                     <div className="space-y-1">
-                      <h3 className="text-xl font-black uppercase italic tracking-tighter text-foreground/40">No Active Deployment</h3>
-                      <p className="text-[10px] font-black uppercase tracking-widest text-foreground/20">Accept a job from the hub to begin</p>
+                      <h3 className="text-xl font-black uppercase italic tracking-tighter text-foreground/40">
+                        {feedError ? "Board Unavailable" : "No Active Deployment"}
+                      </h3>
+                      {feedError ? (
+                        <>
+                          <p className="text-[10px] font-black uppercase tracking-widest text-amber-400/80">
+                            Could not load your deployments
+                          </p>
+                          <button
+                            onClick={retryFeed}
+                            disabled={retryingFeed}
+                            className="mt-2 text-[10px] font-black uppercase tracking-widest text-primary underline underline-offset-4 disabled:opacity-50"
+                          >
+                            {retryingFeed ? "Retrying…" : "Retry"}
+                          </button>
+                        </>
+                      ) : (
+                        <p className="text-[10px] font-black uppercase tracking-widest text-foreground/20">Accept a job from the hub to begin</p>
+                      )}
                     </div>
                   </div>
                 )}
