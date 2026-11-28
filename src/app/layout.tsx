@@ -49,7 +49,13 @@ export default function RootLayout({
           }}
         />
       </head>
-      <body className="antialiased overflow-x-hidden max-w-[100vw]">
+      {/*
+        Extensions (Grammarly adds data-gr-ext-installed / data-new-gr-c-s-check-loaded)
+        write attributes onto <body> after the HTML is served, which React reports
+        as an un-patchable mismatch. Suppressing it here covers attributes only;
+        our own markup is still checked normally.
+      */}
+      <body className="antialiased overflow-x-hidden max-w-[100vw]" suppressHydrationWarning>
         <ErrorReporter />
         <ErrorLogger />
           <Script
