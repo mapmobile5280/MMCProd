@@ -677,31 +677,31 @@ export default function DeploymentsHub() {
       <audio ref={audioRef} src="/sounds/alert.mp3" />
       
       <header className="sticky top-0 z-50 bg-black/80 backdrop-blur-xl border-b border-white/5 p-4 md:p-6">
-        <div className="max-w-7xl mx-auto flex items-center justify-between">
-          <div className="flex items-center gap-4">
-            <div className="h-10 w-10 bg-primary/20 rounded-xl flex items-center justify-center border border-primary/30">
+        <div className="mx-auto flex max-w-7xl min-w-0 items-center justify-between gap-3">
+          <div className="flex min-w-0 items-center gap-3">
+            <div className="h-10 w-10 shrink-0 bg-primary/20 rounded-xl flex items-center justify-center border border-primary/30">
               <Bell className={`h-5 w-5 text-primary ${shouldAlert ? 'animate-bounce' : ''}`} />
             </div>
             <div>
-              <h1 className="text-xl font-black uppercase italic tracking-tighter">Deployments</h1>
+              <h1 className="truncate text-xl font-black uppercase italic tracking-tighter">Deployments</h1>
               <div className="flex items-center gap-2">
                 <div className="h-1.5 w-1.5 rounded-full bg-green-500 animate-pulse" />
-                <span className="text-[8px] font-black uppercase tracking-widest text-foreground/40">
+                <span className="truncate text-[8px] font-black uppercase tracking-widest text-foreground/40">
                   Realtime Dispatch • 30s Fallback
                 </span>
               </div>
             </div>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex shrink-0 items-center gap-2 sm:gap-3">
             <Button
               variant="outline"
               size="sm"
               onClick={() => router.push("/technician/tools")}
               className="h-10 border-primary/30 text-primary hover:bg-primary/10 rounded-xl text-[10px] font-black uppercase tracking-widest"
             >
-              <Wrench className="mr-2 h-4 w-4" />
-              Tech Tools
+              <Wrench className="h-4 w-4 sm:mr-2" />
+              <span className="hidden sm:inline">Tech Tools</span>
             </Button>
             <Button
               variant="outline"
