@@ -10,6 +10,7 @@ import Image from "next/image";
 import { supabase } from "@/lib/supabase";
 import { CartDrawer } from "./CartDrawer";
 import { ThemeToggle } from "./ThemeToggle";
+import { SoundControl } from "./SoundControl";
 
 export function Navbar() {
   const pathname = usePathname();
@@ -101,6 +102,7 @@ export function Navbar() {
 
 <div className="flex items-center gap-2 xl:gap-3">
                   <div className="flex items-center gap-2 group">
+                    <SoundControl />
                     <ThemeToggle />
                   </div>
                   <CartDrawer />

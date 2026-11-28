@@ -8,6 +8,7 @@ import { Toaster } from "@/components/ui/sonner";
 import { CartProvider } from "@/context/CartContext";
 import { ThemeProvider } from "@/context/ThemeContext";
 import { AuthProvider } from "@/context/AuthContext";
+import { SoundProvider } from "@/lib/sound/SoundProvider";
 import VisualEditsMessenger from "@/visual-edits/VisualEditsMessenger";
 import ErrorReporter from "@/components/ErrorReporter";
 import ErrorLogger from "@/components/ErrorLogger";
@@ -71,6 +72,7 @@ export default function RootLayout({
         <AuthProvider>
           <CartProvider>
             <ThemeProvider>
+              <SoundProvider>
               <Navbar />
               <main className="min-h-screen overflow-x-hidden max-w-[100vw] pt-16 xs:pt-[4.5rem] lg:pt-20 xl:pt-[6.5rem]">
                 {children}
@@ -79,6 +81,7 @@ export default function RootLayout({
               <AssistantWidget />
               <CookieBanner />
               <Toaster position="top-center" />
+              </SoundProvider>
             </ThemeProvider>
           </CartProvider>
         </AuthProvider>

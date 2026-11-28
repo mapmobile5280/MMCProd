@@ -1,0 +1,295 @@
+/**
+ * MAPmobile sound design system — voice palette.
+ *
+ * Every sound is synthesised on demand from oscillators and filtered noise.
+ * There are no mp3/wav assets: nothing to preload, nothing to license, and the
+ * whole palette weighs a few kilobytes of code.
+ *
+ * Design language (matches the site: automotive, precise, a little premium):
+ *   - short, quiet, high-frequency feedback for UI actions
+ *   - downward sweeps when something leaves the view
+ *   - upward two-note figures when something arrives
+ *   - a sustained noise+saw riser for waiting, resolved by a soft sub impact
+ *   - a slow, sparse pad for the music bed
+ *
+ * Voices receive a destination node so the engine can route them through the
+ * SFX bus without any voice knowing about master volume or mute state.
+ */
+
+export type VoiceName =
+  | "tap"
+  | "toggle"
+  | "hover"
+  | "enter"
+  | "exit"
+  | "success"
+  | "error";
+
+export type VoiceRequest = {
+  ctx: AudioContext;
+  destination: AudioNode;
+  when: number;
+};
+
+/** Soft, slightly detuned sine: the body of every tonal voice. */
+function tone(
+  ctx: AudioContext,
+  destination: AudioNode,
+  when: number,
+  opts: {
+    type?: OscillatorType;
+    from: number;
+    to?: number;
+    duration: number;
+    peak: number;
+    attack?: number;
+    detune?: number;
+  }
+) {
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  const attack = opts.attack ?? 0.006;
+  const end = when + opts.duration;
+
+  osc.type = opts.type ?? "sine";
+  osc.frequency.setValueAtTime(opts.from, when);
+  if (opts.to && opts.to !== opts.from) {
+    osc.frequency.exponentialRampToValueAtTime(opts.to, end);
+  }
+  if (opts.detune) osc.detune.setValueAtTime(opts.detune, when);
+
+  gain.gain.setValueAtTime(0.0001, when);
+  gain.gain.linearRampToValueAtTime(opts.peak, when + attack);
+  gain.gain.exponentialRampToValueAtTime(0.0001, end);
+
+  osc.connect(gain).connect(destination);
+  osc.start(when);
+  osc.stop(end + 0.02);
+}
+
+const noiseCache = new WeakMap<AudioContext, AudioBuffer>();
+
+/** Pink-ish noise, used for whooshes and the riser. */
+export function noiseBuffer(ctx: AudioContext): AudioBuffer {
+  const cached = noiseCache.get(ctx);
+  if (cached) return cached;
+
+  const length = Math.floor(ctx.sampleRate * 1.5);
+  const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
+  const data = buffer.getChannelData(0);
+  let last = 0;
+  for (let i = 0; i < length; i += 1) {
+    const white = Math.random() * 2 - 1;
+    last = (last + 0.02 * white) / 1.02;
+    data[i] = last * 3.5;
+  }
+  noiseCache.set(ctx, buffer);
+  return buffer;
+}
+
+function noiseSweep(
+  ctx: AudioContext,
+  destination: AudioNode,
+  when: number,
+  opts: {
+    duration: number;
+    from: number;
+    to: number;
+    peak: number;
+    q?: number;
+    type?: BiquadFilterType;
+  }
+) {
+  const source = ctx.createBufferSource();
+  const filter = ctx.createBiquadFilter();
+  const gain = ctx.createGain();
+  const end = when + opts.duration;
+
+  source.buffer = noiseBuffer(ctx);
+  filter.type = opts.type ?? "bandpass";
+  filter.Q.value = opts.q ?? 1.1;
+  filter.frequency.setValueAtTime(opts.from, when);
+  filter.frequency.exponentialRampToValueAtTime(opts.to, end);
+
+  gain.gain.setValueAtTime(0.0001, when);
+  gain.gain.linearRampToValueAtTime(opts.peak, when + opts.duration * 0.35);
+  gain.gain.exponentialRampToValueAtTime(0.0001, end);
+
+  source.connect(filter).connect(gain).connect(destination);
+  source.start(when);
+  source.stop(end + 0.02);
+}
+
+/** Button press: a small upward blip. */
+function tap({ ctx, destination, when }: VoiceRequest) {
+  tone(ctx, destination, when, {
+    type: "triangle",
+    from: 680,
+    to: 1180,
+    duration: 0.085,
+    peak: 0.34,
+  });
+}
+
+/** Switch / toggle: two clicks a beat apart. */
+function toggle({ ctx, destination, when }: VoiceRequest) {
+  tone(ctx, destination, when, {
+    type: "triangle",
+    from: 720,
+    duration: 0.05,
+    peak: 0.28,
+  });
+  tone(ctx, destination, when + 0.055, {
+    type: "triangle",
+    from: 1080,
+    duration: 0.06,
+    peak: 0.24,
+  });
+}
+
+/** Hover tick — deliberately the quietest voice in the palette. */
+function hover({ ctx, destination, when }: VoiceRequest) {
+  tone(ctx, destination, when, {
+    from: 1500,
+    duration: 0.03,
+    peak: 0.075,
+  });
+}
+
+/** Page arrival: a fifth opening upward. */
+function enter({ ctx, destination, when }: VoiceRequest) {
+  tone(ctx, destination, when, { type: "sine", from: 784, duration: 0.22, peak: 0.16, attack: 0.01 });
+  tone(ctx, destination, when + 0.085, { type: "sine", from: 1046.5, duration: 0.3, peak: 0.13, attack: 0.01 });
+}
+
+/** Page exit: noise falling away, low and quick. */
+function exit({ ctx, destination, when }: VoiceRequest) {
+  noiseSweep(ctx, destination, when, {
+    duration: 0.26,
+    from: 2400,
+    to: 320,
+    peak: 0.12,
+    q: 0.9,
+  });
+  tone(ctx, destination, when + 0.02, {
+    type: "sine",
+    from: 330,
+    to: 180,
+    duration: 0.24,
+    peak: 0.08,
+  });
+}
+
+/** Confirmation: a major triad arpeggio. */
+function success({ ctx, destination, when }: VoiceRequest) {
+  [523.25, 659.25, 783.99].forEach((frequency, index) => {
+    tone(ctx, destination, when + index * 0.075, {
+      type: "sine",
+      from: frequency,
+      duration: 0.32,
+      peak: 0.18,
+      attack: 0.008,
+    });
+  });
+}
+
+/** Failure: a short descending buzz, never harsh. */
+function error({ ctx, destination, when }: VoiceRequest) {
+  const osc = ctx.createOscillator();
+  const filter = ctx.createBiquadFilter();
+  const gain = ctx.createGain();
+  const end = when + 0.22;
+
+  osc.type = "sawtooth";
+  osc.frequency.setValueAtTime(220, when);
+  osc.frequency.exponentialRampToValueAtTime(150, end);
+  filter.type = "lowpass";
+  filter.frequency.value = 700;
+
+  gain.gain.setValueAtTime(0.0001, when);
+  gain.gain.linearRampToValueAtTime(0.14, when + 0.01);
+  gain.gain.exponentialRampToValueAtTime(0.0001, end);
+
+  osc.connect(filter).connect(gain).connect(destination);
+  osc.start(when);
+  osc.stop(end + 0.02);
+}
+
+export const VOICES: Record<VoiceName, (request: VoiceRequest) => void> = {
+  tap,
+  toggle,
+  hover,
+  enter,
+  exit,
+  success,
+  error,
+};
+
+/**
+ * Loading riser: filtered noise plus a rising saw, resolved by `stop()` which
+ * lands on a soft sub impact. Starting it is cheap; stopping it early is safe
+ * and always sounds resolved.
+ */
+export function createRiser(
+  ctx: AudioContext,
+  destination: AudioNode,
+  when: number
+): { stop: (at: number, options?: { impact?: boolean }) => void } {
+  const noise = ctx.createBufferSource();
+  const noiseFilter = ctx.createBiquadFilter();
+  const noiseGain = ctx.createGain();
+  const saw = ctx.createOscillator();
+  const sawGain = ctx.createGain();
+  const rampEnd = when + 1.6;
+
+  noise.buffer = noiseBuffer(ctx);
+  noise.loop = true;
+  noiseFilter.type = "bandpass";
+  noiseFilter.Q.value = 0.8;
+  noiseFilter.frequency.setValueAtTime(320, when);
+  noiseFilter.frequency.exponentialRampToValueAtTime(2600, rampEnd);
+
+  noiseGain.gain.setValueAtTime(0.0001, when);
+  noiseGain.gain.linearRampToValueAtTime(0.075, when + 0.7);
+  noiseGain.gain.linearRampToValueAtTime(0.1, rampEnd);
+
+  saw.type = "sawtooth";
+  saw.frequency.setValueAtTime(110, when);
+  saw.frequency.exponentialRampToValueAtTime(330, rampEnd);
+  sawGain.gain.setValueAtTime(0.0001, when);
+  sawGain.gain.linearRampToValueAtTime(0.026, when + 0.9);
+  sawGain.gain.linearRampToValueAtTime(0.038, rampEnd);
+
+  noise.connect(noiseFilter).connect(noiseGain).connect(destination);
+  saw.connect(sawGain).connect(destination);
+  noise.start(when);
+  saw.start(when);
+
+  let stopped = false;
+  return {
+    stop(at: number, options?: { impact?: boolean }) {
+      if (stopped) return;
+      stopped = true;
+      const end = Math.max(at, ctx.currentTime + 0.05);
+      [noiseGain, sawGain].forEach((node) => {
+        node.gain.cancelScheduledValues(end);
+        node.gain.setValueAtTime(Math.max(node.gain.value, 0.0001), end);
+        node.gain.exponentialRampToValueAtTime(0.0001, end + 0.18);
+      });
+      noise.stop(end + 0.2);
+      saw.stop(end + 0.2);
+      // Soft landing so the wait never ends on silence. Skipped when the wait
+      // was too short for a riser to be heard, so fast loads stay clean.
+      if (options?.impact !== false) {
+        tone(ctx, destination, end + 0.02, {
+          type: "sine",
+          from: 96,
+          to: 62,
+          duration: 0.34,
+          peak: 0.22,
+          attack: 0.01,
+        });
+      }
+    },
+  };
+}
