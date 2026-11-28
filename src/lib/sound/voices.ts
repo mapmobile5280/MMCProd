@@ -278,16 +278,25 @@ export function createRiser(
       });
       noise.stop(end + 0.2);
       saw.stop(end + 0.2);
-      // Soft landing so the wait never ends on silence. Skipped when the wait
-      // was too short for a riser to be heard, so fast loads stay clean.
+      // Landing so the wait never ends on silence: a short bright tick and a
+      // rising fifth. Deliberately not a sub-bass thud — that read as a dirge
+      // and made every page change feel heavy. Skipped when the wait was too
+      // short for a riser to be heard, so fast loads stay clean.
       if (options?.impact !== false) {
+        noiseSweep(ctx, destination, end + 0.01, {
+          duration: 0.12,
+          from: 2200,
+          to: 900,
+          peak: 0.05,
+          q: 1.4,
+        });
         tone(ctx, destination, end + 0.02, {
-          type: "sine",
-          from: 96,
-          to: 62,
-          duration: 0.34,
-          peak: 0.22,
-          attack: 0.01,
+          type: "triangle",
+          from: 392,
+          to: 523.25,
+          duration: 0.16,
+          peak: 0.12,
+          attack: 0.008,
         });
       }
     },

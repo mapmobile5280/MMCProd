@@ -9,6 +9,13 @@
  *     from the provider's first pointer/key event;
  *   - audio is suspended while the tab is hidden so background tabs stay silent;
  *   - anything stored is a preference only — no audio is fetched from a server.
+ *
+ * Music design: a car audio shop wants forward motion, not ambience. The bed is
+ * 104 BPM in C major — I–V–vi–IV — with a plucked arpeggio on eighth notes, a
+ * light bass pulse on beats 1 and 3, and a warm pad holding the chord. Bright
+ * registers (plucks 520–1180 Hz), short plucks, no sub-bass drone and no long
+ * attack: the earlier version's slow minor pad with a 96 Hz thud read as
+ * funereal, which is the opposite of a shop floor.
  */
 
 import { createRiser, VOICES, type VoiceName } from "./voices";
@@ -23,15 +30,52 @@ export type SoundState = {
 const STORAGE_KEY = "mapmobile.sound";
 const DEFAULT_STATE: SoundState = { music: true, sfx: true, volume: 0.7 };
 
-// Chord bed: Am9 → Fmaj7 → Cmaj7 → G6, sparse and slow on purpose.
-const CHORDS: number[][] = [
-  [110.0, 164.81, 261.63, 329.63, 493.88],
-  [87.31, 130.81, 220.0, 329.63],
-  [130.81, 196.0, 329.63, 493.88],
-  [98.0, 146.83, 246.94, 349.23],
+const TEMPO = 104;
+/** One eighth note in seconds. */
+const EIGHTH = 60 / TEMPO / 2;
+const STEPS_PER_BAR = 8;
+const BARS_PER_LOOP = 4;
+
+type Bar = {
+  /** Chord tones held by the pad. */
+  pad: number[];
+  bass: number;
+  /** One arpeggio note per eighth; the accent array decides which sound. */
+  arp: number[];
+};
+
+// I–V–vi–IV in C major, voiced with 9ths/6ths for sheen rather than sadness.
+const PROGRESSION: Bar[] = [
+  {
+    // Cmaj9
+    pad: [261.63, 329.63, 392.0, 493.88],
+    bass: 130.81,
+    arp: [523.25, 659.25, 783.99, 987.77, 783.99, 659.25, 587.33, 659.25],
+  },
+  {
+    // Gadd9
+    pad: [246.94, 293.66, 392.0, 440.0],
+    bass: 98.0,
+    arp: [587.33, 783.99, 880.0, 1174.66, 880.0, 783.99, 739.99, 783.99],
+  },
+  {
+    // Am9 (vi — warming, not brooding)
+    pad: [261.63, 329.63, 440.0, 493.88],
+    bass: 110.0,
+    arp: [523.25, 659.25, 880.0, 1046.5, 880.0, 659.25, 587.33, 659.25],
+  },
+  {
+    // Fmaj9
+    pad: [261.63, 349.23, 440.0, 392.0],
+    bass: 87.31,
+    arp: [698.46, 523.25, 440.0, 523.25, 698.46, 880.0, 1046.5, 880.0],
+  },
 ];
-const BELLS = [880.0, 987.77, 1174.66, 1318.51];
-const CHORD_SECONDS = 7;
+
+/** Groove: 1 = on, 0 = rest, <1 = softer ghost note. */
+const ARP_ACCENTS = [1, 0.35, 0.75, 0, 0.9, 0.35, 0.7, 0.45];
+
+const BELLS = [1046.5, 1174.66, 1318.51, 1567.98];
 
 class SoundEngine {
   private ctx: AudioContext | null = null;
@@ -41,7 +85,10 @@ class SoundEngine {
   private state: SoundState = DEFAULT_STATE;
   private loaded = false;
   private musicTimer: number | null = null;
-  private chordIndex = 0;
+  private nextStepTime = 0;
+  private step = 0;
+  /** Proof of life for diagnostics: how many notes the bed has scheduled. */
+  private notesScheduled = 0;
   private risers: { stop: (at: number) => void }[] = [];
   private listeners = new Set<() => void>();
   private visibilityBound = false;
@@ -193,6 +240,8 @@ class SoundEngine {
       context: this.ctx ? this.ctx.state : "not-created",
       sampleRate: this.ctx?.sampleRate ?? null,
       musicRunning: this.musicTimer !== null,
+      tempo: TEMPO,
+      notesScheduled: this.notesScheduled,
       activeRisers: this.risers.length,
       masterGain: this.master ? Number(this.master.gain.value.toFixed(3)) : null,
       preferences: this.getState(),
@@ -203,59 +252,137 @@ class SoundEngine {
     if (!this.ctx || !this.musicBus || this.musicTimer !== null) return;
     if (this.ctx.state === "suspended") return;
 
-    const playChord = () => {
-      if (!this.ctx || !this.musicBus || !this.getState().music) return;
-      const when = this.ctx.currentTime + 0.05;
-      const chord = CHORDS[this.chordIndex % CHORDS.length];
-      const duration = CHORD_SECONDS + 2.5;
+    this.nextStepTime = this.ctx.currentTime + 0.08;
+    const tick = () => this.scheduleMusic();
+    tick();
+    // 90 ms scheduler with a 250 ms lookahead: notes land on time even when the
+    // main thread is busy, and nothing is scheduled far enough ahead to survive
+    // a mute without being heard.
+    this.musicTimer = window.setInterval(tick, 90);
+  }
 
-      chord.forEach((frequency, index) => {
-        for (const detune of index === 0 ? [0] : [-6, 6]) {
-          const osc = this.ctx!.createOscillator();
-          const gain = this.ctx!.createGain();
-          const filter = this.ctx!.createBiquadFilter();
+  private scheduleMusic() {
+    const ctx = this.ctx;
+    if (!ctx || !this.musicBus || !this.getState().music) return;
+    const horizon = ctx.currentTime + 0.25;
+    while (this.nextStepTime < horizon) {
+      this.scheduleStep(this.step, this.nextStepTime);
+      this.step += 1;
+      this.nextStepTime += EIGHTH;
+    }
+  }
 
-          osc.type = index === 0 ? "sine" : "triangle";
-          osc.frequency.value = frequency;
-          osc.detune.value = detune;
+  private scheduleStep(step: number, when: number) {
+    const inBar = step % STEPS_PER_BAR;
+    const bar = PROGRESSION[Math.floor(step / STEPS_PER_BAR) % BARS_PER_LOOP];
 
-          filter.type = "lowpass";
-          filter.frequency.setValueAtTime(520, when);
-          filter.frequency.linearRampToValueAtTime(980, when + duration * 0.5);
-          filter.Q.value = 0.6;
+    if (inBar === 0) this.playPad(bar.pad, when);
+    if (inBar === 0 || inBar === 4) this.playBass(bar.bass, when);
 
-          const peak = index === 0 ? 0.075 : 0.045;
-          gain.gain.setValueAtTime(0.0001, when);
-          gain.gain.linearRampToValueAtTime(peak, when + 2.2);
-          gain.gain.linearRampToValueAtTime(0.0001, when + duration);
+    const accent = ARP_ACCENTS[inBar];
+    if (accent > 0) this.playPluck(bar.arp[inBar], when, accent);
 
-          osc.connect(filter).connect(gain).connect(this.musicBus!);
-          osc.start(when);
-          osc.stop(when + duration + 0.1);
-        }
-      });
+    // One bright bell every eight bars, so the loop does not feel mechanical.
+    if (step % (STEPS_PER_BAR * BARS_PER_LOOP * 2) === STEPS_PER_BAR * 2) {
+      this.playBell(when);
+    }
+  }
 
-      // A single soft bell every other chord keeps the bed from feeling static.
-      if (this.chordIndex % 2 === 1) {
-        const bell = this.ctx.createOscillator();
-        const bellGain = this.ctx.createGain();
-        const frequency = BELLS[Math.floor(Math.random() * BELLS.length)];
-        const bellAt = when + 2.4;
-        bell.type = "sine";
-        bell.frequency.value = frequency;
-        bellGain.gain.setValueAtTime(0.0001, bellAt);
-        bellGain.gain.linearRampToValueAtTime(0.035, bellAt + 0.02);
-        bellGain.gain.exponentialRampToValueAtTime(0.0001, bellAt + 1.4);
-        bell.connect(bellGain).connect(this.musicBus);
-        bell.start(bellAt);
-        bell.stop(bellAt + 1.5);
+  private playPad(frequencies: number[], when: number) {
+    const ctx = this.ctx;
+    const bus = this.musicBus;
+    if (!ctx || !bus) return;
+    const barLength = EIGHTH * STEPS_PER_BAR;
+    const end = when + barLength + 0.4;
+
+    frequencies.forEach((frequency, index) => {
+      for (const detune of index === 0 ? [0, 5] : [-6, 6]) {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        const filter = ctx.createBiquadFilter();
+
+        osc.type = index === 0 ? "sine" : "triangle";
+        osc.frequency.value = frequency;
+        osc.detune.value = detune;
+
+        filter.type = "lowpass";
+        filter.frequency.setValueAtTime(1500, when);
+        filter.frequency.linearRampToValueAtTime(2400, when + barLength * 0.6);
+        filter.Q.value = 0.5;
+
+        const peak = index === 0 ? 0.05 : 0.032;
+        gain.gain.setValueAtTime(0.0001, when);
+        gain.gain.linearRampToValueAtTime(peak, when + 0.35); // short attack: present, not droney
+        gain.gain.linearRampToValueAtTime(peak * 0.8, when + barLength);
+        gain.gain.linearRampToValueAtTime(0.0001, end);
+
+        osc.connect(filter).connect(gain).connect(bus);
+        osc.start(when);
+        osc.stop(end + 0.05);
+        this.notesScheduled += 1;
       }
+    });
+  }
 
-      this.chordIndex += 1;
-    };
+  private playPluck(frequency: number, when: number, accent: number) {
+    const ctx = this.ctx;
+    const bus = this.musicBus;
+    if (!ctx || !bus) return;
 
-    playChord();
-    this.musicTimer = window.setInterval(playChord, CHORD_SECONDS * 1000);
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = "triangle";
+    osc.frequency.value = frequency;
+
+    const peak = 0.075 * accent;
+    gain.gain.setValueAtTime(0.0001, when);
+    gain.gain.linearRampToValueAtTime(peak, when + 0.008);
+    gain.gain.exponentialRampToValueAtTime(0.0001, when + 0.2);
+
+    osc.connect(gain).connect(bus);
+    osc.start(when);
+    osc.stop(when + 0.22);
+    this.notesScheduled += 1;
+  }
+
+  private playBass(frequency: number, when: number) {
+    const ctx = this.ctx;
+    const bus = this.musicBus;
+    if (!ctx || !bus) return;
+
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = "sine";
+    osc.frequency.value = frequency;
+
+    gain.gain.setValueAtTime(0.0001, when);
+    gain.gain.linearRampToValueAtTime(0.085, when + 0.012);
+    gain.gain.exponentialRampToValueAtTime(0.0001, when + 0.32);
+
+    osc.connect(gain).connect(bus);
+    osc.start(when);
+    osc.stop(when + 0.34);
+    this.notesScheduled += 1;
+  }
+
+  private playBell(when: number) {
+    const ctx = this.ctx;
+    const bus = this.musicBus;
+    if (!ctx || !bus) return;
+
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = "sine";
+    osc.frequency.value = BELLS[Math.floor(Math.random() * BELLS.length)];
+
+    gain.gain.setValueAtTime(0.0001, when);
+    gain.gain.linearRampToValueAtTime(0.03, when + 0.012);
+    gain.gain.exponentialRampToValueAtTime(0.0001, when + 0.9);
+
+    osc.connect(gain).connect(bus);
+    osc.start(when);
+    osc.stop(when + 0.95);
+    this.notesScheduled += 1;
   }
 
   private stopMusic() {
@@ -263,17 +390,17 @@ class SoundEngine {
       window.clearInterval(this.musicTimer);
       this.musicTimer = null;
     }
-    // Already-scheduled oscillators fade on their own envelope; the bus dims so
-    // the tail is not an abrupt cut.
+    // Already-scheduled notes fade on their own envelopes; the bus dims so the
+    // tail is not an abrupt cut.
     if (this.ctx && this.musicBus) {
       const now = this.ctx.currentTime;
       this.musicBus.gain.cancelScheduledValues(now);
-      this.musicBus.gain.setTargetAtTime(0.0001, now, 0.35);
+      this.musicBus.gain.setTargetAtTime(0.0001, now, 0.25);
       const bus = this.musicBus;
       window.setTimeout(() => {
         bus.gain.cancelScheduledValues(0);
         bus.gain.value = 0.34;
-      }, 1600);
+      }, 1200);
     }
   }
 }
