@@ -1,14 +1,19 @@
 "use client"
 
-import { useTheme } from "next-themes"
 import { Toaster as Sonner, ToasterProps } from "sonner"
+import { useTheme } from "@/context/ThemeContext"
 
+/**
+ * Sonner is themed from this app's own ThemeContext, not next-themes: the site
+ * sets the theme via a cookie/localStorage and never wraps next-themes, so its
+ * hook always reported "system" and toasts could render light on a dark page.
+ */
 const Toaster = ({ ...props }: ToasterProps) => {
-  const { theme = "system" } = useTheme()
+  const { resolvedTheme } = useTheme()
 
   return (
     <Sonner
-      theme={theme as ToasterProps["theme"]}
+      theme={resolvedTheme}
       className="toaster group"
       style={
         {

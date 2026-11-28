@@ -356,3 +356,37 @@
   background: rgba(255, 255, 255, 0.1) !important;
   color: white !important;
 }
+
+/*
+ * Toasts. Sonner pins its toaster to the viewport, but the site header is also
+ * fixed and its height changes per breakpoint (h-16, 4.5rem at xs, 5rem at lg,
+ * 6.5rem at xl). Left alone, toasts land at 16px and render over/behind the
+ * navbar instead of on top of the page, so the stack starts below the header.
+ */
+[data-sonner-toaster] {
+  --nav-height: 4rem;
+  z-index: 100 !important;
+}
+
+[data-sonner-toaster][data-y-position="top"] {
+  top: calc(var(--nav-height) + 0.75rem) !important;
+  bottom: auto !important;
+}
+
+@media (min-width: 30rem) {
+  [data-sonner-toaster] {
+    --nav-height: 4.5rem;
+  }
+}
+
+@media (min-width: 64rem) {
+  [data-sonner-toaster] {
+    --nav-height: 5rem;
+  }
+}
+
+@media (min-width: 80rem) {
+  [data-sonner-toaster] {
+    --nav-height: 6.5rem;
+  }
+}
