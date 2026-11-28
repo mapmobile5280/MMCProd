@@ -1,5 +1,7 @@
 "use client";
 
+import { sound } from "@/lib/sound/engine";
+
 import React, { useState, useEffect, Suspense } from "react";
 import { supabase } from "@/lib/supabase";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -151,15 +153,20 @@ function EmbeddedCheckoutForm({ clientSecret, bookingId, amount, onSuccess, onCa
         });
 
         if (res.ok) {
+          sound.play("paymentSuccess");
           onSuccess(bookingId);
         } else {
+          sound.play("paymentError");
           setError("Payment succeeded but failed to update booking. Please contact support.");
         }
       } else if (paymentIntent.status === "requires_action") {
+        sound.play("notify");
         setError("Additional verification required. Please complete authentication in your payment app and try again.");
       } else if (paymentIntent.status === "requires_payment_method") {
+        sound.play("paymentError");
         setError("Payment failed. Please try a different payment method.");
       } else {
+        sound.play("paymentError");
         setError(`Payment status: ${paymentIntent.status}. Please try again or contact support.`);
       }
     }

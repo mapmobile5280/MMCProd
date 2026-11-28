@@ -1,5 +1,7 @@
 "use client";
 
+import { sound } from "@/lib/sound/engine";
+
 import React, { useState, useEffect, Suspense, useCallback, useRef } from "react";
 import Cookies from "js-cookie";
 import { useCart } from "@/context/CartContext";
@@ -72,11 +74,14 @@ function PaymentForm({ clientSecret, amount, onSuccess, agreedToTOS, cardProgres
     });
 
     if (error) {
+      sound.play("paymentError");
       setErrorMessage(error.message || "Payment failed");
       setIsProcessing(false);
     } else if (paymentIntent && paymentIntent.status === "succeeded") {
+      sound.play("paymentSuccess");
       onSuccess(paymentIntent.id);
     } else {
+      sound.play("paymentError");
       setErrorMessage("Payment could not be completed. Please try again.");
       setIsProcessing(false);
     }
@@ -145,11 +150,14 @@ function ArrivalFeeForm({ clientSecret, amount, onSuccess, onCancel }: ArrivalFe
     });
 
     if (error) {
+      sound.play("paymentError");
       setErrorMessage(error.message || "Payment failed");
       setIsProcessing(false);
     } else if (paymentIntent && paymentIntent.status === "succeeded") {
+      sound.play("paymentSuccess");
       onSuccess(paymentIntent.id);
     } else {
+      sound.play("paymentError");
       setErrorMessage("Payment could not be completed. Please try again.");
       setIsProcessing(false);
     }

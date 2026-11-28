@@ -84,6 +84,7 @@ export function CartDrawer() {
                       <div className="flex justify-between items-start gap-2">
                         <h4 className="font-bold text-sm leading-tight line-clamp-2">{item.name}</h4>
                         <button 
+                          data-sound="cartRemove"
                           onClick={() => removeFromCart(item.id)}
                           className="text-foreground/20 hover:text-destructive transition-colors shrink-0"
                         >

@@ -89,6 +89,9 @@ class SoundEngine {
   private step = 0;
   /** Proof of life for diagnostics: how many notes the bed has scheduled. */
   private notesScheduled = 0;
+  /** Last voice played and how often each has fired — used by QA checks. */
+  private lastVoice: VoiceName | null = null;
+  private voiceCounts: Record<string, number> = {};
   private risers: { stop: (at: number) => void }[] = [];
   private listeners = new Set<() => void>();
   private visibilityBound = false;
@@ -211,6 +214,8 @@ class SoundEngine {
     if (this.ctx.state === "suspended") void this.ctx.resume();
     try {
       VOICES[voice]({ ctx: this.ctx, destination: this.sfxBus, when: this.ctx.currentTime + 0.005 });
+      this.lastVoice = voice;
+      this.voiceCounts[voice] = (this.voiceCounts[voice] ?? 0) + 1;
     } catch {
       /* a failed sound must never break an interaction */
     }
@@ -243,6 +248,8 @@ class SoundEngine {
       tempo: TEMPO,
       notesScheduled: this.notesScheduled,
       activeRisers: this.risers.length,
+      lastVoice: this.lastVoice,
+      voiceCounts: { ...this.voiceCounts },
       masterGain: this.master ? Number(this.master.gain.value.toFixed(3)) : null,
       preferences: this.getState(),
     };

@@ -23,7 +23,17 @@ export type VoiceName =
   | "enter"
   | "exit"
   | "success"
-  | "error";
+  | "error"
+  // Event voices: things that happen in the business, not in the interface.
+  | "paymentSuccess"
+  | "paymentError"
+  | "cartAdd"
+  | "cartRemove"
+  | "notify";
+
+export function isVoiceName(value: string | null): value is VoiceName {
+  return Boolean(value && value in VOICES);
+}
 
 export type VoiceRequest = {
   ctx: AudioContext;
@@ -193,6 +203,111 @@ function success({ ctx, destination, when }: VoiceRequest) {
   });
 }
 
+/**
+ * Payment approved: a bright major arpeggio that resolves and rings, clearly
+ * bigger than the click of adding something to the cart. This is the one sound
+ * a customer hears when real money moves, so it is warm rather than fanfare.
+ */
+function paymentSuccess({ ctx, destination, when }: VoiceRequest) {
+  [523.25, 659.25, 783.99, 1046.5].forEach((frequency, index) => {
+    const at = when + index * 0.064;
+    tone(ctx, destination, at, {
+      type: "triangle",
+      from: frequency,
+      duration: 0.24,
+      peak: 0.17,
+      attack: 0.006,
+    });
+    tone(ctx, destination, at, { type: "sine", from: frequency * 2, duration: 0.13, peak: 0.05 });
+  });
+  // Airy tail so the confirmation rings out instead of stopping dead.
+  noiseSweep(ctx, destination, when + 0.19, {
+    duration: 0.5,
+    from: 5200,
+    to: 2600,
+    peak: 0.03,
+    q: 0.7,
+  });
+  tone(ctx, destination, when + 0.27, {
+    type: "sine",
+    from: 1046.5,
+    duration: 0.55,
+    peak: 0.075,
+    attack: 0.02,
+  });
+}
+
+/**
+ * Payment declined: two soft descending tones. Informative, never a buzzer —
+ * a customer whose card failed is already having a bad minute.
+ */
+function paymentError({ ctx, destination, when }: VoiceRequest) {
+  tone(ctx, destination, when, {
+    type: "triangle",
+    from: 220,
+    duration: 0.17,
+    peak: 0.13,
+    attack: 0.008,
+  });
+  tone(ctx, destination, when + 0.13, {
+    type: "triangle",
+    from: 174.61,
+    duration: 0.32,
+    peak: 0.115,
+    attack: 0.012,
+  });
+  noiseSweep(ctx, destination, when, {
+    duration: 0.09,
+    from: 1200,
+    to: 620,
+    peak: 0.028,
+    q: 1.2,
+  });
+}
+
+/** Cart add: a light pop, brighter than a click so the cart feels responsive. */
+function cartAdd({ ctx, destination, when }: VoiceRequest) {
+  tone(ctx, destination, when, {
+    type: "triangle",
+    from: 880,
+    to: 1320,
+    duration: 0.09,
+    peak: 0.2,
+    attack: 0.005,
+  });
+  tone(ctx, destination, when + 0.05, { type: "sine", from: 1760, duration: 0.07, peak: 0.06 });
+}
+
+/** Cart remove: the same pop inverted, so removal is audible but not an error. */
+function cartRemove({ ctx, destination, when }: VoiceRequest) {
+  tone(ctx, destination, when, {
+    type: "triangle",
+    from: 880,
+    to: 587.33,
+    duration: 0.11,
+    peak: 0.16,
+    attack: 0.005,
+  });
+}
+
+/** Neutral notification ping: two tones, no emotional direction. */
+function notify({ ctx, destination, when }: VoiceRequest) {
+  tone(ctx, destination, when, {
+    type: "sine",
+    from: 987.77,
+    duration: 0.16,
+    peak: 0.13,
+    attack: 0.008,
+  });
+  tone(ctx, destination, when + 0.11, {
+    type: "sine",
+    from: 1318.51,
+    duration: 0.28,
+    peak: 0.1,
+    attack: 0.008,
+  });
+}
+
 /** Failure: a short descending buzz, never harsh. */
 function error({ ctx, destination, when }: VoiceRequest) {
   const osc = ctx.createOscillator();
@@ -223,6 +338,11 @@ export const VOICES: Record<VoiceName, (request: VoiceRequest) => void> = {
   exit,
   success,
   error,
+  paymentSuccess,
+  paymentError,
+  cartAdd,
+  cartRemove,
+  notify,
 };
 
 /**

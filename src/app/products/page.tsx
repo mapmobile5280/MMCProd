@@ -447,6 +447,7 @@ export default function ProductsPage() {
                               <Heart className={`h-4 w-4 ${favoriteIds.has(product.id) ? "fill-current" : ""}`} />
                             </button>
                             <Button 
+                              data-sound="cartAdd"
                               onClick={() => {
                                 addToCart(product);
                                 toast.success(`Added ${product.name} to cart`);
@@ -517,6 +518,7 @@ export default function ProductsPage() {
                       <p className="text-xl font-black text-primary">${Number(selectedProduct.price).toLocaleString()}</p>
                     </div>
                     <Button
+                      data-sound="cartAdd"
                       onClick={() => {
                         addToCart(selectedProduct);
                         toast.success(`Added ${selectedProduct.name} to cart`);
@@ -556,6 +558,7 @@ export default function ProductsPage() {
                     <p className="text-4xl font-black text-primary">${Number(selectedProduct.price).toLocaleString()}</p>
                   </div>
                   <Button 
+                    data-sound="cartAdd"
                     onClick={() => {
                       addToCart(selectedProduct);
                       toast.success(`Added ${selectedProduct.name} to cart`);

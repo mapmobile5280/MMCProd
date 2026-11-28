@@ -128,6 +128,7 @@ export default function FavoritesPage() {
                     <div className="flex items-center gap-2">
                       <Button
                         type="button"
+                        data-sound="cartAdd"
                         onClick={() => {
                           if (!product) return;
                           addToCart(product);

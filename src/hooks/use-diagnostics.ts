@@ -1,5 +1,6 @@
 import { useState, useCallback } from 'react';
 import { DiagnosticError, logDiagnostic, getDiagnosticError } from '@/lib/error-handler';
+import { sound } from '@/lib/sound/engine';
 import { toast } from 'sonner';
 import { useRouter } from 'next/navigation';
 
@@ -9,6 +10,9 @@ export function useDiagnostics() {
 
   const reportError = useCallback((code: string, error?: any, showToast = true) => {
     const diagnostic = logDiagnostic(code, error);
+    // Every admin failure already surfaces as a diagnostic; give it a voice too
+    // so a failed fetch is noticed even when the toast is missed.
+    sound.play('error');
     setLastError(diagnostic);
 
     if (showToast) {

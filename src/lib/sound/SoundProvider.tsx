@@ -11,7 +11,7 @@ import {
 } from "react";
 import { usePathname } from "next/navigation";
 import { DEFAULT_STATE, sound, type SoundState } from "./engine";
-import type { VoiceName } from "./voices";
+import { isVoiceName, type VoiceName } from "./voices";
 
 type SoundApi = SoundState & {
   ready: boolean;
@@ -45,8 +45,16 @@ export function SoundProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     setState(sound.getState());
     if (process.env.NODE_ENV !== "production") {
-      (window as unknown as { __soundDiagnostics?: () => unknown }).__soundDiagnostics =
-        () => sound.diagnose();
+      // Dev-only QA hooks: inspect the graph and fire any voice on demand so the
+      // palette can be checked without a card payment or a real checkout.
+      const debugWindow = window as unknown as {
+        __soundDiagnostics?: () => unknown;
+        __soundPlay?: (voice: string) => void;
+      };
+      debugWindow.__soundDiagnostics = () => sound.diagnose();
+      debugWindow.__soundPlay = (voice: string) => {
+        if (isVoiceName(voice)) sound.play(voice);
+      };
     }
     return sound.subscribe(() => setState(sound.getState()));
   }, []);
@@ -76,8 +84,18 @@ export function SoundProvider({ children }: { children: React.ReactNode }) {
       const target = event.target as HTMLElement | null;
       const interactive = target?.closest(INTERACTIVE);
       if (!interactive) return;
-      if (interactive.getAttribute("data-sound") === "off") return;
-      const isSwitch = interactive.matches('[role="switch"], [aria-pressed], [data-sound="toggle"]');
+
+      // data-sound="off" silences an element; data-sound="cartAdd" (or any
+      // voice name) replaces the generic tap with the semantic voice, so a
+      // button that adds to the cart does not also click.
+      const requested = interactive.getAttribute("data-sound");
+      if (requested === "off") return;
+      if (isVoiceName(requested)) {
+        sound.play(requested);
+        return;
+      }
+
+      const isSwitch = interactive.matches('[role="switch"], [aria-pressed]');
       sound.play(isSwitch ? "toggle" : "tap");
     };
     document.addEventListener("pointerdown", onPointerDown, true);

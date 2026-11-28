@@ -1,5 +1,7 @@
 "use client";
 
+import { sound } from "@/lib/sound/engine";
+
 import { useCallback, useEffect, useState, use } from "react";
 import { getStripe } from "@/lib/stripe-client";
 import { supabase } from "@/lib/supabase";
@@ -92,6 +94,7 @@ function CheckoutForm({ bookingId, amount, serviceName, agreedToTOS, setAgreedTo
         const data = await res.json().catch(() => ({}));
 
         if (res.ok) {
+          sound.play("paymentSuccess");
           onRecorded({
             paidAmount: Number(data.paidAmount ?? amount),
             remainingAmount: Number(data.remainingAmount ?? 0),
@@ -99,13 +102,17 @@ function CheckoutForm({ bookingId, amount, serviceName, agreedToTOS, setAgreedTo
             refundedAmount: Number(data.refundedAmount ?? 0),
           });
         } else {
+          sound.play("paymentError");
           setError(data.error || "Payment succeeded but failed to update booking. Please contact support.");
         }
       } else if (paymentIntent.status === "requires_action") {
+        sound.play("notify");
         setError("Additional verification required. Please complete authentication in your payment app (e.g., Cash App) and try again.");
       } else if (paymentIntent.status === "requires_payment_method") {
+        sound.play("paymentError");
         setError("Payment failed. Please try a different payment method.");
       } else {
+        sound.play("paymentError");
         setError(`Payment status: ${paymentIntent.status}. Please try again or contact support.`);
       }
     }
