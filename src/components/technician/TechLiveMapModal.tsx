@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { Loader2, MapPin, Navigation, X } from "lucide-react";
 import { staffFetch } from "@/lib/staff-fetch";
-import { formatCountdown, secondsUntil, type TechJobPayload } from "@/lib/tech-tracking";
+import { MAP_POLL_MS, formatCountdown, secondsUntil, type TechJobPayload } from "@/lib/tech-tracking";
 import { TechJobMap } from "@/components/technician/TechJobMap";
 
 /**
@@ -39,7 +39,7 @@ export function TechLiveMapModal({ bookingId, onClose }: { bookingId: string; on
       }
     };
     void load();
-    const timer = window.setInterval(load, 15_000);
+    const timer = window.setInterval(load, MAP_POLL_MS);
     return () => {
       cancelled = true;
       window.clearInterval(timer);

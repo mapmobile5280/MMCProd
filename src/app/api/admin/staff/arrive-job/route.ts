@@ -3,7 +3,7 @@ import { requireStaff } from '@/lib/api-auth';
 import { supabaseAdmin } from '@/lib/supabase-admin';
 import { logAudit } from '@/lib/audit-logger';
 
-const ARRIVAL_RADIUS_MILES = 0.25;
+import { ARRIVAL_BUTTON_RADIUS_MILES } from "@/lib/tech-tracking";
 
 function distanceMiles(
   lat1: number,
@@ -81,10 +81,10 @@ export async function POST(request: Request) {
         Number(booking.longitude)
       );
 
-      if (arrivalDistance > ARRIVAL_RADIUS_MILES) {
+      if (arrivalDistance > ARRIVAL_BUTTON_RADIUS_MILES) {
         return NextResponse.json(
           {
-            error: `You are still ${arrivalDistance.toFixed(2)} miles away. Arrival unlocks within ${ARRIVAL_RADIUS_MILES} miles.`,
+            error: `You are still ${arrivalDistance.toFixed(2)} miles away. Arrival unlocks within ${ARRIVAL_BUTTON_RADIUS_MILES} miles.`,
             distanceMiles: arrivalDistance,
           },
           { status: 403 }

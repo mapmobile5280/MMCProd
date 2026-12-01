@@ -7,7 +7,8 @@
  * The numbers mirror how ride-hailing apps behave at small scale:
  *   - a GPS fix is "live" for two minutes, after which it is shown as stale
  *     rather than pretending the tech is still there;
- *   - arrival is a geofence, not a button: inside 0.25 mi the tech is on site;
+ *   - arrival is a geofence, not a button: inside ARRIVAL_RADIUS_MILES the tech is
+ *     on site;
  *   - ETA is distance at an urban average speed plus a short buffer, because
  *     straight-line distance alone flatters a cross-town route.
  */
@@ -18,6 +19,16 @@
  * phone GPS fix in a parking lot still triggers it.
  */
 export const ARRIVAL_RADIUS_MILES = 0.08;
+
+/**
+ * The radius the technician's own "I've arrived" button accepts.
+ *
+ * Looser than the automatic fence on purpose: the button is a human saying they
+ * are at the address, and a phone fix on a driveway can read 150 m off. The
+ * customer's "on site" still comes from the tighter fence, or from the phase
+ * once the crew has pressed the button.
+ */
+export const ARRIVAL_BUTTON_RADIUS_MILES = 0.25;
 
 /** The moving ring drawn around the technician on the customer map. */
 export const TECH_RING_RADIUS_MILES = 0.35;

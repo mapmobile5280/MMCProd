@@ -20,7 +20,7 @@ import {
 } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import { staffFetch } from "@/lib/staff-fetch";
-import { useLiveFix } from "@/lib/use-live-fix";
+import { LIVE_FIX_POLL_SECONDS, useLiveFix } from "@/lib/use-live-fix";
 import { slideMarker } from "@/lib/map-slide";
 import { drivenGeometry, routeProgress } from "@/lib/route-plan";
 import {
@@ -218,9 +218,13 @@ export function TechTracking({ bookingId }: { bookingId: string }) {
     );
   }
 
-  // The card shows the arrival time from its own 2-minute poll; only the map ticks.
+  // The card shows the arrival time from its own poll; only the map ticks faster.
   const eta = data.etaMinutes;
   const stale = data.fix?.stale ?? false;
+  // A straight-line fallback is not a road route, so its number is marked as the
+  // rough figure it is instead of posing as a routed ETA.
+  const approximate = data.route?.source === "straight";
+  const cardCadenceMinutes = Math.max(1, Math.round(CARD_POLL_MS / 60_000));
 
   return (
     <>
@@ -248,9 +252,11 @@ export function TechTracking({ bookingId }: { bookingId: string }) {
               <p className="text-sm font-black uppercase tracking-widest text-emerald-300">On site</p>
             ) : eta !== null ? (
               <>
-                <p className="text-2xl font-black leading-none text-primary">{eta} min</p>
+                <p className="text-2xl font-black leading-none text-primary">
+                  {approximate ? `~${eta}` : eta} min
+                </p>
                 <p className="text-[9px] font-bold uppercase tracking-widest text-foreground/45">
-                  away · refreshed every 2 min
+                  away · refreshed every {cardCadenceMinutes} min
                 </p>
               </>
             ) : (
@@ -349,6 +355,13 @@ export function TrackingScreen({
 }) {
   const countdown = useArrivalCountdown(data.arrivalAt);
   const stale = data.fix?.stale ?? false;
+  const approximate = data.route?.source === "straight";
+  const mapCadenceSeconds = LIVE_FIX_POLL_SECONDS;
+  // "~" only on a real count: "~Arriving now" would read as a bug.
+  const countdownLabel =
+    approximate && countdown !== null && countdown > 60
+      ? `~${formatCountdown(countdown)}`
+      : formatCountdown(countdown);
   const [shared, setShared] = useState(false);
   const destination = data.destination;
   const mapsHref =
@@ -416,7 +429,7 @@ export function TrackingScreen({
           <p className="text-2xl font-black uppercase leading-none tracking-tight text-emerald-300">On site</p>
         ) : countdown !== null ? (
           <>
-            <p className="text-[2rem] font-black leading-none text-primary">{formatCountdown(countdown)}</p>
+            <p className="text-[2rem] font-black leading-none text-primary">{countdownLabel}</p>
             <p className="mt-1 text-[10px] font-bold uppercase tracking-widest text-white/45">
               {data.distanceMiles !== null ? `${data.distanceMiles.toFixed(1)} mi away` : "measuring"}
             </p>
@@ -502,7 +515,7 @@ export function TrackingScreen({
           <div className="min-w-0 flex-1 px-2">
             <p className="text-[8px] font-black uppercase tracking-widest text-white/35">Arriving</p>
             <p className="truncate text-[11px] font-black uppercase text-white/85">
-              {data.arrived ? "On site" : countdown !== null ? formatCountdown(countdown) : "—"}
+              {data.arrived ? "On site" : countdown !== null ? countdownLabel : "—"}
             </p>
           </div>
           <div className="min-w-0 flex-1 pl-2">
@@ -546,7 +559,7 @@ export function TrackingScreen({
             <span
               className={`h-1.5 w-1.5 rounded-full ${stale ? "bg-amber-400" : "animate-pulse bg-emerald-400"}`}
             />
-            {stale ? "Last known position" : "Live"} · {formatFixAge(data.fix?.updatedAt)} · refreshes every 4s
+            {stale ? "Last known position" : "Live"} · {formatFixAge(data.fix?.updatedAt)} · refreshes every {mapCadenceSeconds}s
           </span>
           <button
             type="button"

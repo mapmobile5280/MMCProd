@@ -5,7 +5,7 @@ import { useParams } from "next/navigation";
 import Link from "next/link";
 import { Loader2, MapPin } from "lucide-react";
 import { TrackingScreen } from "@/components/customer/TechTracking";
-import { phaseLabel, type TrackingPayload } from "@/lib/tech-tracking";
+import { CARD_POLL_MS, phaseLabel, type TrackingPayload } from "@/lib/tech-tracking";
 
 /**
  * The link a customer receives by text or email.
@@ -37,8 +37,9 @@ export default function PublicTrackPage() {
 
   useEffect(() => {
     void load();
-    // The full payload is refreshed slowly; the map inside runs its own fast loop.
-    const timer = window.setInterval(() => void load(), 30_000);
+    // The full payload is refreshed on the same slow cadence as the signed-in
+    // card; the map inside runs its own fast loop.
+    const timer = window.setInterval(() => void load(), CARD_POLL_MS);
     return () => window.clearInterval(timer);
   }, [load]);
 

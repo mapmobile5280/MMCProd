@@ -3,18 +3,17 @@ import { requireStaff } from "@/lib/api-auth";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { logAudit } from "@/lib/audit-logger";
 
-// Helper for distance calculation (Haversine)
-function getDistance(lat1: number, lon1: number, lat2: number, lon2: number) {
-  const R = 3958.8; // Radius of the Earth in miles
-  const dLat = (lat2 - lat1) * (Math.PI / 180);
-  const dLon = (lon2 - lon1) * (Math.PI / 180);
-  const a = 
-    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-    Math.cos(lat1 * (Math.PI / 180)) * Math.cos(lat2 * (Math.PI / 180)) * 
-    Math.sin(dLon / 2) * Math.sin(dLon / 2);
-  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-  return R * c;
-}
+// One distance function for the whole app, so the range check, the error the
+// technician reads and the tracking map all measure the same way.
+import { distanceMiles as getDistance } from "@/lib/tech-tracking";
+import {
+  ACCEPT_GRACE_MINUTES,
+  ACCEPT_RANGE_MILES,
+  ARRIVAL_BUFFER_MINUTES,
+  COMPLETION_WINDOW_MINUTES,
+  DEFAULT_JOB_HOURS,
+  JOB_LOCKOUT_MINUTES,
+} from "@/lib/dispatch-policy";
 
 export async function POST(req: Request) {
   const auth = await requireStaff(req);
@@ -65,15 +64,15 @@ export async function POST(req: Request) {
       return NextResponse.json({ 
         error: "Technician Locked", 
         locked: true,
-        message: "You are currently in a 20-minute lockout for this specific job."
+        message: `You are currently in a ${JOB_LOCKOUT_MINUTES}-minute lockout for this specific job.`
       }, { status: 403 });
     }
 
-    // 2.2. Geolocation Check (15 miles)
+    // 2.2. Geolocation Check
     if (techLat && techLon && booking.latitude && booking.longitude) {
       const distance = getDistance(techLat, techLon, booking.latitude, booking.longitude);
-      if (distance > 15) {
-        return NextResponse.json({ error: `Out of range (${distance.toFixed(1)} miles). Must be within 15 miles.` }, { status: 403 });
+      if (distance > ACCEPT_RANGE_MILES) {
+        return NextResponse.json({ error: `Out of range (${distance.toFixed(1)} miles). Must be within ${ACCEPT_RANGE_MILES} miles.` }, { status: 403 });
       }
     }
 
@@ -107,10 +106,10 @@ export async function POST(req: Request) {
       }
     }
 
-    const bufferLimit = new Date(now.getTime() + 30 * 60000);
+    const bufferLimit = new Date(now.getTime() + ARRIVAL_BUFFER_MINUTES * 60000);
     if (arrivalTime < bufferLimit) {
       return NextResponse.json({ 
-        error: "Arrival buffer violation. Must opt-in at least 30 minutes before appointment.",
+        error: `Arrival buffer violation. Must opt-in at least ${ARRIVAL_BUFFER_MINUTES} minutes before appointment.`,
         details: {
           arrivalTime: arrivalTime.toISOString(),
           now: now.toISOString(),
@@ -122,7 +121,7 @@ export async function POST(req: Request) {
 
     // 2.4. Current Status Logic
     if (techProfile.tech_status === 'deployed') {
-      // Must be within 30 mins of expected completion of current job
+      // Must be within the completion window of the current job
       // `.single()` throws when the technician has no job in progress, which is
       // the normal case; `maybeSingle` keeps the branch meaningful.
       const { data: currentJobs } = await supabaseAdmin
@@ -134,17 +133,19 @@ export async function POST(req: Request) {
 
       if (currentJobs) {
         // Simple logic: if in_progress, check if they've been working long enough or estimate completion
-        // For this spec, we'll assume they must be within 30 mins of their "expected" completion.
-        // We'll use a 2-hour window as default if no data exists.
+        // They must be within the completion window of their expected finish;
+        // without a recorded duration, the policy default is used.
         // `bookings` has no assigned_at column; the claim time is in metadata.
         const startTime = new Date(
           currentJobs.start_time || currentJobs.metadata?.accepted_at || currentJobs.created_at
         );
-        const expectedCompletion = new Date(startTime.getTime() + 2 * 60 * 60000); // 2h default
-        const thirtyMinsBeforeCompletion = new Date(expectedCompletion.getTime() - 30 * 60000);
+        const expectedCompletion = new Date(startTime.getTime() + DEFAULT_JOB_HOURS * 60 * 60000);
+        const windowBeforeCompletion = new Date(
+          expectedCompletion.getTime() - COMPLETION_WINDOW_MINUTES * 60000
+        );
         
-        if (now < thirtyMinsBeforeCompletion) {
-          return NextResponse.json({ error: "Currently deployed. You must be within 30 minutes of completion to opt-in." }, { status: 403 });
+        if (now < windowBeforeCompletion) {
+          return NextResponse.json({ error: `Currently deployed. You must be within ${COMPLETION_WINDOW_MINUTES} minutes of completion to opt-in.` }, { status: 403 });
         }
       }
     }
@@ -166,7 +167,7 @@ export async function POST(req: Request) {
       },
     };
 
-    // Trigger 15-minute grace period if tech is deployed
+    // Trigger the grace period if the technician is deployed
     if (techProfile.tech_status === 'deployed') {
       updateData.opt_in_at = now.toISOString();
     }
@@ -216,7 +217,7 @@ export async function POST(req: Request) {
       // Accepting is a claim, not a departure: the drive starts on the job's
       // own day through /en-route, so this message must not announce one.
       message: updateData.opt_in_at
-        ? "Job accepted. Finish the current installation within 15 minutes."
+        ? `Job accepted. Finish the current installation within ${ACCEPT_GRACE_MINUTES} minutes.`
         : "Job accepted. You can head out on the job's date.",
     });
   } catch (error: any) {

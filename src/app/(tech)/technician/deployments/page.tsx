@@ -7,7 +7,7 @@ import {
   storeTechSession,
 } from "@/lib/tech-session-client";
 import { useTechLocationBeacon } from "@/lib/use-tech-location-beacon";
-import { ARRIVAL_RADIUS_MILES } from "@/lib/tech-tracking";
+import { ARRIVAL_BUTTON_RADIUS_MILES, ARRIVAL_RADIUS_MILES, distanceMiles } from "@/lib/tech-tracking";
 import { TechLiveMapModal } from "@/components/technician/TechLiveMapModal";
 import { NewJobDialog } from "@/components/technician/NewJobDialog";
 import { canGoEnRoute } from "@/lib/job-window";
@@ -165,22 +165,6 @@ export default function DeploymentsHub() {
     ? `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(activeAddress)}`
     : "https://www.google.com/maps";
 
-  const distanceMiles = (
-    lat1: number,
-    lon1: number,
-    lat2: number,
-    lon2: number
-  ) => {
-    const radius = 3958.8;
-    const dLat = ((lat2 - lat1) * Math.PI) / 180;
-    const dLon = ((lon2 - lon1) * Math.PI) / 180;
-    const a =
-      Math.sin(dLat / 2) ** 2 +
-      Math.cos((lat1 * Math.PI) / 180) *
-        Math.cos((lat2 * Math.PI) / 180) *
-        Math.sin(dLon / 2) ** 2;
-    return radius * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-  };
 
   // Auth Initialization
   useEffect(() => {
@@ -1285,7 +1269,7 @@ export default function DeploymentsHub() {
                                 <p className="text-[9px] font-black uppercase tracking-widest text-amber-500">Geofence armed</p>
                                 <p className="text-[11px] font-bold text-white/60">
                                   {arrivalDistance !== null
-                                    ? `${arrivalDistance.toFixed(2)} miles from the customer. Arrival unlocks inside 0.25 miles.`
+                                    ? `${arrivalDistance.toFixed(2)} miles from the customer. Arrival unlocks inside ${ARRIVAL_BUTTON_RADIUS_MILES} miles.`
                                     : 'Sharing your location while you drive to the customer.'}
                                 </p>
                                 {givenRoute ? (
