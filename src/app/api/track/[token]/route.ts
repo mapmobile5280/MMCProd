@@ -151,7 +151,12 @@ export async function GET(
       /[^\d+]/g,
       ""
     ) || null;
-    const arrived = Boolean(phase && ["arrived", "in_progress", "completed"].includes(phase));
+    // Arrival is a geofence as well as a phase, exactly as on the signed-in
+    // view: a technician parked at the address should not still read "on the
+    // way" just because nobody pressed the arrive button.
+    const arrived =
+      Boolean(phase && ["arrived", "in_progress", "completed"].includes(phase)) ||
+      (miles !== null && miles <= ARRIVAL_RADIUS_MILES);
 
     const payload: TrackingPayload = {
       bookingId: booking.id,
