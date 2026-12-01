@@ -87,7 +87,7 @@ export async function GET(
     const { data: booking, error } = await supabase
       .from("bookings")
       .select(
-        "id, user_id, status, payment_status, paid_amount, total_amount, metadata, assigned_tech_id, latitude, longitude, booking_date, scheduled_time, address_id, vehicle_id, vehicle_year, vehicle_make, vehicle_model"
+        "id, user_id, status, payment_status, paid_amount, total_amount, metadata, assigned_tech_id, latitude, longitude, booking_date, scheduled_time, address_id, vehicle_id, vehicle_year, vehicle_make, vehicle_model, install_type"
       )
       .eq("id", bookingId)
       .maybeSingle();
@@ -252,6 +252,10 @@ export async function GET(
       },
       destination,
       vehicle,
+      job: {
+        number: String(booking.id).slice(0, 8).toUpperCase(),
+        service: booking.install_type ? String(booking.install_type) : null,
+      },
       tech,
       fix,
       distanceMiles: routed?.distanceMiles ?? miles,

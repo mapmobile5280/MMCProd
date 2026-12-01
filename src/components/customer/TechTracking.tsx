@@ -6,6 +6,7 @@ import mapboxgl from "mapbox-gl";
 import "mapbox-gl/dist/mapbox-gl.css";
 import {
   Car,
+  ChevronDown,
   Loader2,
   MapPin,
   MessageSquare,
@@ -14,6 +15,7 @@ import {
   Phone,
   Plus,
   RefreshCw,
+  Share2,
   X,
 } from "lucide-react";
 import { supabase } from "@/lib/supabase";
@@ -34,6 +36,43 @@ import {
 } from "@/lib/tech-tracking";
 
 const MAPBOX_TOKEN = process.env.NEXT_PUBLIC_MAPBOX_ACCESS_TOKEN || "";
+
+/** Satisfies the library's required-token check for a non-Mapbox raster style. */
+const PLACEHOLDER_TOKEN = "pk.no-mapbox-token";
+
+/**
+ * Raster basemap used when no Mapbox key is configured, crushed toward dark so
+ * the brand route and the vehicle stay the brightest things on the map and the
+ * screen still reads like the branded style rather than a "map not configured"
+ * dead end.
+ */
+function fallbackStyle(): mapboxgl.StyleSpecification {
+  return {
+    version: 8,
+    sources: {
+      basemap: {
+        type: "raster",
+        tiles: ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"],
+        tileSize: 256,
+        maxzoom: 19,
+        attribution: "© OpenStreetMap contributors",
+      },
+    },
+    layers: [
+      {
+        id: "basemap",
+        type: "raster",
+        source: "basemap",
+        paint: {
+          "raster-saturation": -0.7,
+          "raster-brightness-min": 0.04,
+          "raster-brightness-max": 0.42,
+          "raster-contrast": 0.2,
+        },
+      },
+    ],
+  };
+}
 
 /** The brand colour comes from the theme token, so the map matches the site. */
 function brandColor() {
@@ -309,31 +348,52 @@ export function TrackingScreen({
 }) {
   const countdown = useArrivalCountdown(data.arrivalAt);
   const stale = data.fix?.stale ?? false;
+  const [shared, setShared] = useState(false);
+  const destination = data.destination;
+  const mapsHref =
+    destination.latitude !== null && destination.longitude !== null
+      ? `https://www.google.com/maps/dir/?api=1&destination=${destination.latitude},${destination.longitude}`
+      : "https://www.google.com/maps";
+
+  const share = async () => {
+    try {
+      await navigator.clipboard.writeText(window.location.href);
+      setShared(true);
+      window.setTimeout(() => setShared(false), 2500);
+    } catch {
+      /* clipboard blocked: the address bar still holds the link */
+    }
+  };
 
   return (
     <div className="fixed inset-0 z-[9999] overflow-hidden bg-[#050d12] text-white">
       <LiveTrackMap data={data} livePath={livePath} />
 
       {/* Scrims keep the map readable under the floating cards. */}
-      <div className="pointer-events-none absolute inset-x-0 top-0 h-56 bg-gradient-to-b from-black/85 via-black/45 to-transparent" />
-      <div className="pointer-events-none absolute inset-x-0 bottom-0 h-64 bg-gradient-to-t from-black/90 to-transparent" />
+      <div className="pointer-events-none absolute inset-x-0 top-0 h-64 bg-gradient-to-b from-black/90 via-black/50 to-transparent" />
+      <div className="pointer-events-none absolute inset-x-0 bottom-0 h-72 bg-gradient-to-t from-black/95 to-transparent" />
 
-      {/* Destination card */}
+      {/* Destination bar */}
       <div className="absolute inset-x-3 top-3 flex items-start gap-2">
-        <div className="min-w-0 flex-1 rounded-3xl border border-white/10 bg-black/70 px-4 py-3 backdrop-blur-md">
-          <p className="flex items-center gap-1.5 text-[9px] font-black uppercase tracking-widest text-white/45">
-            <MapPin className="h-3 w-3 text-primary" />
-            Installing at
-          </p>
-          <p className="mt-1 truncate text-sm font-black uppercase tracking-tight">
-            {data.destination.label || "Your address"}
-          </p>
-          {data.appointment?.window && (
-            <p className="mt-0.5 text-[10px] font-bold uppercase tracking-widest text-white/40">
-              Appointment {data.appointment.window}
-            </p>
-          )}
-        </div>
+        <a
+          href={mapsHref}
+          target="_blank"
+          rel="noreferrer"
+          className="flex min-w-0 flex-1 items-center gap-3 rounded-3xl border border-white/10 bg-black/70 px-4 py-3 backdrop-blur-md transition-colors hover:border-primary/40"
+        >
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary/15 text-primary">
+            <MapPin className="h-4 w-4" />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block text-[9px] font-black uppercase tracking-widest text-white/45">
+              Installing at
+            </span>
+            <span className="mt-0.5 block truncate text-sm font-black uppercase tracking-tight">
+              {destination.label || "Your address"}
+            </span>
+          </span>
+          <ChevronDown className="h-4 w-4 shrink-0 text-white/35" />
+        </a>
         {!standalone && (
           <button
             type="button"
@@ -347,48 +407,49 @@ export function TrackingScreen({
       </div>
 
       {/* Arrival card */}
-      <div className="absolute right-3 top-24 rounded-3xl border border-white/10 bg-black/70 px-4 py-3 text-right backdrop-blur-md">
+      <div className="absolute right-3 top-[6.75rem] rounded-3xl border border-white/10 bg-black/70 px-4 py-3 text-right backdrop-blur-md">
         <p className="text-[9px] font-black uppercase tracking-widest text-white/45">
           {data.arrived ? "Status" : "Arriving in"}
         </p>
         {data.arrived ? (
-          <p className="text-xl font-black uppercase tracking-tight text-emerald-300">On site</p>
+          <p className="text-2xl font-black uppercase leading-none tracking-tight text-emerald-300">On site</p>
         ) : countdown !== null ? (
           <>
-            <p className="text-3xl font-black leading-none text-primary">{formatCountdown(countdown)}</p>
-            <p className="mt-0.5 text-[10px] font-bold uppercase tracking-widest text-white/45">
-              {data.distanceMiles?.toFixed(1) ?? "—"} mi away
+            <p className="text-[2rem] font-black leading-none text-primary">{formatCountdown(countdown)}</p>
+            <p className="mt-1 text-[10px] font-bold uppercase tracking-widest text-white/45">
+              {data.distanceMiles !== null ? `${data.distanceMiles.toFixed(1)} mi away` : "measuring"}
             </p>
           </>
         ) : (
-          <p className="text-xl font-black uppercase tracking-tight text-white/60">Locating</p>
+          <p className="text-xl font-black uppercase leading-none tracking-tight text-white/60">Locating</p>
         )}
       </div>
 
       {/* Status bubble */}
-      <div className="absolute bottom-[calc(15rem+env(safe-area-inset-bottom))] left-3 flex items-center gap-2 rounded-2xl border border-white/10 bg-black/75 px-3 py-2 backdrop-blur-md">
-        <Car className="h-4 w-4 text-primary" />
-        <p className="text-[11px] font-bold leading-tight text-white/80">
+      <div className="absolute bottom-[calc(56dvh+1rem)] left-3 flex items-center gap-2.5 rounded-2xl border border-white/10 bg-black/75 px-3 py-2 backdrop-blur-md">
+        <Car className="h-4 w-4 shrink-0 text-primary" />
+        <p className="max-w-[9rem] text-[11px] font-bold leading-snug text-white/80">
           {data.arrived ? "Your technician is on site" : label}
         </p>
       </div>
 
       {/* Bottom sheet */}
-      <div className="absolute inset-x-0 bottom-0 max-h-[72dvh] overflow-y-auto rounded-t-[2rem] border-t border-white/10 bg-[#0a141a] pb-[calc(0.75rem+env(safe-area-inset-bottom))] backdrop-blur-xl">
+      <div className="absolute inset-x-0 bottom-0 max-h-[76dvh] overflow-y-auto rounded-t-[2rem] border-t border-white/10 bg-[#0a141a] pb-[calc(0.75rem+env(safe-area-inset-bottom))] backdrop-blur-xl">
         <div className="mx-auto mt-2 h-1 w-10 rounded-full bg-white/20" />
 
-        <div className="flex items-start justify-between gap-3 px-5 pt-3">
+        {/* Who is coming, and how to reach them */}
+        <div className="flex items-center justify-between gap-3 px-5 pt-3">
           <div className="flex min-w-0 items-center gap-3">
-            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-primary/20 text-sm font-black uppercase text-primary">
+            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-primary/20 text-sm font-black uppercase text-primary">
               {data.tech?.initials || <Car className="h-5 w-5" />}
             </div>
             <div className="min-w-0">
               <p className="truncate text-base font-black uppercase leading-tight tracking-tight">
                 {data.tech?.name || "Technician assigned"}
               </p>
-              <p className="text-[10px] font-bold uppercase tracking-widest text-white/45">
-                {data.tech?.mapId ? `Tech ${data.tech.mapId}` : "Mobile install crew"}
-                {data.vehicle?.label ? ` · ${data.vehicle.label}` : ""}
+              <p className="truncate text-[10px] font-bold uppercase tracking-widest text-white/45">
+                {data.vehicle?.label || "Mobile install crew"}
+                {data.vehicle?.type ? ` · ${data.vehicle.type}` : ""}
               </p>
             </div>
           </div>
@@ -407,7 +468,7 @@ export function TrackingScreen({
               <a
                 href={data.contact.sms}
                 className="flex h-11 w-11 items-center justify-center rounded-full border border-white/15 text-white/75 transition-colors hover:border-primary/50 hover:text-primary"
-                aria-label="Text technician"
+                aria-label="Message technician"
               >
                 <MessageSquare className="h-4 w-4" />
               </a>
@@ -415,35 +476,68 @@ export function TrackingScreen({
           </div>
         </div>
 
-        {data.vehicle?.label && (
-          <div className="mx-5 mt-3 flex items-center gap-2 rounded-2xl border border-white/10 bg-white/[0.03] px-3 py-2">
-            <Car className="h-4 w-4 text-primary" />
-            <p className="text-[10px] font-bold uppercase tracking-widest text-white/60">
-              {data.vehicle.label}
-              {data.vehicle.type ? ` · ${data.vehicle.type}` : ""}
+        {/* Vehicle strip */}
+        <div className="mx-5 mt-3 flex items-center gap-3 rounded-2xl border border-white/10 bg-white/[0.03] px-3 py-2.5">
+          <Car className="h-5 w-5 shrink-0 text-primary" />
+          <div className="min-w-0">
+            <p className="truncate text-[11px] font-black uppercase tracking-wide text-white/85">
+              {data.vehicle?.label || "Vehicle on file"}
+            </p>
+            <p className="text-[9px] font-bold uppercase tracking-widest text-white/40">
+              {data.job?.service || "Mobile installation"}
+              {data.vehicle?.type ? ` · ${data.vehicle.type}` : ""}
             </p>
           </div>
-        )}
+        </div>
 
-        <div className="mx-5 mt-3 grid grid-cols-3 gap-2 border-t border-white/10 pt-3">
-          <div>
+        {/* The three numbers a waiting customer checks */}
+        <div className="mx-5 mt-3 flex divide-x divide-white/10 border-y border-white/10 py-2.5">
+          <div className="min-w-0 flex-1 pr-2">
+            <p className="text-[8px] font-black uppercase tracking-widest text-white/35">Appointment</p>
+            <p className="truncate text-[11px] font-black uppercase text-white/85">
+              {data.appointment?.window || "Confirmed"}
+            </p>
+          </div>
+          <div className="min-w-0 flex-1 px-2">
             <p className="text-[8px] font-black uppercase tracking-widest text-white/35">Arriving</p>
-            <p className="text-xs font-black uppercase text-white/85">
+            <p className="truncate text-[11px] font-black uppercase text-white/85">
               {data.arrived ? "On site" : countdown !== null ? formatCountdown(countdown) : "—"}
             </p>
           </div>
-          <div>
+          <div className="min-w-0 flex-1 pl-2">
             <p className="text-[8px] font-black uppercase tracking-widest text-white/35">Distance</p>
-            <p className="text-xs font-black uppercase text-white/85">
+            <p className="truncate text-[11px] font-black uppercase text-white/85">
               {data.distanceMiles !== null ? `${data.distanceMiles.toFixed(1)} mi` : "—"}
             </p>
           </div>
-          <div>
-            <p className="text-[8px] font-black uppercase tracking-widest text-white/35">Vehicle</p>
-            <p className="truncate text-xs font-black uppercase text-white/85">
-              {data.vehicle?.label || "—"}
-            </p>
-          </div>
+        </div>
+
+        {/* Job details */}
+        <div className="mx-5 mt-3 space-y-1 rounded-2xl border border-white/10 bg-white/[0.03] px-3 py-2.5">
+          <p className="text-[8px] font-black uppercase tracking-widest text-white/35">Job details</p>
+          <JobDetail label="Service" value={data.job?.service || "Mobile installation"} />
+          <JobDetail label="Job no." value={data.job?.number ? `#${data.job.number}` : "—"} />
+        </div>
+
+        {/* Actions */}
+        <div className="mx-5 mt-3 grid grid-cols-2 gap-2">
+          <a
+            href={mapsHref}
+            target="_blank"
+            rel="noreferrer"
+            className="flex h-11 items-center justify-center gap-2 rounded-xl border border-white/12 text-[10px] font-black uppercase tracking-widest text-white/75 transition-colors hover:border-primary/50 hover:text-primary"
+          >
+            <Navigation className="h-3.5 w-3.5" />
+            Open in maps
+          </a>
+          <button
+            type="button"
+            onClick={share}
+            className="flex h-11 items-center justify-center gap-2 rounded-xl bg-primary text-[10px] font-black uppercase tracking-widest text-primary-foreground transition-opacity hover:opacity-90"
+          >
+            <Share2 className="h-3.5 w-3.5" />
+            {shared ? "Link copied" : "Share live map"}
+          </button>
         </div>
 
         <div className="mt-3 flex items-center justify-between px-5">
@@ -488,13 +582,18 @@ function LiveTrackMap({ data, livePath }: { data: TrackingResponse; livePath?: s
   const [mapError, setMapError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!MAPBOX_TOKEN || !containerRef.current) return;
-    mapboxgl.accessToken = MAPBOX_TOKEN;
+    if (!containerRef.current) return;
+    // Mapbox GL refuses to construct without a token even for a plain raster
+    // style, so a placeholder is set when the branded tiles are not configured.
+    mapboxgl.accessToken = MAPBOX_TOKEN || PLACEHOLDER_TOKEN;
     const brand = brandColor();
 
     const map = new mapboxgl.Map({
       container: containerRef.current,
-      style: "mapbox://styles/mapbox/dark-v11",
+      // Branded dark tiles when the key is present; otherwise a plain raster
+      // basemap so a customer still sees the car, the route and the address
+      // instead of a dead "map not configured" panel.
+      style: MAPBOX_TOKEN ? "mapbox://styles/mapbox/dark-v11" : fallbackStyle(),
       center: [data.destination.longitude ?? -104.99, data.destination.latitude ?? 39.74],
       zoom: 12.5,
       pitch: 0,
@@ -558,10 +657,24 @@ function LiveTrackMap({ data, livePath }: { data: TrackingResponse; livePath?: s
         paint: { "line-color": brand, "line-width": 3, "line-opacity": 0.95 },
       });
 
+      // The Mapbox badge belongs to Mapbox tiles; on the raster fallback it
+      // would credit the wrong provider and cover our own credit line.
+      if (!MAPBOX_TOKEN) {
+        containerRef.current
+          ?.querySelectorAll(".mapboxgl-ctrl-logo, .mapboxgl-ctrl-attrib")
+          .forEach((node) => node.remove());
+      }
+
       setReady(true);
     });
 
-    map.on("error", () => setMapError("Map tiles could not load"));
+    // A single missing tile is normal (edge of the world, a hiccup); only say
+    // the basemap failed when errors keep coming.
+    let tileErrors = 0;
+    map.on("error", () => {
+      tileErrors += 1;
+      if (tileErrors >= 6) setMapError("Map tiles could not load");
+    });
 
     return () => {
       techMarkerRef.current?.remove();
@@ -667,44 +780,11 @@ function LiveTrackMap({ data, livePath }: { data: TrackingResponse; livePath?: s
     }
   }, [data, ready, liveFix]);
 
-  if (!MAPBOX_TOKEN) {
-    const { destination, fix } = data;
-    const mapsHref =
-      destination.latitude !== null && destination.longitude !== null
-        ? `https://www.google.com/maps/dir/?api=1&destination=${destination.latitude},${destination.longitude}`
-        : "https://www.google.com/maps";
-    return (
-      <div className="flex h-full w-full flex-col items-center justify-center gap-3 bg-[#050d12] p-8 text-center">
-        <MapPin className="h-7 w-7 text-primary" />
-        <p className="text-[11px] font-black uppercase tracking-widest text-white/60">
-          Map tiles are not configured
-        </p>
-        <p className="max-w-xs text-[11px] leading-relaxed text-white/40">
-          {destination.label || "Your address"}
-          {fix
-            ? ` · technician last seen ${formatFixAge(data.fix?.updatedAt)}${
-                data.distanceMiles !== null ? ` · ${data.distanceMiles.toFixed(1)} mi away` : ""
-              }`
-            : " · waiting for the technician's first position"}
-        </p>
-        <a
-          href={mapsHref}
-          target="_blank"
-          rel="noreferrer"
-          className="mt-1 inline-flex h-10 items-center gap-2 rounded-xl bg-primary px-4 text-[10px] font-black uppercase tracking-widest text-primary-foreground"
-        >
-          <Navigation className="h-3.5 w-3.5" />
-          Open in Maps
-        </a>
-      </div>
-    );
-  }
-
   return (
     <div className="absolute inset-0">
       <div ref={containerRef} className="h-full w-full" />
 
-      <div className="absolute right-3 bottom-[calc(16rem+env(safe-area-inset-bottom))] flex flex-col gap-2">
+      <div className="absolute right-3 top-[15.5rem] flex flex-col gap-2">
         <MapControl
           label="Recenter"
           onClick={() => {
@@ -737,15 +817,25 @@ function LiveTrackMap({ data, livePath }: { data: TrackingResponse; livePath?: s
         </MapControl>
       </div>
 
-      <div className="pointer-events-none absolute left-3 bottom-[calc(16rem+env(safe-area-inset-bottom))] rounded-xl border border-white/10 bg-black/70 px-2.5 py-1.5 text-[8px] font-black uppercase tracking-widest text-white/50 backdrop-blur">
+      <div className="pointer-events-none absolute left-3 bottom-[calc(56dvh+4.25rem)] rounded-xl border border-white/10 bg-black/70 px-2.5 py-1.5 text-[8px] font-black uppercase tracking-widest text-white/50 backdrop-blur">
         2D · arrival zone {ARRIVAL_RADIUS_MILES} mi
+        {MAPBOX_TOKEN ? "" : " · © OpenStreetMap"}
       </div>
 
       {mapError && (
-        <p className="absolute bottom-[calc(16rem+env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 rounded-lg bg-background/80 px-2 py-1 text-[9px] font-bold uppercase tracking-widest text-amber-300">
+        <p className="absolute bottom-[calc(56dvh+1rem)] left-1/2 -translate-x-1/2 rounded-lg bg-background/80 px-2 py-1 text-[9px] font-bold uppercase tracking-widest text-amber-300">
           {mapError}
         </p>
       )}
+    </div>
+  );
+}
+
+function JobDetail({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="flex items-baseline justify-between gap-3">
+      <span className="text-[10px] font-bold uppercase tracking-widest text-white/40">{label}</span>
+      <span className="truncate text-[11px] font-black uppercase text-white/85">{value}</span>
     </div>
   );
 }
@@ -764,7 +854,7 @@ function MapControl({
       type="button"
       onClick={onClick}
       aria-label={label}
-      className="flex h-10 w-10 items-center justify-center rounded-full border border-white/10 bg-black/70 text-foreground/70 backdrop-blur-md transition-colors hover:border-primary/50 hover:text-primary"
+      className="flex h-10 w-10 items-center justify-center rounded-full border border-white/10 bg-black/70 text-white/75 backdrop-blur-md transition-colors hover:border-primary/50 hover:text-primary"
     >
       {children}
     </button>

@@ -45,7 +45,7 @@ export async function GET(
     const { data: booking } = await supabase
       .from("bookings")
       .select(
-        "id, status, metadata, assigned_tech_id, latitude, longitude, booking_date, scheduled_time, address_id, vehicle_id, vehicle_year, vehicle_make, vehicle_model, updated_at"
+        "id, status, metadata, assigned_tech_id, latitude, longitude, booking_date, scheduled_time, address_id, vehicle_id, vehicle_year, vehicle_make, vehicle_model, install_type, tech_contact_phone, updated_at"
       )
       .eq("id", match.id)
       .maybeSingle();
@@ -145,6 +145,12 @@ export async function GET(
 
     const metadata = booking.metadata || {};
     const phase: string | null = metadata.job_phase || null;
+    // The tech's own number when the profile has one, otherwise the callback
+    // number recorded on the job at booking time.
+    const contactPhone = String(tech?.phone || booking.tech_contact_phone || metadata.tech_phone || "").replace(
+      /[^\d+]/g,
+      ""
+    ) || null;
     const arrived = Boolean(phase && ["arrived", "in_progress", "completed"].includes(phase));
 
     const payload: TrackingPayload = {
@@ -159,6 +165,10 @@ export async function GET(
       },
       destination,
       vehicle: vehicleLabel ? { label: vehicleLabel, type: vehicleRow?.type ?? null } : null,
+      job: {
+        number: String(booking.id).slice(0, 8).toUpperCase(),
+        service: booking.install_type ? String(booking.install_type) : null,
+      },
       tech,
       fix,
       distanceMiles: routed?.distanceMiles ?? miles,
@@ -178,9 +188,11 @@ export async function GET(
           ? null
           : { geometry: null, durationSeconds: null, distanceMiles: miles, source: "straight" as const },
       arrived,
+      // tel:/sms: — a bare number is a relative URL, so the buttons would look
+      // right and do nothing on the one page a customer actually taps them.
       contact: {
-        call: tech?.phone ? String(tech.phone).replace(/[^\d+]/g, "") : null,
-        sms: tech?.phone ? String(tech.phone).replace(/[^\d+]/g, "") : null,
+        call: contactPhone ? `tel:${contactPhone}` : null,
+        sms: contactPhone ? `sms:${contactPhone}` : null,
       },
       // Only the milestones a customer should see; the audit trail stays internal.
       events: [

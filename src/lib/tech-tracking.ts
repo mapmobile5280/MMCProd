@@ -183,6 +183,8 @@ export type TrackingPayload = {
   destination: { latitude: number | null; longitude: number | null; label: string | null };
   /** The customer's vehicle, so the sheet can say what is being worked on. */
   vehicle: { label: string | null; type: string | null } | null;
+  /** What the crew is coming to do, and the reference the customer quotes. */
+  job: { number: string | null; service: string | null };
   tech: TrackingTech | null;
   fix: TrackingFix | null;
   /** Straight-line miles from the tech to the customer, when both points exist. */
