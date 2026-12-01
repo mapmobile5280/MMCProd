@@ -21,6 +21,7 @@ import {
   TicketPercent,
   Menu,
   X,
+  Globe,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -39,6 +40,7 @@ const navigation = [
     { name: 'Promo Codes', href: '/admin/promos', icon: TicketPercent },
     { name: 'Messages', href: '/admin/messages', icon: MessageSquare },
     { name: 'Reviews', href: '/admin/reviews', icon: Star },
+    { name: 'Site', href: '/admin/site', icon: Globe },
   ];
 
 /**

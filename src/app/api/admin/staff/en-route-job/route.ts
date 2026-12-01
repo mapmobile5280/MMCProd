@@ -3,6 +3,7 @@ import { requireStaff } from "@/lib/api-auth";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { logAudit } from "@/lib/audit-logger";
 import { canGoEnRoute } from "@/lib/job-window";
+import { planRoute } from "@/lib/tech-routing";
 
 /**
  * "On my way" — the moment a claimed job becomes an active drive.
@@ -33,7 +34,7 @@ export async function POST(req: Request) {
 
     const { data: booking, error: fetchError } = await supabaseAdmin
       .from("bookings")
-      .select("id, assigned_tech_id, status, booking_date, scheduled_time, metadata")
+      .select("id, assigned_tech_id, status, booking_date, scheduled_time, latitude, longitude, metadata")
       .eq("id", bookingId)
       .single();
 
@@ -80,6 +81,29 @@ export async function POST(req: Request) {
 
     const now = new Date().toISOString();
 
+    // Hand the technician a route the moment they set off, from their own last
+    // GPS fix to the job's coordinates. It is stored on the job so the customer
+    // watches exactly the line the crew was given, and so the ETA can be read
+    // off the same line on both screens. A missing fix or address is not fatal:
+    // the job goes en route and the map falls back to a live route.
+    const { data: fixRow } = await supabaseAdmin
+      .from("tech_locations")
+      .select("latitude, longitude")
+      .eq("tech_id", actor)
+      .maybeSingle();
+
+    const fromLat = fixRow ? Number(fixRow.latitude) : NaN;
+    const fromLon = fixRow ? Number(fixRow.longitude) : NaN;
+    const toLat = booking.latitude === null ? NaN : Number(booking.latitude);
+    const toLon = booking.longitude === null ? NaN : Number(booking.longitude);
+
+    const routePlan =
+      [fromLat, fromLon, toLat, toLon].every((value) => Number.isFinite(value)) &&
+      Math.abs(fromLat) <= 90 &&
+      Math.abs(fromLon) <= 180
+        ? await planRoute(fromLat, fromLon, toLat, toLon)
+        : null;
+
     const { data: updated, error: updateError } = await supabaseAdmin
       .from("bookings")
       .update({
@@ -87,6 +111,8 @@ export async function POST(req: Request) {
           ...(booking.metadata || {}),
           job_phase: "en_route",
           en_route_at: now,
+          route_plan: routePlan,
+          route_planned_at: routePlan?.plannedAt ?? null,
         },
       })
       .eq("id", bookingId)
@@ -112,7 +138,7 @@ export async function POST(req: Request) {
       },
     });
 
-    return NextResponse.json({ success: true, booking: updated });
+    return NextResponse.json({ success: true, booking: updated, routePlan });
   } catch (error: any) {
     console.error("En route error:", error);
     return NextResponse.json({ error: error?.message || "Could not start the route" }, { status: 500 });

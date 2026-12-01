@@ -20,10 +20,10 @@ import { randomBytes } from "node:crypto";
 
 const dryRun = process.argv.includes("--dry-run");
 const token = process.env.VERCEL_TOKEN || process.env.vercel_token;
-const projectId = process.env.VERCEL_PROJECT_ID || "prj_p8Xv4HOhMGd5wLCa97B4vQqYIp8H";
+const projectId = process.env.VERCEL_PROJECT_ID || "prj_DmlkAuSH7g1AGiljksAb2ggZLqpQ";
 const teamId = process.env.VERCEL_TEAM_ID || "team_nNB3J0a1q5ZvMZ69VytFXyw2";
 // The project's production domain; override with SITE_URL when it changes.
-const siteUrl = process.env.SITE_URL || "https://mapmobileco.vercel.app";
+const siteUrl = process.env.SITE_URL || "https://map-mobile-site-tstsalazar92-5102.vercel.app";
 
 if (!token && !dryRun) {
   console.error("VERCEL_TOKEN is not set in the environment.");

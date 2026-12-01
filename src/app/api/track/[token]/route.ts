@@ -9,6 +9,7 @@ import {
   type TrackingPayload,
 } from "@/lib/tech-tracking";
 import { routeToAddress } from "@/lib/tech-routing";
+import { readRoutePlan, routeProgress } from "@/lib/route-plan";
 import { bookingByTrackingToken } from "@/lib/tracking-token";
 
 const supabase = createClient(
@@ -135,16 +136,37 @@ export async function GET(
       label: address ? [address.street, address.city, address.state].filter(Boolean).join(", ") : null,
     };
 
-    const hasBoth = fix && destination.latitude !== null && destination.longitude !== null;
+    const metadata = booking.metadata || {};
+    const phase: string | null = metadata.job_phase || null;
+
+    const hasBoth = fix !== null && destination.latitude !== null && destination.longitude !== null;
     const miles = hasBoth
       ? Math.round(distanceMiles(fix!.latitude, fix!.longitude, destination.latitude!, destination.longitude!) * 100) / 100
       : null;
-    const routed = hasBoth
-      ? await routeToAddress(fix!.latitude, fix!.longitude, destination.latitude!, destination.longitude!)
-      : null;
+    // The route the technician was handed when they set off wins: the customer
+    // must watch the line dispatch gave, not a line redrawn from the car. A
+    // live route is only the fallback for a job with no plan on file.
+    const plan = readRoutePlan(metadata.route_plan);
+    const routed = plan
+      ? {
+          durationSeconds: plan.durationSeconds,
+          distanceMiles: plan.distanceMiles,
+          geometry: plan.geometry,
+          source: plan.source as "mapbox" | "osrm" | "straight",
+        }
+      : hasBoth
+        ? await routeToAddress(fix!.latitude, fix!.longitude, destination.latitude!, destination.longitude!)
+        : null;
 
-    const metadata = booking.metadata || {};
-    const phase: string | null = metadata.job_phase || null;
+    const progress = routeProgress(routed?.geometry ?? null, fix);
+    // With a frozen plan the remaining time shrinks with the distance covered,
+    // so the ETA counts down along the route instead of restarting every poll.
+    const remainingSeconds =
+      plan && progress && plan.durationSeconds > 0
+        ? Math.max(30, Math.round(plan.durationSeconds * (1 - progress.fraction)))
+        : routed?.durationSeconds ?? null;
+    const remainingMiles =
+      plan && progress ? progress.milesRemaining : routed?.distanceMiles ?? miles;
     // The tech's own number when the profile has one, otherwise the callback
     // number recorded on the job at booking time.
     const contactPhone = String(tech?.phone || booking.tech_contact_phone || metadata.tech_phone || "").replace(
@@ -176,22 +198,25 @@ export async function GET(
       },
       tech,
       fix,
-      distanceMiles: routed?.distanceMiles ?? miles,
-      etaMinutes: routed
-        ? Math.max(1, Math.ceil(routed.durationSeconds / 60))
-        : miles === null
-          ? null
-          : etaMinutes(miles),
-      arrivalAt: routed
-        ? new Date(Date.now() + routed.durationSeconds * 1000).toISOString()
-        : miles === null
-          ? null
-          : new Date(Date.now() + etaMinutes(miles) * 60_000).toISOString(),
+      distanceMiles: remainingMiles,
+      etaMinutes:
+        remainingSeconds !== null
+          ? Math.max(1, Math.ceil(remainingSeconds / 60))
+          : miles === null
+            ? null
+            : etaMinutes(miles),
+      arrivalAt:
+        remainingSeconds !== null
+          ? new Date(Date.now() + remainingSeconds * 1000).toISOString()
+          : miles === null
+            ? null
+            : new Date(Date.now() + etaMinutes(miles) * 60_000).toISOString(),
       route: routed
-        ? { ...routed, source: "mapbox" as const }
+        ? { ...routed, planned: Boolean(plan) }
         : miles === null
           ? null
           : { geometry: null, durationSeconds: null, distanceMiles: miles, source: "straight" as const },
+      progress,
       arrived,
       // tel:/sms: — a bare number is a relative URL, so the buttons would look
       // right and do nothing on the one page a customer actually taps them.

@@ -143,6 +143,8 @@ export type TechJobPayload = {
   etaMinutes: number | null;
   arrivalAt: string | null;
   route: TrackingPayload["route"];
+  /** How far along the given route the technician is. */
+  progress: TrackingPayload["progress"];
   arrived: boolean;
   canStart: boolean;
   completed: boolean;
@@ -202,7 +204,19 @@ export type TrackingPayload = {
     geometry: [number, number][] | null;
     durationSeconds: number | null;
     distanceMiles: number | null;
-    source: "mapbox" | "straight";
+    source: "mapbox" | "osrm" | "straight";
+    /**
+     * True when this is the route dispatch froze at "on my way", which the crew
+     * was told to drive, rather than a line recalculated from the moving car.
+     */
+    planned?: boolean;
+  } | null;
+  /** Where the technician sits along that route, for the driven/remaining split. */
+  progress: {
+    index: number;
+    milesDriven: number;
+    milesRemaining: number;
+    fraction: number;
   } | null;
   arrived: boolean;
   contact: { call: string | null; sms: string | null };

@@ -20,4 +20,4 @@ jobs:
           fi
           curl --fail --show-error --silent \
             -H "Authorization: Bearer $REMINDER_SECRET" \
-            https://mapmobile.freebuff.page/api/cron/appointment-reminders
+            ${{ vars.SITE_URL || 'https://map-mobile-site-tstsalazar92-5102.vercel.app' }}/api/cron/appointment-reminders

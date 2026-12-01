@@ -22,6 +22,7 @@ import { supabase } from "@/lib/supabase";
 import { staffFetch } from "@/lib/staff-fetch";
 import { useLiveFix } from "@/lib/use-live-fix";
 import { slideMarker } from "@/lib/map-slide";
+import { drivenGeometry, routeProgress } from "@/lib/route-plan";
 import {
   ARRIVAL_RADIUS_MILES,
   CARD_POLL_MS,
@@ -657,6 +658,18 @@ function LiveTrackMap({ data, livePath }: { data: TrackingResponse; livePath?: s
         paint: { "line-color": brand, "line-width": 3, "line-opacity": 0.95 },
       });
 
+      // The stretch already driven, drawn dim on top of the plan so the customer
+      // can see progress along the route they were given rather than a line that
+      // is redrawn from the car each time it moves.
+      map.addSource("route-driven", { type: "geojson", data: empty });
+      map.addLayer({
+        id: "route-driven-line",
+        type: "line",
+        source: "route-driven",
+        layout: { "line-cap": "round", "line-join": "round" },
+        paint: { "line-color": "#94a3b8", "line-width": 3, "line-opacity": 0.45 },
+      });
+
       // The Mapbox badge belongs to Mapbox tiles; on the raster fallback it
       // would credit the wrong provider and cover our own credit line.
       if (!MAPBOX_TOKEN) {
@@ -720,15 +733,13 @@ function LiveTrackMap({ data, livePath }: { data: TrackingResponse; livePath?: s
       );
 
       if (hasDest) {
-        // The routed geometry when routing answered, otherwise a straight line
-        // between the tech and the address.
-        // The routed polyline is drawn from where it was calculated. Once the map
-        // follows a live fix, the line runs from the current position so the
-        // marker never floats away from its own route.
-        const routedGeometry = liveFix ? null : data.route?.geometry;
+        // The route dispatch handed the technician is the line on screen: it is
+        // frozen on the job, so it stays put while the car moves along it. Only a
+        // job with no plan on file falls back to a straight line from the car.
+        const planned = data.route?.geometry;
         const coordinates: [number, number][] =
-          routedGeometry && routedGeometry.length > 1
-            ? routedGeometry
+          planned && planned.length > 1
+            ? planned
             : [
                 [fix.longitude, fix.latitude],
                 [destination.longitude!, destination.latitude!],
@@ -738,6 +749,13 @@ function LiveTrackMap({ data, livePath }: { data: TrackingResponse; livePath?: s
           properties: {},
           geometry: { type: "LineString", coordinates },
         });
+
+        const driven = drivenGeometry(planned, routeProgress(planned, fix));
+        (map.getSource("route-driven") as mapboxgl.GeoJSONSource | undefined)?.setData(
+          driven && driven.length > 1
+            ? { type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: driven } }
+            : { type: "FeatureCollection", features: [] }
+        );
       }
 
       if (!techMarkerRef.current) {

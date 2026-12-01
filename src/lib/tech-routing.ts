@@ -1,19 +1,58 @@
 /**
  * Driving route between two points, for the customer map and the technician app.
  *
- * Mapbox Directions with live traffic, when a public token is configured. The
- * straight-line estimate used by the callers is only a fallback: a road route can
- * easily be twice the crow-flies distance, so a caller must label which one it
- * used. A short timeout keeps a slow routing service from stalling a poll.
+ * Two providers, in order of preference:
+ *   1. Mapbox Directions with live traffic, when a public token is configured.
+ *   2. The public OSRM demo server, which needs no key and returns real road
+ *      geometry — without it a deployment with no Mapbox token could only draw a
+ *      straight line, which is not a route anybody can drive.
  *
- * Server-side only: it reads the token and makes an outbound request.
+ * The straight-line estimate used by the callers stays as the last resort: a road
+ * route can easily be twice the crow-flies distance, so a caller must label which
+ * one it used. Short timeouts keep a slow routing service from stalling a poll.
+ *
+ * Server-side only: it makes outbound requests.
  */
+import type { RoutePlan, RouteSource } from "@/lib/route-plan";
+
+type Routed = {
+  durationSeconds: number;
+  distanceMiles: number;
+  geometry: [number, number][] | null;
+  source: RouteSource;
+};
+
+/** A polyline long enough to look right, short enough to store and poll. */
+function thin(coordinates: [number, number][], limit = 240): [number, number][] {
+  if (coordinates.length <= limit) return coordinates;
+  const step = Math.ceil(coordinates.length / limit);
+  const kept = coordinates.filter((_, index) => index % step === 0);
+  const last = coordinates[coordinates.length - 1];
+  const tail = kept[kept.length - 1];
+  if (!tail || tail[0] !== last[0] || tail[1] !== last[1]) kept.push(last);
+  return kept;
+}
+
+async function fetchJson(url: string, timeoutMs: number): Promise<any | null> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetch(url, { signal: controller.signal, cache: "no-store" });
+    if (!response.ok) return null;
+    return await response.json();
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function routeToAddress(
   fromLat: number,
   fromLon: number,
   toLat: number,
   toLon: number
-): Promise<{ durationSeconds: number; distanceMiles: number; geometry: [number, number][] | null } | null> {
+): Promise<Routed | null> {
   const token = process.env.NEXT_PUBLIC_MAPBOX_ACCESS_TOKEN || "";
   if (!token) return null;
 
@@ -22,24 +61,65 @@ export async function routeToAddress(
     `${fromLon},${fromLat};${toLon},${toLat}` +
     `?geometries=geojson&overview=full&access_token=${token}`;
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 3500);
-  try {
-    const response = await fetch(url, { signal: controller.signal, cache: "no-store" });
-    if (!response.ok) return null;
-    const json = (await response.json()) as {
-      routes?: Array<{ duration?: number; distance?: number; geometry?: { coordinates?: [number, number][] } }>;
-    };
-    const route = json.routes?.[0];
-    if (!route?.duration || !route.distance) return null;
-    return {
-      durationSeconds: Math.round(route.duration),
-      distanceMiles: Math.round((route.distance / 1609.34) * 100) / 100,
-      geometry: route.geometry?.coordinates ?? null,
-    };
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timer);
-  }
+  const json = await fetchJson(url, 3500);
+  const route = json?.routes?.[0];
+  if (!route?.duration || !route.distance) return null;
+
+  const coordinates = (route.geometry?.coordinates ?? []) as [number, number][];
+  return {
+    durationSeconds: Math.round(route.duration),
+    distanceMiles: Math.round((route.distance / 1609.34) * 100) / 100,
+    geometry: coordinates.length > 1 ? thin(coordinates) : null,
+    source: "mapbox",
+  };
+}
+
+/** Road route from the public OSRM demo server; no key required. */
+export async function routeViaOsrm(
+  fromLat: number,
+  fromLon: number,
+  toLat: number,
+  toLon: number
+): Promise<Routed | null> {
+  const url =
+    `https://router.project-osrm.org/route/v1/driving/` +
+    `${fromLon},${fromLat};${toLon},${toLat}` +
+    `?overview=full&geometries=geojson&alternatives=false&steps=false`;
+
+  const json = await fetchJson(url, 3500);
+  if (json?.code && json.code !== "Ok") return null;
+  const route = json?.routes?.[0];
+  if (!route?.duration || !route.distance) return null;
+
+  const coordinates = (route.geometry?.coordinates ?? []) as [number, number][];
+  return {
+    durationSeconds: Math.round(route.duration),
+    distanceMiles: Math.round((route.distance / 1609.34) * 100) / 100,
+    geometry: coordinates.length > 1 ? thin(coordinates) : null,
+    source: "osrm",
+  };
+}
+
+/**
+ * The route dispatch hands a technician when they head out. Frozen into the job
+ * so the customer watches the same line the crew was told to follow.
+ */
+export async function planRoute(
+  fromLat: number,
+  fromLon: number,
+  toLat: number,
+  toLon: number
+): Promise<RoutePlan | null> {
+  const routed =
+    (await routeToAddress(fromLat, fromLon, toLat, toLon)) ??
+    (await routeViaOsrm(fromLat, fromLon, toLat, toLon));
+
+  if (!routed?.geometry || routed.geometry.length < 2) return null;
+
+  return {
+    ...routed,
+    geometry: routed.geometry,
+    plannedAt: new Date().toISOString(),
+    from: { latitude: fromLat, longitude: fromLon },
+  };
 }

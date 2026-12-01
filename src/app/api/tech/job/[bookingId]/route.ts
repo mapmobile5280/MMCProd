@@ -11,6 +11,7 @@ import {
   type TechJobPayload,
 } from "@/lib/tech-tracking";
 import { routeToAddress } from "@/lib/tech-routing";
+import { readRoutePlan, routeProgress } from "@/lib/route-plan";
 
 /**
  * The job the technician is driving to, from their own point of view.
@@ -131,10 +132,27 @@ export async function GET(
           ) / 100
         : null;
 
-    const routed =
-      fix && hasDestination
+    // The same frozen plan the customer is watching, so both screens agree on
+    // the line, the distance left and the arrival time.
+    const plan = readRoutePlan(metadata.route_plan);
+    const routed = plan
+      ? {
+          durationSeconds: plan.durationSeconds,
+          distanceMiles: plan.distanceMiles,
+          geometry: plan.geometry,
+          source: plan.source as "mapbox" | "osrm" | "straight",
+        }
+      : fix && hasDestination
         ? await routeToAddress(fix.latitude, fix.longitude, destination.latitude!, destination.longitude!)
         : null;
+
+    const progress = routeProgress(routed?.geometry ?? null, fix);
+    const remainingSeconds =
+      plan && progress && plan.durationSeconds > 0
+        ? Math.max(30, Math.round(plan.durationSeconds * (1 - progress.fraction)))
+        : routed?.durationSeconds ?? null;
+    const remainingMiles =
+      plan && progress ? progress.milesRemaining : routed?.distanceMiles ?? miles;
 
     const arrived =
       phase === "arrived" ||
@@ -164,22 +182,25 @@ export async function GET(
         mapId: techRow?.map_id ?? null,
       },
       fix,
-      distanceMiles: routed?.distanceMiles ?? miles,
-      etaMinutes: routed
-        ? Math.max(1, Math.ceil(routed.durationSeconds / 60))
-        : miles === null
-          ? null
-          : etaMinutes(miles),
-      arrivalAt: routed
-        ? new Date(Date.now() + routed.durationSeconds * 1000).toISOString()
-        : miles === null
-          ? null
-          : new Date(Date.now() + etaMinutes(miles) * 60_000).toISOString(),
+      distanceMiles: remainingMiles,
+      etaMinutes:
+        remainingSeconds !== null
+          ? Math.max(1, Math.ceil(remainingSeconds / 60))
+          : miles === null
+            ? null
+            : etaMinutes(miles),
+      arrivalAt:
+        remainingSeconds !== null
+          ? new Date(Date.now() + remainingSeconds * 1000).toISOString()
+          : miles === null
+            ? null
+            : new Date(Date.now() + etaMinutes(miles) * 60_000).toISOString(),
       route: routed
-        ? { ...routed, source: "mapbox" as const }
+        ? { ...routed, planned: Boolean(plan) }
         : miles === null
           ? null
           : { geometry: null, durationSeconds: null, distanceMiles: miles, source: "straight" as const },
+      progress,
       arrived,
       canStart: phase === "arrived" || isStaff,
       completed: String(booking.status) === "completed" || phase === "completed",

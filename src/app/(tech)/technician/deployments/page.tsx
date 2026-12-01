@@ -11,6 +11,7 @@ import { ARRIVAL_RADIUS_MILES } from "@/lib/tech-tracking";
 import { TechLiveMapModal } from "@/components/technician/TechLiveMapModal";
 import { NewJobDialog } from "@/components/technician/NewJobDialog";
 import { canGoEnRoute } from "@/lib/job-window";
+import { describePlan } from "@/lib/route-plan";
 import { SignaturePad } from "@/components/technician/SignaturePad";
 
 import { useState, useEffect, useRef } from "react";
@@ -114,6 +115,9 @@ export default function DeploymentsHub() {
   const [showLiveMap, setShowLiveMap] = useState(false);
   const [showNewJob, setShowNewJob] = useState(false);
   const [startingRoute, setStartingRoute] = useState(false);
+  // The route dispatch handed over at "on my way": distance and drive time, so
+  // the crew can see what the customer's map is tracking.
+  const [givenRoute, setGivenRoute] = useState<{ distanceMiles: number; durationSeconds: number } | null>(null);
   const knownAvailableIds = useRef<Set<string>>(new Set());
   const initialLoadComplete = useRef(false);
   const arrivalRequest = useRef<string | null>(null);
@@ -459,6 +463,12 @@ export default function DeploymentsHub() {
         return;
       }
       toast.success("On my way — the customer can watch your progress.");
+      if (data?.routePlan?.geometry?.length) {
+        setGivenRoute({
+          distanceMiles: Number(data.routePlan.distanceMiles) || 0,
+          durationSeconds: Number(data.routePlan.durationSeconds) || 0,
+        });
+      }
       fetchDeployments();
     } catch (error: any) {
       toast.error(error?.message || "Could not start the route");
@@ -1278,6 +1288,11 @@ export default function DeploymentsHub() {
                                     ? `${arrivalDistance.toFixed(2)} miles from the customer. Arrival unlocks inside 0.25 miles.`
                                     : 'Sharing your location while you drive to the customer.'}
                                 </p>
+                                {givenRoute ? (
+                                  <p className="text-[9px] font-black uppercase tracking-widest text-white/35">
+                                    Route set · {describePlan(givenRoute)}
+                                  </p>
+                                ) : null}
                               </div>
                             </div>
                             <div className="grid grid-cols-2 gap-3">

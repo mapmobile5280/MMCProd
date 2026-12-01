@@ -11,6 +11,7 @@ import {
   type TrackingPayload,
 } from "@/lib/tech-tracking";
 import { routeToAddress } from "@/lib/tech-routing";
+import { readRoutePlan, routeProgress } from "@/lib/route-plan";
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -203,11 +204,24 @@ export async function GET(
         ) / 100;
     }
 
-    // Route from the current fix. Recomputing on every poll is the point: the
-    // ETA follows the technician as they drive, rather than being fixed when
-    // the job was accepted.
-    let routed: { durationSeconds: number; distanceMiles: number; geometry: [number, number][] | null } | null = null;
-    if (fix && destination.latitude !== null && destination.longitude !== null) {
+    // The route dispatch froze at "on my way" is the one on screen, so the
+    // signed-in customer sees the same line the crew is driving. A job with no
+    // plan on file still gets a live route from the current fix.
+    const plan = readRoutePlan(metadata.route_plan);
+    let routed: {
+      durationSeconds: number;
+      distanceMiles: number;
+      geometry: [number, number][] | null;
+      source: "mapbox" | "osrm" | "straight";
+    } | null = plan
+      ? {
+          durationSeconds: plan.durationSeconds,
+          distanceMiles: plan.distanceMiles,
+          geometry: plan.geometry,
+          source: plan.source,
+        }
+      : null;
+    if (!routed && fix && destination.latitude !== null && destination.longitude !== null) {
       routed = await routeToAddress(
         fix.latitude,
         fix.longitude,
@@ -215,6 +229,15 @@ export async function GET(
         destination.longitude
       );
     }
+
+    const progress = routeProgress(routed?.geometry ?? null, fix);
+    // Along a frozen plan the time left comes off the distance covered, so the
+    // card counts down instead of restarting its estimate on every poll.
+    const remainingSeconds =
+      plan && progress && plan.durationSeconds > 0
+        ? Math.max(30, Math.round(plan.durationSeconds * (1 - progress.fraction)))
+        : routed?.durationSeconds ?? null;
+    const remainingMiles = plan && progress ? progress.milesRemaining : routed?.distanceMiles ?? miles;
 
     const paid = Number(booking.paid_amount || 0);
     const scheduled = Boolean(booking.scheduled_time) && booking.scheduled_time !== "No Installation";
@@ -258,19 +281,22 @@ export async function GET(
       },
       tech,
       fix,
-      distanceMiles: routed?.distanceMiles ?? miles,
-      etaMinutes: routed
-        ? Math.max(1, Math.ceil(routed.durationSeconds / 60))
-        : miles === null
-          ? null
-          : etaMinutes(miles),
-      arrivalAt: routed
-        ? new Date(Date.now() + routed.durationSeconds * 1000).toISOString()
-        : miles === null
-          ? null
-          : new Date(Date.now() + etaMinutes(miles) * 60_000).toISOString(),
+      progress,
+      distanceMiles: remainingMiles,
+      etaMinutes:
+        remainingSeconds !== null
+          ? Math.max(1, Math.ceil(remainingSeconds / 60))
+          : miles === null
+            ? null
+            : etaMinutes(miles),
+      arrivalAt:
+        remainingSeconds !== null
+          ? new Date(Date.now() + remainingSeconds * 1000).toISOString()
+          : miles === null
+            ? null
+            : new Date(Date.now() + etaMinutes(miles) * 60_000).toISOString(),
       route: routed
-        ? { ...routed, source: "mapbox" as const }
+        ? { ...routed, planned: Boolean(plan) }
         : miles === null
           ? null
           : { geometry: null, durationSeconds: null, distanceMiles: miles, source: "straight" as const },
