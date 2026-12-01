@@ -44,6 +44,13 @@ export const FIX_LIVE_SECONDS = 120;
 export const CARD_POLL_MS = 120_000;
 export const MAP_POLL_MS = 15_000;
 
+/**
+ * The public tracking link's payload cadence. Faster than the signed-in card on
+ * purpose: a customer who opened a text-message link is watching this one job,
+ * not a dashboard, so its ETA is refreshed every half minute.
+ */
+export const PUBLIC_TRACK_POLL_MS = 30_000;
+
 /** Urban surface-street average used for the approximate ETA. */
 export const ETA_AVERAGE_MPH = 28;
 export const ETA_BUFFER_MINUTES = 3;

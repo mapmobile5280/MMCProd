@@ -1,0 +1,53 @@
+name: Deploy to Vercel
+
+# A push to main builds and publishes the site.
+#
+# This builds here rather than on Vercel's Git integration, because the project is
+# attached to an older repository: `vercel build` runs with the project's own
+# environment pulled first, so the deployment is identical to what the dashboard
+# would produce, and the site publishes even though this repo is not the linked one.
+#
+# Needs one repository secret: VERCEL_TOKEN (Vercel -> Account Settings -> Tokens).
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# Two pushes in a row must not race for the production alias: run them in order.
+concurrency:
+  group: vercel-production
+  cancel-in-progress: false
+
+env:
+  VERCEL_ORG_ID: team_nNB3J0a1q5ZvMZ69VytFXyw2
+  VERCEL_PROJECT_ID: prj_DmlkAuSH7g1AGiljksAb2ggZLqpQ
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Pull the project environment
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: |
+          if [ -z "$VERCEL_TOKEN" ]; then
+            echo "Add VERCEL_TOKEN under Settings -> Secrets and variables -> Actions."
+            exit 1
+          fi
+          npx --yes vercel@latest pull --yes --environment=production --token="$VERCEL_TOKEN"
+
+      - name: Build for production
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: npx --yes vercel@latest build --prod --token="$VERCEL_TOKEN"
+
+      - name: Publish
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: npx --yes vercel@latest deploy --prebuilt --prod --token="$VERCEL_TOKEN"

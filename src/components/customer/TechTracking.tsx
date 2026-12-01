@@ -20,7 +20,7 @@ import {
 } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import { staffFetch } from "@/lib/staff-fetch";
-import { LIVE_FIX_POLL_SECONDS, useLiveFix } from "@/lib/use-live-fix";
+import { LIVE_FIX_POLL_MS, useLiveFix } from "@/lib/use-live-fix";
 import { slideMarker } from "@/lib/map-slide";
 import { drivenGeometry, routeProgress } from "@/lib/route-plan";
 import {
@@ -356,7 +356,7 @@ export function TrackingScreen({
   const countdown = useArrivalCountdown(data.arrivalAt);
   const stale = data.fix?.stale ?? false;
   const approximate = data.route?.source === "straight";
-  const mapCadenceSeconds = LIVE_FIX_POLL_SECONDS;
+  const mapCadenceSeconds = Math.max(1, Math.round(LIVE_FIX_POLL_MS / 1_000));
   // "~" only on a real count: "~Arriving now" would read as a bug.
   const countdownLabel =
     approximate && countdown !== null && countdown > 60

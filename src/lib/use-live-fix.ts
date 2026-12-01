@@ -14,9 +14,6 @@ export type LiveFix = TrackingPayload["fix"];
  */
 export const LIVE_FIX_POLL_MS = 4_000;
 
-/** The same cadence as a sentence, so screens describe the loop they actually run. */
-export const LIVE_FIX_POLL_SECONDS = Math.round(LIVE_FIX_POLL_MS / 1_000);
-
 /**
  * Polls only the technician's position, every LIVE_FIX_POLL_MS.
  *

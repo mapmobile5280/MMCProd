@@ -12,6 +12,9 @@ import { TechLiveMapModal } from "@/components/technician/TechLiveMapModal";
 import { NewJobDialog } from "@/components/technician/NewJobDialog";
 import { canGoEnRoute } from "@/lib/job-window";
 import { describePlan } from "@/lib/route-plan";
+
+/** Minimum gap between automatic arrival attempts while the geofence watches. */
+const AUTO_ARRIVE_RETRY_MS = 15_000;
 import { SignaturePad } from "@/components/technician/SignaturePad";
 
 import { useState, useEffect, useRef } from "react";
@@ -546,7 +549,7 @@ export default function DeploymentsHub() {
         );
         setArrivalDistance(distance);
 
-        if (distance <= ARRIVAL_RADIUS_MILES && Date.now() - lastArrivalAttempt.current > 15000) {
+        if (distance <= ARRIVAL_RADIUS_MILES && Date.now() - lastArrivalAttempt.current > AUTO_ARRIVE_RETRY_MS) {
           lastArrivalAttempt.current = Date.now();
           arriveJob(activeJob.id, { latitude: lat, longitude: lon }, true);
         }

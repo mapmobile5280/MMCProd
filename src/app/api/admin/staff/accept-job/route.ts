@@ -6,14 +6,14 @@ import { logAudit } from "@/lib/audit-logger";
 // One distance function for the whole app, so the range check, the error the
 // technician reads and the tracking map all measure the same way.
 import { distanceMiles as getDistance } from "@/lib/tech-tracking";
-import {
-  ACCEPT_GRACE_MINUTES,
-  ACCEPT_RANGE_MILES,
-  ARRIVAL_BUFFER_MINUTES,
-  COMPLETION_WINDOW_MINUTES,
-  DEFAULT_JOB_HOURS,
-  JOB_LOCKOUT_MINUTES,
-} from "@/lib/dispatch-policy";
+// What decides whether a technician may claim a job, in one block, so the check
+// and the sentence they read can never disagree.
+const ACCEPT_RANGE_MILES = 15; // how far from the customer a claim may be made
+const ARRIVAL_BUFFER_MINUTES = 30; // how early an appointment may be claimed
+const COMPLETION_WINDOW_MINUTES = 30; // how close to finishing the current job
+const DEFAULT_JOB_HOURS = 2; // assumed length when no duration is recorded
+const ACCEPT_GRACE_MINUTES = 15; // grace after claiming while already deployed
+const JOB_LOCKOUT_MINUTES = 20; // lockout after declining a job
 
 export async function POST(req: Request) {
   const auth = await requireStaff(req);
