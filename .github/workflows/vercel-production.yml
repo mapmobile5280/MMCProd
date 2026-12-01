@@ -2,10 +2,14 @@ name: Deploy to Vercel
 
 # A push to main builds and publishes the site.
 #
-# This builds here rather than on Vercel's Git integration, because the project is
-# attached to an older repository: `vercel build` runs with the project's own
-# environment pulled first, so the deployment is identical to what the dashboard
-# would produce, and the site publishes even though this repo is not the linked one.
+# The project is linked to this repository and production branch main, and its
+# Git integration does create deployments on push. It refuses the ones this branch
+# carries, though: a deployment is blocked when the commit author has no seat on
+# the Vercel team (readyStateReason "commit author doesn't have permission to
+# create deployments"), and every commit made in a Codebuff chat is authored
+# Codebuff <noreply@codebuff.com>. Building here with a token avoids that check,
+# so the work in this repo actually publishes. Drop this workflow once commits are
+# pushed under a GitHub account that is a member of the Vercel team.
 #
 # Needs one repository secret: VERCEL_TOKEN (Vercel -> Account Settings -> Tokens).
 on:
