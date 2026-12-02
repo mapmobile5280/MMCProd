@@ -370,7 +370,32 @@ export function TrackingScreen({
   /** Where the fast position loop reads from (token view vs signed-in view). */
   livePath?: string;
 }) {
-  const countdown = useArrivalCountdown(data.arrivalAt);
+  // The countdown is anchored to the newest GPS fix, not to the payload: the
+  // payload can be two minutes old on the card, and an ETA that ignores a car
+  // which has just moved half a mile is the thing customers notice.
+  const liveFix = useLiveFix(data.bookingId, Boolean(MAPBOX_TOKEN), livePath);
+  const liveEstimate = useMemo(() => {
+    const geometry = data.route?.geometry;
+    const duration = data.route?.durationSeconds;
+    if (!liveFix || !geometry || !duration) return null;
+    const progress = routeProgress(geometry, liveFix);
+    if (!progress) return null;
+    const seconds = Math.max(30, Math.round(duration * (1 - progress.fraction)));
+    return {
+      arrivalAt: new Date(Date.now() + seconds * 1_000).toISOString(),
+      seconds,
+      miles: progress.milesRemaining,
+    };
+  }, [liveFix, data.route]);
+  const distanceLeft = data.arrived ? 0 : liveEstimate?.miles ?? data.distanceMiles;
+  const etaNow = data.arrived
+    ? 0
+    : liveEstimate?.seconds !== undefined
+      ? Math.max(1, Math.ceil(liveEstimate.seconds / 60))
+      : data.etaMinutes;
+  const countdown = useArrivalCountdown(
+    data.arrived ? data.arrivalAt : liveEstimate?.arrivalAt ?? data.arrivalAt
+  );
   const stale = data.fix?.stale ?? false;
   const approximate = data.route?.source === "straight";
   // Only a route from a traffic-aware router is labelled as traffic-priced;
@@ -401,7 +426,7 @@ export function TrackingScreen({
 
   return (
     <div className="fixed inset-0 z-[9999] overflow-hidden bg-[#050d12] text-white">
-      <LiveTrackMap data={data} livePath={livePath} />
+      <LiveTrackMap data={data} liveFix={liveFix} />
 
       {/* Scrims keep the map readable under the floating cards. */}
       <div className="pointer-events-none absolute inset-x-0 top-0 h-64 bg-gradient-to-b from-black/90 via-black/50 to-transparent" />
@@ -451,7 +476,7 @@ export function TrackingScreen({
           <>
             <p className="text-[2rem] font-black leading-none text-primary">{countdownLabel}</p>
             <p className="mt-1 text-[10px] font-bold uppercase tracking-widest text-white/45">
-              {data.distanceMiles !== null ? `${data.distanceMiles.toFixed(1)} mi away` : "measuring"}
+              {distanceLeft !== null ? `${distanceLeft.toFixed(1)} mi away` : "measuring"}
               {trafficAware ? "" : " · estimate, no live traffic"}
             </p>
           </>
@@ -536,13 +561,13 @@ export function TrackingScreen({
           <div className="min-w-0 flex-1 px-2">
             <p className="text-[8px] font-black uppercase tracking-widest text-white/35">Arriving</p>
             <p className="truncate text-[11px] font-black uppercase text-white/85">
-              {data.arrived ? "On site" : countdown !== null ? countdownLabel : "—"}
+              {data.arrived ? "On site" : etaNow !== null ? `${etaNow} min` : "—"}
             </p>
           </div>
           <div className="min-w-0 flex-1 pl-2">
             <p className="text-[8px] font-black uppercase tracking-widest text-white/35">Distance</p>
             <p className="truncate text-[11px] font-black uppercase text-white/85">
-              {data.distanceMiles !== null ? `${data.distanceMiles.toFixed(1)} mi` : "—"}
+              {distanceLeft !== null ? `${distanceLeft.toFixed(1)} mi` : "—"}
             </p>
           </div>
         </div>
@@ -603,10 +628,14 @@ export function TrackingScreen({
  * with the technician, a glowing route between them, then two markers — a
  * vehicle rotated to its heading and a pin on the destination.
  */
-function LiveTrackMap({ data, livePath }: { data: TrackingResponse; livePath?: string }) {
-  // One-second position feed for the map only. The overlay's own data keeps its
-  // slower cadence, so opening the map does not speed up the rest of the page.
-  const liveFix = useLiveFix(data.bookingId, Boolean(MAPBOX_TOKEN), livePath);
+function LiveTrackMap({
+  data,
+  liveFix,
+}: {
+  data: TrackingResponse;
+  /** Position feed shared with the overlay, so both count down from one fix. */
+  liveFix: ReturnType<typeof useLiveFix>;
+}) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<mapboxgl.Map | null>(null);
   const techMarkerRef = useRef<mapboxgl.Marker | null>(null);
