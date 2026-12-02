@@ -526,6 +526,15 @@ export function TrackingScreen({
                 {data.vehicle?.label || "Mobile install crew"}
                 {data.vehicle?.type ? ` · ${data.vehicle.type}` : ""}
               </p>
+              {!detailsOpen && (
+                <p className="truncate text-[10px] font-black uppercase tracking-widest text-primary">
+                  {arrived
+                    ? "On site"
+                    : countdown !== null
+                      ? `${countdownLabel} · ${distanceLeft !== null ? `${distanceLeft.toFixed(1)} mi` : "measuring"}`
+                      : "Locating"}
+                </p>
+              )}
             </div>
           </div>
 
@@ -560,15 +569,7 @@ export function TrackingScreen({
           </div>
         </div>
 
-        {!detailsOpen && (
-          <p className="px-5 pb-1 pt-1 text-[10px] font-bold uppercase tracking-widest text-white/45">
-            {arrived
-              ? "On site"
-              : countdown !== null
-                ? `${countdownLabel} · ${distanceLeft !== null ? `${distanceLeft.toFixed(1)} mi` : "measuring"}`
-                : "Locating"}
-          </p>
-        )}
+        {!detailsOpen && <div className="h-2" />}
 
         {detailsOpen && (
           <>
