@@ -11,7 +11,7 @@ import {
   type TechJobPayload,
 } from "@/lib/tech-tracking";
 import { routeToAddress, routeViaOsrm } from "@/lib/tech-routing";
-import { readRoutePlan, routeProgress } from "@/lib/route-plan";
+import { planRemainingSeconds, readRoutePlan, routeProgress } from "@/lib/route-plan";
 
 /**
  * The job the technician is driving to, from their own point of view.
@@ -150,10 +150,7 @@ export async function GET(
         : null;
 
     const progress = routeProgress(routed?.geometry ?? null, fix);
-    const remainingSeconds =
-      plan && progress && plan.durationSeconds > 0
-        ? Math.max(30, Math.round(plan.durationSeconds * (1 - progress.fraction)))
-        : routed?.durationSeconds ?? null;
+    const remainingSeconds = plan ? planRemainingSeconds(plan, progress) : routed?.durationSeconds ?? null;
     const remainingMiles =
       plan && progress ? progress.milesRemaining : routed?.distanceMiles ?? miles;
 

@@ -28,6 +28,20 @@ export type RoutePlan = {
   durationTypicalSeconds?: number | null;
   /** Seconds the traffic at that departure adds to the typical drive. */
   trafficDelaySeconds?: number | null;
+  /**
+   * The last traffic re-price of a drive already in progress.
+   *
+   * It carries the drive time for the rest of the frozen line as of `atMiles`,
+   * so the line the crew was given never moves under the customer while the ETA
+   * still follows today's traffic.
+   */
+  repriced?: {
+    at: string;
+    atMiles: number;
+    durationSeconds: number;
+    durationTypicalSeconds?: number | null;
+    trafficDelaySeconds?: number | null;
+  } | null;
 };
 
 /** Where the technician is along the plan, in the plan's own units. */
@@ -82,22 +96,23 @@ function projectOnSegment(
 }
 
 /**
- * How far along the route the technician is.
+ * How far along the route the technician is, and how far off it.
  *
  * A GPS fix almost never sits exactly on the polyline, so it is projected onto
  * the nearest segment instead of matched to the nearest vertex: a vertex match
  * jumps a whole block at every corner and the car would skip the turn.
  */
-export function milesAlongRoute(
+export function projectOnRoute(
   geometry: [number, number][] | null | undefined,
   fix: { latitude: number; longitude: number } | null | undefined
-): number | null {
+): { miles: number; offsetMiles: number; index: number } | null {
   if (!geometry || geometry.length < 2 || !fix) return null;
   const point: [number, number] = [fix.longitude, fix.latitude];
   const cumulative = cumulativeMiles(geometry);
 
   let best = Number.POSITIVE_INFINITY;
   let bestMiles = 0;
+  let bestIndex = 1;
   for (let i = 1; i < geometry.length; i += 1) {
     const a = geometry[i - 1];
     const b = geometry[i];
@@ -107,9 +122,24 @@ export function milesAlongRoute(
     if (off < best) {
       best = off;
       bestMiles = cumulative[i - 1] + (cumulative[i] - cumulative[i - 1]) * t;
+      bestIndex = i;
     }
   }
-  return bestMiles;
+  return { miles: bestMiles, offsetMiles: best, index: bestIndex };
+}
+
+export function milesAlongRoute(
+  geometry: [number, number][] | null | undefined,
+  fix: { latitude: number; longitude: number } | null | undefined
+): number | null {
+  return projectOnRoute(geometry, fix)?.miles ?? null;
+}
+
+/** Length of a polyline in miles. */
+export function routeMiles(geometry: [number, number][] | null | undefined): number {
+  if (!geometry || geometry.length < 2) return 0;
+  const cumulative = cumulativeMiles(geometry);
+  return cumulative[cumulative.length - 1];
 }
 
 /** The point and heading a given distance along the route. */
@@ -150,43 +180,58 @@ export function segmentMiles(a: [number, number], b: [number, number]): number {
 }
 
 /**
- * Distance along the plan, measured to the nearest vertex rather than to the
- * nearest segment: a polyline from a routing service already has a vertex every
- * few metres, so the extra projection maths would buy nothing a customer could
- * see.
+ * How far along the plan the technician is.
+ *
+ * Measured by projection onto the line, not by nearest vertex, and refused when
+ * the fix is not near the line at all: a car on a different street would
+ * otherwise be pinned to whichever vertex happened to be closest — which reads
+ * as "no distance covered" and freezes the ETA for the rest of the drive.
  */
+export const OFF_ROUTE_MILES = 0.15;
+
 export function routeProgress(
   geometry: [number, number][] | null | undefined,
   fix: { latitude: number; longitude: number } | null | undefined
 ): RouteProgress | null {
   if (!geometry || geometry.length < 2 || !fix) return null;
+  const projection = projectOnRoute(geometry, fix);
+  if (!projection) return null;
+  if (projection.offsetMiles > OFF_ROUTE_MILES) return null;
 
-  const point: [number, number] = [fix.longitude, fix.latitude];
-  let index = 0;
-  let best = Number.POSITIVE_INFINITY;
-  for (let i = 0; i < geometry.length; i += 1) {
-    const miles = segmentMiles(geometry[i], point);
-    if (miles < best) {
-      best = miles;
-      index = i;
-    }
-  }
-
-  let driven = 0;
-  let total = 0;
-  for (let i = 1; i < geometry.length; i += 1) {
-    const miles = segmentMiles(geometry[i - 1], geometry[i]);
-    total += miles;
-    if (i <= index) driven += miles;
-  }
+  const total = routeMiles(geometry);
   if (total <= 0) return null;
+  const driven = Math.min(total, Math.max(0, projection.miles));
 
   return {
-    index,
+    index: projection.index,
     milesDriven: Math.round(driven * 100) / 100,
     milesRemaining: Math.round((total - driven) * 100) / 100,
     fraction: Math.min(1, Math.max(0, driven / total)),
   };
+}
+
+/**
+ * Drive time left on a frozen plan, in seconds.
+ *
+ * A re-price holds the traffic-priced time for the rest of the line as of the
+ * mile it was priced at, so the remaining minutes shrink along the road instead
+ * of restarting at the last refresh. Without one, the plan's own duration is
+ * shared out by the fraction of the route still to drive.
+ */
+export function planRemainingSeconds(
+  plan: RoutePlan,
+  progress: RouteProgress | null
+): number | null {
+  if (!progress) return plan.durationSeconds > 0 ? plan.durationSeconds : null;
+
+  const total = routeMiles(plan.geometry) || plan.distanceMiles;
+  const repriced = plan.repriced;
+  if (repriced && total > repriced.atMiles + 0.01) {
+    const share = (progress.milesDriven - repriced.atMiles) / (total - repriced.atMiles);
+    return Math.max(30, Math.round(repriced.durationSeconds * (1 - Math.min(1, Math.max(0, share)))));
+  }
+  if (!(plan.durationSeconds > 0)) return null;
+  return Math.max(30, Math.round(plan.durationSeconds * (1 - progress.fraction)));
 }
 
 /** The part of the plan already behind the technician, for the dimmed layer. */
@@ -236,6 +281,20 @@ export function readRoutePlan(value: unknown): RoutePlan | null {
     departAt: typeof raw.departAt === "string" ? raw.departAt : null,
     durationTypicalSeconds: optionalSeconds(raw.durationTypicalSeconds),
     trafficDelaySeconds: optionalSeconds(raw.trafficDelaySeconds),
+    repriced: (() => {
+      const value = raw.repriced as Record<string, unknown> | null | undefined;
+      if (!value || typeof value !== "object") return null;
+      const atMiles = Number(value.atMiles);
+      const durationSeconds = Number(value.durationSeconds);
+      if (!Number.isFinite(atMiles) || !Number.isFinite(durationSeconds)) return null;
+      return {
+        at: typeof value.at === "string" ? value.at : "",
+        atMiles,
+        durationSeconds: Math.round(durationSeconds),
+        durationTypicalSeconds: optionalSeconds(value.durationTypicalSeconds),
+        trafficDelaySeconds: optionalSeconds(value.trafficDelaySeconds),
+      };
+    })(),
   };
 }
 

@@ -1,6 +1,6 @@
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { hasTrafficProvider, planRoute } from "@/lib/tech-routing";
-import { readRoutePlan, type RoutePlan } from "@/lib/route-plan";
+import { projectOnRoute, readRoutePlan, routeMiles, type RoutePlan } from "@/lib/route-plan";
 
 /**
  * Re-prices a frozen route with the traffic of right now.
@@ -71,6 +71,24 @@ export async function refreshRoutePlan({
     );
     if (!replanned) return plan;
 
+    // Only the price changes. The geometry stays exactly the line dispatch gave,
+    // because swapping it mid-drive makes every later fix look off-route and
+    // freezes the progress the customer is watching.
+    const total = routeMiles(plan.geometry) || plan.distanceMiles;
+    const atMiles = Math.min(total, Math.max(0, projectOnRoute(plan.geometry, fix)?.miles ?? 0));
+    const updated: RoutePlan = {
+      ...plan,
+      plannedAt: new Date(now).toISOString(),
+      departAt: replanned.departAt ?? plan.departAt ?? null,
+      repriced: {
+        at: new Date(now).toISOString(),
+        atMiles,
+        durationSeconds: replanned.durationSeconds,
+        durationTypicalSeconds: replanned.durationTypicalSeconds ?? null,
+        trafficDelaySeconds: replanned.trafficDelaySeconds ?? null,
+      },
+    };
+
     // Re-read the row before writing: the job's phase and other metadata may
     // have moved on since the caller last looked, and a spread of a stale copy
     // would undo that.
@@ -85,13 +103,13 @@ export async function refreshRoutePlan({
       .update({
         metadata: {
           ...(fresh?.metadata ?? metadata),
-          route_plan: replanned,
-          route_planned_at: replanned.plannedAt,
+          route_plan: updated,
+          route_planned_at: updated.plannedAt,
         },
       })
       .eq("id", bookingId);
 
-    return replanned;
+    return updated;
   } finally {
     inFlight.delete(bookingId);
   }
