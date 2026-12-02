@@ -10,7 +10,7 @@ import {
   type TrackingEvent,
   type TrackingPayload,
 } from "@/lib/tech-tracking";
-import { routeToAddress } from "@/lib/tech-routing";
+import { routeToAddress, routeViaOsrm } from "@/lib/tech-routing";
 import { readRoutePlan, routeProgress } from "@/lib/route-plan";
 import { isDemoBooking } from "@/lib/seeded-jobs";
 
@@ -237,12 +237,9 @@ export async function GET(
         }
       : null;
     if (!routed && fix && destination.latitude !== null && destination.longitude !== null) {
-      routed = await routeToAddress(
-        fix.latitude,
-        fix.longitude,
-        destination.latitude,
-        destination.longitude
-      );
+      routed =
+        (await routeToAddress(fix.latitude, fix.longitude, destination.latitude, destination.longitude)) ??
+        (await routeViaOsrm(fix.latitude, fix.longitude, destination.latitude, destination.longitude));
     }
 
     const progress = routeProgress(routed?.geometry ?? null, fix);

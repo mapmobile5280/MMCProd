@@ -8,7 +8,7 @@ import {
   travelEstimate,
   type TrackingPayload,
 } from "@/lib/tech-tracking";
-import { routeToAddress } from "@/lib/tech-routing";
+import { routeToAddress, routeViaOsrm } from "@/lib/tech-routing";
 import { readRoutePlan, routeProgress } from "@/lib/route-plan";
 import { refreshRoutePlan } from "@/lib/route-refresh";
 import { bookingByTrackingToken } from "@/lib/tracking-token";
@@ -177,7 +177,10 @@ export async function GET(
           trafficDelaySeconds: plan.trafficDelaySeconds ?? null,
         }
       : hasBoth
-        ? await routeToAddress(fix!.latitude, fix!.longitude, destination.latitude!, destination.longitude!)
+        ? // Without a Mapbox token there is still a real road route available from
+          // OSRM; only a job whose providers both fail falls back to a straight line.
+          (await routeToAddress(fix!.latitude, fix!.longitude, destination.latitude!, destination.longitude!)) ??
+          (await routeViaOsrm(fix!.latitude, fix!.longitude, destination.latitude!, destination.longitude!))
         : null;
 
     const progress = routeProgress(routed?.geometry ?? null, fix);

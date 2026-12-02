@@ -10,7 +10,7 @@ import {
   travelEstimate,
   type TechJobPayload,
 } from "@/lib/tech-tracking";
-import { routeToAddress } from "@/lib/tech-routing";
+import { routeToAddress, routeViaOsrm } from "@/lib/tech-routing";
 import { readRoutePlan, routeProgress } from "@/lib/route-plan";
 
 /**
@@ -145,7 +145,8 @@ export async function GET(
           trafficDelaySeconds: plan.trafficDelaySeconds ?? null,
         }
       : fix && hasDestination
-        ? await routeToAddress(fix.latitude, fix.longitude, destination.latitude!, destination.longitude!)
+        ? (await routeToAddress(fix.latitude, fix.longitude, destination.latitude!, destination.longitude!)) ??
+          (await routeViaOsrm(fix.latitude, fix.longitude, destination.latitude!, destination.longitude!))
         : null;
 
     const progress = routeProgress(routed?.geometry ?? null, fix);
