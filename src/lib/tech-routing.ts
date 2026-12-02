@@ -2,10 +2,13 @@
  * Driving route between two points, for the customer map and the technician app.
  *
  * Two providers, in order of preference:
- *   1. Mapbox Directions with live traffic, when a public token is configured.
+ *   1. Mapbox Directions with live traffic, quoted for a given departure time.
+ *      The server uses MAPBOX_ACCESS_TOKEN when it is set, so the routing key
+ *      can be a server-only secret and rotated without a rebuild; the public
+ *      NEXT_PUBLIC_ token is accepted as well for existing deployments.
  *   2. The public OSRM demo server, which needs no key and returns real road
- *      geometry — without it a deployment with no Mapbox token could only draw a
- *      straight line, which is not a route anybody can drive.
+ *      geometry, though not traffic (it is also unreachable from some hosts).
+ *      The straight line stays only for the case where both fail.
  *
  * The straight-line estimate used by the callers stays as the last resort: a road
  * route can easily be twice the crow-flies distance, so a caller must label which
@@ -58,7 +61,10 @@ export async function routeToAddress(
   toLon: number,
   departAt: Date = new Date()
 ): Promise<Routed | null> {
-  const token = process.env.NEXT_PUBLIC_MAPBOX_ACCESS_TOKEN || "";
+  const token =
+    process.env.MAPBOX_ACCESS_TOKEN ||
+    process.env.NEXT_PUBLIC_MAPBOX_ACCESS_TOKEN ||
+    "";
   if (!token) return null;
 
   // `depart_at` is what makes driving-traffic mean something: the same road at
