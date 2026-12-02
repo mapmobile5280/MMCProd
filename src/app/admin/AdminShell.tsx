@@ -8,7 +8,6 @@ import {
   Calendar,
   Wrench,
   Users,
-  Star,
   Settings,
   ChevronRight,
   MessageSquare,
@@ -39,7 +38,6 @@ const navigation = [
     { name: 'Job Console', href: '/admin/job-console', icon: ClipboardList },
     { name: 'Promo Codes', href: '/admin/promos', icon: TicketPercent },
     { name: 'Messages', href: '/admin/messages', icon: MessageSquare },
-    { name: 'Reviews', href: '/admin/reviews', icon: Star },
     { name: 'Site', href: '/admin/site', icon: Globe },
   ];
 

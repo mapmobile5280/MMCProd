@@ -168,10 +168,15 @@ export function TechTracking({ bookingId }: { bookingId: string }) {
     };
   }, [open]);
 
-  const label = useMemo(
-    () => data?.phaseLabel || phaseLabel(data?.phase, data?.status),
-    [data]
-  );
+  const label = useMemo(() => {
+    const base = data?.phaseLabel || phaseLabel(data?.phase, data?.status);
+    if (!data?.arrived) return base;
+    // Arrival can come from the geofence while the stored phase is still
+    // "en_route". The caption must then agree with the "On site" beside it
+    // instead of reading "Technician on the way" next to it.
+    const arrivedPhases = ["arrived", "in_progress", "completed"];
+    return arrivedPhases.includes(String(data.phase)) ? base : "Technician has arrived";
+  }, [data]);
 
   // Declared before the early returns below: a hook after them would change the
   // hook order the moment a job goes from waiting to assigned.
@@ -775,18 +780,27 @@ function LiveTrackMap({ data, livePath }: { data: TrackingResponse; livePath?: s
         const el = document.createElement("div");
         el.style.cssText =
           "width:46px;height:46px;display:flex;align-items:center;justify-content:center;filter:drop-shadow(0 0 10px rgba(56,189,248,.75))";
-        el.innerHTML = `
+        // The car turns inside this wrapper. Mapbox writes the marker element's
+        // own transform to place it on the map, so rotating that element stole
+        // the positioning and the car stopped following the newer fixes.
+        const car = document.createElement("div");
+        car.style.cssText =
+          "width:100%;height:100%;display:flex;align-items:center;justify-content:center";
+        car.innerHTML = `
           <svg width="46" height="46" viewBox="0 0 48 48" fill="none">
             <circle cx="24" cy="24" r="22" fill="${brand}" fill-opacity="0.14"/>
             <rect x="15" y="10" width="18" height="28" rx="6" fill="${brand}" />
             <rect x="18" y="14" width="12" height="7" rx="2" fill="#04121f" fill-opacity="0.8"/>
             <rect x="18" y="27" width="12" height="6" rx="2" fill="#04121f" fill-opacity="0.5"/>
           </svg>`;
-        techElRef.current = el;
-        techMarkerRef.current = new mapboxgl.Marker({ element: el, anchor: "center", rotationAlignment: "map" })
+        el.appendChild(car);
+        techElRef.current = car;
+        techMarkerRef.current = new mapboxgl.Marker({ element: el, anchor: "center", rotationAlignment: "viewport" })
           .setLngLat([fix.longitude, fix.latitude])
           .addTo(map);
       } else {
+        // Each poll eases the car to the new fix instead of teleporting it, so a
+        // drive reads as continuous movement on the customer's screen.
         slideMarker(techMarkerRef.current, [fix.longitude, fix.latitude]);
       }
 
