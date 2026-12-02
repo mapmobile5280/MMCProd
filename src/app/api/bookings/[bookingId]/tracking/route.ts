@@ -3,10 +3,10 @@ import { createClient } from "@supabase/supabase-js";
 import {
   ARRIVAL_RADIUS_MILES,
   distanceMiles,
-  etaMinutes,
   fixAgeSeconds,
   fixIsStale,
   phaseLabel,
+  travelEstimate,
   type TrackingEvent,
   type TrackingPayload,
 } from "@/lib/tech-tracking";
@@ -239,6 +239,20 @@ export async function GET(
         : routed?.durationSeconds ?? null;
     const remainingMiles = plan && progress ? progress.milesRemaining : routed?.distanceMiles ?? miles;
 
+    const arrived =
+      phase === "arrived" ||
+      phase === "in_progress" ||
+      (miles !== null && miles <= ARRIVAL_RADIUS_MILES);
+    // Arrived and "3 min away" must not coexist in one payload: the frozen plan
+    // still carries drive time once the vehicle is at the address, so the travel
+    // numbers are zeroed from the same decision the arrival flag uses.
+    const travel = travelEstimate({
+      arrived,
+      remainingSeconds,
+      remainingMiles,
+      straightMiles: miles,
+    });
+
     const paid = Number(booking.paid_amount || 0);
     const scheduled = Boolean(booking.scheduled_time) && booking.scheduled_time !== "No Installation";
     const waitingForTech =
@@ -282,28 +296,15 @@ export async function GET(
       tech,
       fix,
       progress,
-      distanceMiles: remainingMiles,
-      etaMinutes:
-        remainingSeconds !== null
-          ? Math.max(1, Math.ceil(remainingSeconds / 60))
-          : miles === null
-            ? null
-            : etaMinutes(miles),
-      arrivalAt:
-        remainingSeconds !== null
-          ? new Date(Date.now() + remainingSeconds * 1000).toISOString()
-          : miles === null
-            ? null
-            : new Date(Date.now() + etaMinutes(miles) * 60_000).toISOString(),
+      distanceMiles: travel.distanceMiles,
+      etaMinutes: travel.etaMinutes,
+      arrivalAt: travel.arrivalAt,
       route: routed
         ? { ...routed, planned: Boolean(plan) }
         : miles === null
           ? null
           : { geometry: null, durationSeconds: null, distanceMiles: miles, source: "straight" as const },
-      arrived:
-        phase === "arrived" ||
-        phase === "in_progress" ||
-        (miles !== null && miles <= ARRIVAL_RADIUS_MILES),
+      arrived,
       contact: {
         call: phone ? `tel:${phone}` : null,
         sms: phone ? `sms:${phone}` : null,

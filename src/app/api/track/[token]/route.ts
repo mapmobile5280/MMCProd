@@ -3,9 +3,9 @@ import { createClient } from "@supabase/supabase-js";
 import {
   ARRIVAL_RADIUS_MILES,
   distanceMiles,
-  etaMinutes,
   fixAgeSeconds,
   fixIsStale,
+  travelEstimate,
   type TrackingPayload,
 } from "@/lib/tech-tracking";
 import { routeToAddress } from "@/lib/tech-routing";
@@ -179,6 +179,15 @@ export async function GET(
     const arrived =
       Boolean(phase && ["arrived", "in_progress", "completed"].includes(phase)) ||
       (miles !== null && miles <= ARRIVAL_RADIUS_MILES);
+    // One decision for the whole payload: once arrived, the distance left, the
+    // minutes left and the arrival stamp all go to zero together, so the link
+    // can never read "on site" beside a countdown to the address.
+    const travel = travelEstimate({
+      arrived,
+      remainingSeconds,
+      remainingMiles,
+      straightMiles: miles,
+    });
 
     const payload: TrackingPayload = {
       bookingId: booking.id,
@@ -198,19 +207,9 @@ export async function GET(
       },
       tech,
       fix,
-      distanceMiles: remainingMiles,
-      etaMinutes:
-        remainingSeconds !== null
-          ? Math.max(1, Math.ceil(remainingSeconds / 60))
-          : miles === null
-            ? null
-            : etaMinutes(miles),
-      arrivalAt:
-        remainingSeconds !== null
-          ? new Date(Date.now() + remainingSeconds * 1000).toISOString()
-          : miles === null
-            ? null
-            : new Date(Date.now() + etaMinutes(miles) * 60_000).toISOString(),
+      distanceMiles: travel.distanceMiles,
+      etaMinutes: travel.etaMinutes,
+      arrivalAt: travel.arrivalAt,
       route: routed
         ? { ...routed, planned: Boolean(plan) }
         : miles === null

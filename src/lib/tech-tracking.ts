@@ -80,6 +80,54 @@ export function etaMinutes(miles: number): number {
   return Math.max(1, Math.round(driving + ETA_BUFFER_MINUTES));
 }
 
+/**
+ * The travel numbers a tracking payload publishes: distance left, minutes left,
+ * and when the technician is expected at the address.
+ *
+ * Arrival is one decision, not three. A frozen route plan still holds drive time
+ * after the vehicle reaches the address, so computing the ETA and the arrival
+ * flag separately let a payload say "on site" and "3 min away" at the same
+ * time — the customer then has no way to tell which half is true. Once the
+ * technician is arrived there is nothing left to drive, so both numbers are
+ * zero and the arrival stamp is now.
+ */
+export function travelEstimate({
+  arrived,
+  remainingSeconds,
+  remainingMiles,
+  straightMiles,
+  now = Date.now(),
+}: {
+  arrived: boolean;
+  /** Seconds left along the planned route, when a plan is on file. */
+  remainingSeconds: number | null;
+  /** Miles left along that plan or live route. */
+  remainingMiles: number | null;
+  /** Straight-line miles to the address, the last-resort measure. */
+  straightMiles: number | null;
+  now?: number;
+}): { distanceMiles: number | null; etaMinutes: number | null; arrivalAt: string | null } {
+  if (arrived) {
+    return { distanceMiles: 0, etaMinutes: 0, arrivalAt: new Date(now).toISOString() };
+  }
+
+  const minutes =
+    remainingSeconds !== null
+      ? Math.max(1, Math.ceil(remainingSeconds / 60))
+      : straightMiles === null
+        ? null
+        : etaMinutes(straightMiles);
+
+  return {
+    distanceMiles: remainingMiles ?? straightMiles,
+    etaMinutes: minutes,
+    arrivalAt:
+      minutes === null
+        ? null
+        : new Date(now + (remainingSeconds !== null ? remainingSeconds * 1000 : minutes * 60_000)).toISOString(),
+  };
+}
+
 export function fixAgeSeconds(updatedAt: string | null | undefined): number | null {
   if (!updatedAt) return null;
   const then = new Date(updatedAt).getTime();
@@ -207,9 +255,12 @@ export type TrackingPayload = {
   job: { number: string | null; service: string | null };
   tech: TrackingTech | null;
   fix: TrackingFix | null;
-  /** Straight-line miles from the tech to the customer, when both points exist. */
+  /** Miles the technician still has to drive; 0 once they are on site. */
   distanceMiles: number | null;
-  /** Driving minutes, whole; null when there is nothing to measure. */
+  /**
+   * Driving minutes, whole; 0 once arrived (there is nothing left to drive), and
+   * null only when there is no position to measure from.
+   */
   etaMinutes: number | null;
   /**
    * When the technician is expected to reach the address. The client counts down

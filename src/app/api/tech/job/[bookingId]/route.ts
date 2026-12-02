@@ -4,10 +4,10 @@ import { supabaseAdmin } from "@/lib/supabase-admin";
 import {
   ARRIVAL_RADIUS_MILES,
   distanceMiles,
-  etaMinutes,
   fixAgeSeconds,
   fixIsStale,
   phaseLabel,
+  travelEstimate,
   type TechJobPayload,
 } from "@/lib/tech-tracking";
 import { routeToAddress } from "@/lib/tech-routing";
@@ -159,6 +159,15 @@ export async function GET(
       phase === "in_progress" ||
       phase === "completed" ||
       (miles !== null && miles <= ARRIVAL_RADIUS_MILES);
+    // The crew screen and the customer link read the same travel numbers, so a
+    // vehicle inside the arrival fence reports zero minutes and zero miles on
+    // both instead of leaving the frozen plan's drive time on the clock.
+    const travel = travelEstimate({
+      arrived,
+      remainingSeconds,
+      remainingMiles,
+      straightMiles: miles,
+    });
 
     const payload: TechJobPayload = {
       bookingId: booking.id,
@@ -182,19 +191,9 @@ export async function GET(
         mapId: techRow?.map_id ?? null,
       },
       fix,
-      distanceMiles: remainingMiles,
-      etaMinutes:
-        remainingSeconds !== null
-          ? Math.max(1, Math.ceil(remainingSeconds / 60))
-          : miles === null
-            ? null
-            : etaMinutes(miles),
-      arrivalAt:
-        remainingSeconds !== null
-          ? new Date(Date.now() + remainingSeconds * 1000).toISOString()
-          : miles === null
-            ? null
-            : new Date(Date.now() + etaMinutes(miles) * 60_000).toISOString(),
+      distanceMiles: travel.distanceMiles,
+      etaMinutes: travel.etaMinutes,
+      arrivalAt: travel.arrivalAt,
       route: routed
         ? { ...routed, planned: Boolean(plan) }
         : miles === null
