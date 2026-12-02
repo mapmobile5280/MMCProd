@@ -141,6 +141,8 @@ export async function GET(
           distanceMiles: plan.distanceMiles,
           geometry: plan.geometry,
           source: plan.source as "mapbox" | "osrm" | "straight",
+          durationTypicalSeconds: plan.durationTypicalSeconds ?? null,
+          trafficDelaySeconds: plan.trafficDelaySeconds ?? null,
         }
       : fix && hasDestination
         ? await routeToAddress(fix.latitude, fix.longitude, destination.latitude!, destination.longitude!)

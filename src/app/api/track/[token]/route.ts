@@ -10,6 +10,7 @@ import {
 } from "@/lib/tech-tracking";
 import { routeToAddress } from "@/lib/tech-routing";
 import { readRoutePlan, routeProgress } from "@/lib/route-plan";
+import { refreshRoutePlan } from "@/lib/route-refresh";
 import { bookingByTrackingToken } from "@/lib/tracking-token";
 import { isDemoBooking } from "@/lib/seeded-jobs";
 
@@ -153,13 +154,27 @@ export async function GET(
     // The route the technician was handed when they set off wins: the customer
     // must watch the line dispatch gave, not a line redrawn from the car. A
     // live route is only the fallback for a job with no plan on file.
-    const plan = readRoutePlan(metadata.route_plan);
+    let plan = readRoutePlan(metadata.route_plan);
+    // The frozen plan was priced for the departure it was requested at. A drive
+    // still under way re-prices itself against today's traffic every few
+    // minutes, so the customer's ETA follows the road rather than the clock.
+    if (plan && phase === "en_route") {
+      plan =
+        (await refreshRoutePlan({
+          bookingId: booking.id,
+          metadata,
+          fix,
+          destination,
+        })) ?? plan;
+    }
     const routed = plan
       ? {
           durationSeconds: plan.durationSeconds,
           distanceMiles: plan.distanceMiles,
           geometry: plan.geometry,
           source: plan.source as "mapbox" | "osrm" | "straight",
+          durationTypicalSeconds: plan.durationTypicalSeconds ?? null,
+          trafficDelaySeconds: plan.trafficDelaySeconds ?? null,
         }
       : hasBoth
         ? await routeToAddress(fix!.latitude, fix!.longitude, destination.latitude!, destination.longitude!)

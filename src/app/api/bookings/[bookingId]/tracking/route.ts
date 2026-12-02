@@ -224,12 +224,16 @@ export async function GET(
       distanceMiles: number;
       geometry: [number, number][] | null;
       source: "mapbox" | "osrm" | "straight";
+      durationTypicalSeconds?: number | null;
+      trafficDelaySeconds?: number | null;
     } | null = plan
       ? {
           durationSeconds: plan.durationSeconds,
           distanceMiles: plan.distanceMiles,
           geometry: plan.geometry,
           source: plan.source,
+          durationTypicalSeconds: plan.durationTypicalSeconds ?? null,
+          trafficDelaySeconds: plan.trafficDelaySeconds ?? null,
         }
       : null;
     if (!routed && fix && destination.latitude !== null && destination.longitude !== null) {

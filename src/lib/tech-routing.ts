@@ -20,6 +20,10 @@ type Routed = {
   distanceMiles: number;
   geometry: [number, number][] | null;
   source: RouteSource;
+  /** Drive time without congestion, when the provider reports it. */
+  durationTypicalSeconds?: number | null;
+  /** Extra seconds the current traffic adds on top of the typical drive. */
+  trafficDelaySeconds?: number | null;
 };
 
 /** A polyline long enough to look right, short enough to store and poll. */
@@ -51,26 +55,36 @@ export async function routeToAddress(
   fromLat: number,
   fromLon: number,
   toLat: number,
-  toLon: number
+  toLon: number,
+  departAt: Date = new Date()
 ): Promise<Routed | null> {
   const token = process.env.NEXT_PUBLIC_MAPBOX_ACCESS_TOKEN || "";
   if (!token) return null;
 
+  // `depart_at` is what makes driving-traffic mean something: the same road at
+  // 8am and at 2pm are different drives, and Mapbox prices the route with the
+  // traffic predicted for that moment rather than an average speed.
   const url =
     `https://api.mapbox.com/directions/v5/mapbox/driving-traffic/` +
     `${fromLon},${fromLat};${toLon},${toLat}` +
-    `?geometries=geojson&overview=full&access_token=${token}`;
+    `?geometries=geojson&overview=full&depart_at=${encodeURIComponent(departAt.toISOString())}` +
+    `&access_token=${token}`;
 
   const json = await fetchJson(url, 3500);
   const route = json?.routes?.[0];
   if (!route?.duration || !route.distance) return null;
 
+  const typical = Number.isFinite(Number(route.duration_typical))
+    ? Math.round(Number(route.duration_typical))
+    : null;
   const coordinates = (route.geometry?.coordinates ?? []) as [number, number][];
   return {
     durationSeconds: Math.round(route.duration),
     distanceMiles: Math.round((route.distance / 1609.34) * 100) / 100,
     geometry: coordinates.length > 1 ? thin(coordinates) : null,
     source: "mapbox",
+    durationTypicalSeconds: typical,
+    trafficDelaySeconds: typical === null ? null : Math.max(0, Math.round(route.duration) - typical),
   };
 }
 
@@ -108,10 +122,11 @@ export async function planRoute(
   fromLat: number,
   fromLon: number,
   toLat: number,
-  toLon: number
+  toLon: number,
+  departAt: Date = new Date()
 ): Promise<RoutePlan | null> {
   const routed =
-    (await routeToAddress(fromLat, fromLon, toLat, toLon)) ??
+    (await routeToAddress(fromLat, fromLon, toLat, toLon, departAt)) ??
     (await routeViaOsrm(fromLat, fromLon, toLat, toLon));
 
   if (!routed?.geometry || routed.geometry.length < 2) return null;
@@ -120,6 +135,7 @@ export async function planRoute(
     ...routed,
     geometry: routed.geometry,
     plannedAt: new Date().toISOString(),
+    departAt: departAt.toISOString(),
     from: { latitude: fromLat, longitude: fromLon },
   };
 }

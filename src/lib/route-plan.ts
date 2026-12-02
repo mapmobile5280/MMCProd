@@ -22,6 +22,12 @@ export type RoutePlan = {
   plannedAt: string;
   /** Where the route starts, so a stale plan can be spotted. */
   from: { latitude: number; longitude: number };
+  /** The departure the traffic model was asked about. */
+  departAt?: string | null;
+  /** Drive time without congestion, when the provider reports it. */
+  durationTypicalSeconds?: number | null;
+  /** Seconds the traffic at that departure adds to the typical drive. */
+  trafficDelaySeconds?: number | null;
 };
 
 /** Where the technician is along the plan, in the plan's own units. */
@@ -215,6 +221,11 @@ export function readRoutePlan(value: unknown): RoutePlan | null {
   const source =
     raw.source === "mapbox" ? "mapbox" : raw.source === "osrm" ? "osrm" : "straight";
 
+  const optionalSeconds = (value: unknown) =>
+    Number.isFinite(Number(value)) && value !== null && value !== undefined
+      ? Math.round(Number(value))
+      : null;
+
   return {
     geometry: points,
     distanceMiles: Number(raw.distanceMiles) || 0,
@@ -222,6 +233,9 @@ export function readRoutePlan(value: unknown): RoutePlan | null {
     source,
     plannedAt: typeof raw.plannedAt === "string" ? raw.plannedAt : "",
     from: { latitude: Number(from.latitude) || 0, longitude: Number(from.longitude) || 0 },
+    departAt: typeof raw.departAt === "string" ? raw.departAt : null,
+    durationTypicalSeconds: optionalSeconds(raw.durationTypicalSeconds),
+    trafficDelaySeconds: optionalSeconds(raw.trafficDelaySeconds),
   };
 }
 

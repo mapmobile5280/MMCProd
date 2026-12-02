@@ -279,6 +279,10 @@ export type TrackingPayload = {
      * was told to drive, rather than a line recalculated from the moving car.
      */
     planned?: boolean;
+    /** Drive time without congestion, when the provider reports it. */
+    durationTypicalSeconds?: number | null;
+    /** Seconds the traffic at the planned departure adds to that drive. */
+    trafficDelaySeconds?: number | null;
   } | null;
   /** Where the technician sits along that route, for the driven/remaining split. */
   progress: {
