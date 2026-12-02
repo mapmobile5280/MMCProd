@@ -9,12 +9,14 @@ export async function getAvailableSlots(date: Date): Promise<Slot[]> {
   const dateStr = date.toISOString().split('T')[0];
   const dayOfWeek = date.getDay();
 
-  // 1. Get Override
+  // 1. Get Override. Most days have no override row at all, so this asks for
+  // "zero or one": `.single()` made PostgREST answer 406 on every ordinary day,
+  // which both logged an error and dropped the override check.
   const { data: override } = await supabase
     .from("availability_overrides")
     .select("*")
     .eq("override_date", dateStr)
-    .single();
+    .maybeSingle();
 
   if (override?.is_blocked) {
     return [];
@@ -30,7 +32,7 @@ export async function getAvailableSlots(date: Date): Promise<Slot[]> {
       .select("*")
       .eq("day_of_week", dayOfWeek)
       .eq("is_active", true)
-      .single();
+      .maybeSingle();
 
     if (!setting && !override) return []; // No settings and no override for this day
 
