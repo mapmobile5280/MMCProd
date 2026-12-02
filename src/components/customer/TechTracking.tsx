@@ -388,11 +388,6 @@ export function TrackingScreen({
     };
   }, [liveFix, data.route]);
   const distanceLeft = data.arrived ? 0 : liveEstimate?.miles ?? data.distanceMiles;
-  const etaNow = data.arrived
-    ? 0
-    : liveEstimate?.seconds !== undefined
-      ? Math.max(1, Math.ceil(liveEstimate.seconds / 60))
-      : data.etaMinutes;
   const countdown = useArrivalCountdown(
     data.arrived ? data.arrivalAt : liveEstimate?.arrivalAt ?? data.arrivalAt
   );
@@ -561,7 +556,7 @@ export function TrackingScreen({
           <div className="min-w-0 flex-1 px-2">
             <p className="text-[8px] font-black uppercase tracking-widest text-white/35">Arriving</p>
             <p className="truncate text-[11px] font-black uppercase text-white/85">
-              {data.arrived ? "On site" : etaNow !== null ? `${etaNow} min` : "—"}
+              {data.arrived ? "On site" : countdown !== null ? countdownLabel : "—"}
             </p>
           </div>
           <div className="min-w-0 flex-1 pl-2">
@@ -857,8 +852,15 @@ function LiveTrackMap({
       if (nearAddress) {
         // Nearly there: the customer wants the street the car is on, so the
         // camera rides with the technician at street level.
-        // The car stays in the middle: the map slides under it as it drives.
-        map.easeTo({ center: car, zoom: FOLLOW_ZOOM, duration: 700 });
+        // The car stays in the middle of the part of the map the customer can
+        // actually see: the sheet covers the bottom of the screen, so centring on
+        // the container would park the vehicle underneath it.
+        map.easeTo({
+          center: car,
+          zoom: FOLLOW_ZOOM,
+          duration: 700,
+          offset: [0, -Math.round(height * 0.28)],
+        });
         cameraRef.current = "follow";
       } else {
         // Still on the way: both ends of the trip in one view. The zoom is
