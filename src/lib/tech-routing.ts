@@ -40,6 +40,18 @@ function thin(coordinates: [number, number][], limit = 240): [number, number][] 
   return kept;
 }
 
+/**
+ * A departure Mapbox will accept.
+ *
+ * `toISOString()` emits milliseconds (`...T06:05:12.345Z`), which Directions
+ * rejects with a 422 for `depart_at`; its accepted forms end at whole seconds.
+ * Getting this wrong silently downgraded every traffic-aware route to the
+ * keyless fallback.
+ */
+function directionsTimestamp(date: Date): string {
+  return date.toISOString().replace(/\.\d+Z$/, "Z");
+}
+
 async function fetchJson(url: string, timeoutMs: number): Promise<any | null> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -73,7 +85,7 @@ export async function routeToAddress(
   const url =
     `https://api.mapbox.com/directions/v5/mapbox/driving-traffic/` +
     `${fromLon},${fromLat};${toLon},${toLat}` +
-    `?geometries=geojson&overview=full&depart_at=${encodeURIComponent(departAt.toISOString())}` +
+    `?geometries=geojson&overview=full&depart_at=${encodeURIComponent(directionsTimestamp(departAt))}` +
     `&access_token=${token}`;
 
   const json = await fetchJson(url, 3500);
