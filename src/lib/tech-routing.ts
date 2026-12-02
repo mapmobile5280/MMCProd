@@ -94,6 +94,21 @@ export async function routeToAddress(
   };
 }
 
+/** Whether a provider that knows about traffic (and so can be re-priced) exists. */
+export function hasTrafficProvider(): boolean {
+  return Boolean(process.env.MAPBOX_ACCESS_TOKEN || process.env.NEXT_PUBLIC_MAPBOX_ACCESS_TOKEN);
+}
+
+/**
+ * How long the keyless router stays benched after a failure.
+ *
+ * Its demo server refuses datacenter traffic, so every poll from the deployed
+ * app used to spend the full request timeout discovering that again. One failure
+ * benches it for a while, which keeps the straight-line fallback instant.
+ */
+const OSRM_COOLDOWN_MS = 10 * 60 * 1000;
+let osrmDownUntil = 0;
+
 /** Road route from the public OSRM demo server; no key required. */
 export async function routeViaOsrm(
   fromLat: number,
@@ -101,13 +116,19 @@ export async function routeViaOsrm(
   toLat: number,
   toLon: number
 ): Promise<Routed | null> {
+  if (Date.now() < osrmDownUntil) return null;
+
   const url =
     `https://router.project-osrm.org/route/v1/driving/` +
     `${fromLon},${fromLat};${toLon},${toLat}` +
     `?overview=full&geometries=geojson&alternatives=false&steps=false`;
 
   const json = await fetchJson(url, 3500);
-  if (json?.code && json.code !== "Ok") return null;
+  if (!json) {
+    osrmDownUntil = Date.now() + OSRM_COOLDOWN_MS;
+    return null;
+  }
+  if (json.code && json.code !== "Ok") return null;
   const route = json?.routes?.[0];
   if (!route?.duration || !route.distance) return null;
 

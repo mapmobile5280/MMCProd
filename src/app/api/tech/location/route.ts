@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { requireStaff } from "@/lib/api-auth";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { logAudit } from "@/lib/audit-logger";
+import { refreshRoutePlan } from "@/lib/route-refresh";
 
 /**
  * Ingest one GPS fix from the technician app.
@@ -44,7 +45,7 @@ export async function POST(request: Request) {
     if (bookingId) {
       const { data: booking } = await supabaseAdmin
         .from("bookings")
-        .select("id, assigned_tech_id, metadata, status")
+        .select("id, assigned_tech_id, metadata, status, latitude, longitude")
         .eq("id", bookingId)
         .maybeSingle();
 
@@ -95,7 +96,7 @@ export async function POST(request: Request) {
     if (bookingId) {
       const { data: current } = await supabaseAdmin
         .from("bookings")
-        .select("metadata")
+        .select("metadata, latitude, longitude")
         .eq("id", bookingId)
         .maybeSingle();
       const phase = current?.metadata?.job_phase;
@@ -112,6 +113,22 @@ export async function POST(request: Request) {
           })
           .eq("id", bookingId);
       }
+
+      // Traffic changes during a drive, so the frozen route is re-priced here —
+      // from an authenticated fix, guarded by phase, age and a per-job attempt
+      // limit — rather than from any public page load.
+      const destLat = Number(current?.latitude);
+      const destLon = Number(current?.longitude);
+      await refreshRoutePlan({
+        bookingId,
+        phase: "en_route",
+        metadata: current?.metadata || {},
+        fix: { latitude, longitude },
+        destination: {
+          latitude: current?.latitude == null || !Number.isFinite(destLat) ? null : destLat,
+          longitude: current?.longitude == null || !Number.isFinite(destLon) ? null : destLon,
+        },
+      });
     }
 
     // One audit line per job, not per ping: a fix every 30 s would bury the log.

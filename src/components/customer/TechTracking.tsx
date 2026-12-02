@@ -228,9 +228,9 @@ export function TechTracking({ bookingId }: { bookingId: string }) {
 
   // The card shows the arrival time from its own poll; only the map ticks faster.
   const eta = data.etaMinutes;
-  // What the current traffic adds on top of the free-flowing drive, so the
-  // number above reads as a real estimate rather than a clean-lab figure.
-  const trafficMinutes = Math.max(0, Math.round((data.route?.trafficDelaySeconds ?? 0) / 60));
+  // Traffic picks the route and prices the drive; it is never drawn. The only
+  // thing the customer sees is whether the number is traffic-aware.
+  const trafficAware = data.route?.source === "mapbox";
   const stale = data.fix?.stale ?? false;
   // A straight-line fallback is not a road route, so its number is marked as the
   // rough figure it is instead of posing as a routed ETA.
@@ -267,13 +267,8 @@ export function TechTracking({ bookingId }: { bookingId: string }) {
                   {approximate ? `~${eta}` : eta} min
                 </p>
                 <p className="text-[9px] font-bold uppercase tracking-widest text-foreground/45">
-                  away · refreshed every {cardCadenceMinutes} min
+                  {trafficAware ? `away · refreshed every ${cardCadenceMinutes} min` : "estimate · no live traffic"}
                 </p>
-                {trafficMinutes > 0 && (
-                  <p className="text-[9px] font-bold uppercase tracking-widest text-amber-300/80">
-                    +{trafficMinutes} min traffic
-                  </p>
-                )}
               </>
             ) : (
               <p className="text-[10px] font-bold uppercase tracking-widest text-foreground/40">
@@ -372,7 +367,9 @@ export function TrackingScreen({
   const countdown = useArrivalCountdown(data.arrivalAt);
   const stale = data.fix?.stale ?? false;
   const approximate = data.route?.source === "straight";
-  const trafficMinutes = Math.max(0, Math.round((data.route?.trafficDelaySeconds ?? 0) / 60));
+  // Only a route from a traffic-aware router is labelled as traffic-priced;
+  // anything else is called what it is.
+  const trafficAware = data.route?.source === "mapbox";
   const mapCadenceSeconds = Math.max(1, Math.round(LIVE_FIX_POLL_MS / 1_000));
   // "~" only on a real count: "~Arriving now" would read as a bug.
   const countdownLabel =
@@ -449,7 +446,7 @@ export function TrackingScreen({
             <p className="text-[2rem] font-black leading-none text-primary">{countdownLabel}</p>
             <p className="mt-1 text-[10px] font-bold uppercase tracking-widest text-white/45">
               {data.distanceMiles !== null ? `${data.distanceMiles.toFixed(1)} mi away` : "measuring"}
-              {trafficMinutes > 0 ? ` · +${trafficMinutes} min traffic` : ""}
+              {trafficAware ? "" : " · estimate, no live traffic"}
             </p>
           </>
         ) : (
