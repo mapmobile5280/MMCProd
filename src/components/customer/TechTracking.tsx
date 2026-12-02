@@ -22,7 +22,7 @@ import { supabase } from "@/lib/supabase";
 import { staffFetch } from "@/lib/staff-fetch";
 import { LIVE_FIX_POLL_MS, useLiveFix } from "@/lib/use-live-fix";
 import { slideMarker } from "@/lib/map-slide";
-import { drivenGeometry, routeProgress } from "@/lib/route-plan";
+import { routeProgress } from "@/lib/route-plan";
 import {
   ARRIVAL_RADIUS_MILES,
   CARD_POLL_MS,
@@ -692,18 +692,6 @@ function LiveTrackMap({ data, livePath }: { data: TrackingResponse; livePath?: s
         paint: { "line-color": brand, "line-width": 3, "line-opacity": 0.95 },
       });
 
-      // The stretch already driven, drawn dim on top of the plan so the customer
-      // can see progress along the route they were given rather than a line that
-      // is redrawn from the car each time it moves.
-      map.addSource("route-driven", { type: "geojson", data: empty });
-      map.addLayer({
-        id: "route-driven-line",
-        type: "line",
-        source: "route-driven",
-        layout: { "line-cap": "round", "line-join": "round" },
-        paint: { "line-color": "#94a3b8", "line-width": 3, "line-opacity": 0.45 },
-      });
-
       // The Mapbox badge belongs to Mapbox tiles; on the raster fallback it
       // would credit the wrong provider and cover our own credit line.
       if (!MAPBOX_TOKEN) {
@@ -770,25 +758,24 @@ function LiveTrackMap({ data, livePath }: { data: TrackingResponse; livePath?: s
         // frozen on the job, so it stays put while the car moves along it. Only a
         // job with no plan on file falls back to a straight line from the car.
         const planned = data.route?.geometry;
-        const coordinates: [number, number][] =
-          planned && planned.length > 1
-            ? planned
-            : [
-                [fix.longitude, fix.latitude],
-                [destination.longitude!, destination.latitude!],
-              ];
+        // Only the road still ahead is drawn. The stretch the car has already
+        // passed over is erased from the line rather than dimmed, so the map
+        // reads as "this much left" the moment the marker crosses it.
+        let coordinates: [number, number][] = [
+          [fix.longitude, fix.latitude],
+          [destination.longitude!, destination.latitude!],
+        ];
+        if (planned && planned.length > 1) {
+          const progress = routeProgress(planned, fix);
+          const from = progress ? Math.max(0, Math.min(planned.length - 2, progress.index - 1)) : 0;
+          const ahead = planned.slice(from);
+          coordinates = ahead.length > 1 ? ahead : planned;
+        }
         (map.getSource("route") as mapboxgl.GeoJSONSource | undefined)?.setData({
           type: "Feature",
           properties: {},
           geometry: { type: "LineString", coordinates },
         });
-
-        const driven = drivenGeometry(planned, routeProgress(planned, fix));
-        (map.getSource("route-driven") as mapboxgl.GeoJSONSource | undefined)?.setData(
-          driven && driven.length > 1
-            ? { type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: driven } }
-            : { type: "FeatureCollection", features: [] }
-        );
       }
 
       if (!techMarkerRef.current) {
@@ -841,14 +828,9 @@ function LiveTrackMap({ data, livePath }: { data: TrackingResponse; livePath?: s
       if (nearAddress) {
         // Nearly there: the customer wants the street the car is on, so the
         // camera rides with the technician at street level.
-        const point = map.project(car);
-        const drifted =
-          Math.abs(point.x - width / 2) > width * 0.12 ||
-          Math.abs(point.y - height / 2) > height * 0.12;
-        if (cameraRef.current !== "follow" || drifted) {
-          map.easeTo({ center: car, zoom: FOLLOW_ZOOM, duration: 700 });
-          cameraRef.current = "follow";
-        }
+        // The car stays in the middle: the map slides under it as it drives.
+        map.easeTo({ center: car, zoom: FOLLOW_ZOOM, duration: 700 });
+        cameraRef.current = "follow";
       } else {
         // Still on the way: both ends of the trip in one view. The zoom is
         // capped so street names stay readable — a whole-city view with
