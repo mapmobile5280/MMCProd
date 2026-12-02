@@ -403,6 +403,9 @@ export function TrackingScreen({
       ? `~${formatCountdown(countdown)}`
       : formatCountdown(countdown);
   const [shared, setShared] = useState(false);
+  // The job details start folded away: this screen is a live map, and the sheet
+  // used to cover more than half of it before the customer asked for anything.
+  const [detailsOpen, setDetailsOpen] = useState(false);
   const destination = data.destination;
   const mapsHref =
     destination.latitude !== null && destination.longitude !== null
@@ -421,7 +424,7 @@ export function TrackingScreen({
 
   return (
     <div className="fixed inset-0 z-[9999] overflow-hidden bg-[#050d12] text-white">
-      <LiveTrackMap data={data} liveFix={liveFix} />
+      <LiveTrackMap data={data} liveFix={liveFix} detailsOpen={detailsOpen} />
 
       {/* Scrims keep the map readable under the floating cards. */}
       <div className="pointer-events-none absolute inset-x-0 top-0 h-64 bg-gradient-to-b from-black/90 via-black/50 to-transparent" />
@@ -481,7 +484,11 @@ export function TrackingScreen({
       </div>
 
       {/* Status bubble */}
-      <div className="absolute bottom-[calc(56dvh+1rem)] left-3 flex items-center gap-2.5 rounded-2xl border border-white/10 bg-black/75 px-3 py-2 backdrop-blur-md">
+      <div
+        className={`absolute left-3 flex items-center gap-2.5 rounded-2xl border border-white/10 bg-black/75 px-3 py-2 backdrop-blur-md ${
+          detailsOpen ? "bottom-[calc(56dvh+1rem)]" : "bottom-[7.5rem]"
+        }`}
+      >
         <Car className="h-4 w-4 shrink-0 text-primary" />
         <p className="max-w-[9rem] text-[11px] font-bold leading-snug text-white/80">
           {data.arrived ? "Your technician is on site" : label}
@@ -528,9 +535,30 @@ export function TrackingScreen({
                 <MessageSquare className="h-4 w-4" />
               </a>
             )}
+            <button
+              type="button"
+              onClick={() => setDetailsOpen((open) => !open)}
+              aria-expanded={detailsOpen}
+              aria-label={detailsOpen ? "Hide job details" : "Show job details"}
+              className="flex h-11 w-11 items-center justify-center rounded-full border border-white/15 text-white/75 transition-colors hover:border-primary/50 hover:text-primary"
+            >
+              <ChevronDown className={`h-4 w-4 transition-transform ${detailsOpen ? "rotate-180" : ""}`} />
+            </button>
           </div>
         </div>
 
+        {!detailsOpen && (
+          <p className="px-5 pb-1 pt-1 text-[10px] font-bold uppercase tracking-widest text-white/45">
+            {data.arrived
+              ? "On site"
+              : countdown !== null
+                ? `${countdownLabel} · ${distanceLeft !== null ? `${distanceLeft.toFixed(1)} mi` : "measuring"}`
+                : "Locating"}
+          </p>
+        )}
+
+        {detailsOpen && (
+          <>
         {/* Vehicle strip */}
         <div className="mx-5 mt-3 flex items-center gap-3 rounded-2xl border border-white/10 bg-white/[0.03] px-3 py-2.5">
           <Car className="h-5 w-5 shrink-0 text-primary" />
@@ -611,6 +639,8 @@ export function TrackingScreen({
             Refresh
           </button>
         </div>
+          </>
+        )}
       </div>
     </div>
   );
@@ -626,10 +656,13 @@ export function TrackingScreen({
 function LiveTrackMap({
   data,
   liveFix,
+  detailsOpen,
 }: {
   data: TrackingResponse;
   /** Position feed shared with the overlay, so both count down from one fix. */
   liveFix: ReturnType<typeof useLiveFix>;
+  /** Whether the bottom sheet is expanded, so the fit pads for what it covers. */
+  detailsOpen: boolean;
 }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<mapboxgl.Map | null>(null);
@@ -842,6 +875,9 @@ function LiveTrackMap({
       const car: [number, number] = [fix.longitude, fix.latitude];
       const address: [number, number] = [destination.longitude!, destination.latitude!];
       const { clientWidth: width, clientHeight: height } = map.getContainer();
+      // The folded sheet covers far less of the screen, so the trip fits into
+      // more of the map instead of being squeezed above a tall panel.
+      const sheetPadding = detailsOpen ? 260 : 120;
       // Measured from the live fix, not the slower payload, so the camera drops
       // to street level as soon as the car crosses the half mile — not up to a
       // poll later.
@@ -852,15 +888,9 @@ function LiveTrackMap({
       if (nearAddress) {
         // Nearly there: the customer wants the street the car is on, so the
         // camera rides with the technician at street level.
-        // The car stays in the middle of the part of the map the customer can
-        // actually see: the sheet covers the bottom of the screen, so centring on
-        // the container would park the vehicle underneath it.
-        map.easeTo({
-          center: car,
-          zoom: FOLLOW_ZOOM,
-          duration: 700,
-          offset: [0, -Math.round(height * 0.28)],
-        });
+        // Dead centre, both axes: the details are folded away, so the car is the
+        // middle of the screen and the map slides underneath it.
+        map.easeTo({ center: car, zoom: FOLLOW_ZOOM, duration: 700 });
         cameraRef.current = "follow";
       } else {
         // Still on the way: both ends of the trip in one view. The zoom is
@@ -870,7 +900,7 @@ function LiveTrackMap({
         const bounds = new mapboxgl.LngLatBounds(address, address);
         bounds.extend(car);
         const camera = map.cameraForBounds(bounds, {
-          padding: { top: 150, bottom: 260, left: 60, right: 60 },
+          padding: { top: 150, bottom: sheetPadding, left: 60, right: 60 },
         });
         const zoom = Math.max(camera?.zoom ?? TRIP_MIN_ZOOM, TRIP_MIN_ZOOM);
         const center = camera?.center ?? {
@@ -913,7 +943,7 @@ function LiveTrackMap({
                 );
                 bounds.extend([fix.longitude, fix.latitude]);
                 const camera = map.cameraForBounds(bounds, {
-                  padding: { top: 150, bottom: 260, left: 60, right: 60 },
+                  padding: { top: 150, bottom: detailsOpen ? 260 : 120, left: 60, right: 60 },
                 });
                 map.easeTo({
                   center: camera?.center ?? [fix.longitude, fix.latitude],
