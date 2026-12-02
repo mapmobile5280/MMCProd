@@ -23,6 +23,7 @@ import { formatActivity, formatCalendarDay } from "@/lib/datetime";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent } from "@/components/ui/card";
+import { TechTracking } from "@/components/customer/TechTracking";
 
 type JobRow = {
   id: string;
@@ -399,6 +400,11 @@ export default function JobConsolePage() {
               </div>
             </CardContent>
           </Card>
+
+          {/* The customer's live view, opened from the office. Staff are the only
+              ones who may see a seeded walkthrough's hand-placed drive, and this
+              is where they do it. */}
+          {detail.job.assigned_tech_id && <TechTracking bookingId={detail.job.id} />}
 
           <div className="grid gap-5 lg:grid-cols-2">
             <Card className="glass-card border-white/10">
