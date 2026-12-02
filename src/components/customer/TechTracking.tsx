@@ -22,7 +22,7 @@ import { supabase } from "@/lib/supabase";
 import { staffFetch } from "@/lib/staff-fetch";
 import { LIVE_FIX_POLL_MS, useLiveFix } from "@/lib/use-live-fix";
 import { slideMarker } from "@/lib/map-slide";
-import { drivenGeometry, milesAlongRoute, pointAlongRoute, routeProgress } from "@/lib/route-plan";
+import { drivenGeometry, routeProgress } from "@/lib/route-plan";
 import {
   ARRIVAL_RADIUS_MILES,
   CARD_POLL_MS,
@@ -39,7 +39,12 @@ import {
 const MAPBOX_TOKEN = process.env.NEXT_PUBLIC_MAPBOX_ACCESS_TOKEN || "";
 
 /** How long the car takes to travel the distance between two fixes. */
-const ROUTE_SLIDE_MS = 3_600;
+/** Inside this many miles of the address the map follows the car closely. */
+const CLOSE_TO_DESTINATION_MILES = 0.5;
+/** Never so far out that street names stop being readable; crop the trip instead. */
+const TRIP_MIN_ZOOM = 13.5;
+/** The street-level follow once the technician is nearly there. */
+const FOLLOW_ZOOM = 16;
 
 /** Satisfies the library's required-token check for a non-Mapbox raster style. */
 const PLACEHOLDER_TOKEN = "pk.no-mapbox-token";
@@ -604,11 +609,9 @@ function LiveTrackMap({ data, livePath }: { data: TrackingResponse; livePath?: s
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<mapboxgl.Map | null>(null);
   const techMarkerRef = useRef<mapboxgl.Marker | null>(null);
-  /** Distance along the drawn route the car has been animated to. */
-  const followRef = useRef<{ key: string; miles: number } | null>(null);
-  const animRef = useRef<number | null>(null);
   const destMarkerRef = useRef<mapboxgl.Marker | null>(null);
-  const fittedRef = useRef(false);
+  /** Which camera rule is currently applied: the whole trip, or the car. */
+  const cameraRef = useRef<"trip" | "follow" | null>(null);
   const [ready, setReady] = useState(false);
   const [mapError, setMapError] = useState<string | null>(null);
 
@@ -724,12 +727,9 @@ function LiveTrackMap({ data, livePath }: { data: TrackingResponse; livePath?: s
       destMarkerRef.current?.remove();
       techMarkerRef.current = null;
       destMarkerRef.current = null;
-      if (animRef.current !== null) cancelAnimationFrame(animRef.current);
-      animRef.current = null;
-      followRef.current = null;
       map.remove();
       mapRef.current = null;
-      fittedRef.current = false;
+      cameraRef.current = null;
     };
   }, []);
 
@@ -815,67 +815,58 @@ function LiveTrackMap({ data, livePath }: { data: TrackingResponse; livePath?: s
           .addTo(map);
       }
 
-      // The technician drives the line the customer was shown, not the straight
-      // chord between two GPS fixes. The fix is projected onto the route and the
-      // car travels along the route's own geometry, so it takes the corners the
-      // crew was given instead of cutting across blocks. A job with no route
-      // geometry still moves, straight from fix to fix.
-      const routeLine = data.route?.geometry && data.route.geometry.length > 1 ? data.route.geometry : null;
-      const target = routeLine ? milesAlongRoute(routeLine, fix) : null;
-
-      if (routeLine && target !== null) {
-        const key = `${routeLine.length}:${routeLine[0][0]},${routeLine[0][1]}`;
-        const previous = followRef.current?.key === key ? followRef.current.miles : null;
-        const from = previous ?? target;
-
-        if (animRef.current !== null) cancelAnimationFrame(animRef.current);
-        const startedAt = performance.now();
-        const stepFrame = (now: number) => {
-          const t = Math.min((now - startedAt) / ROUTE_SLIDE_MS, 1);
-          const at = from + (target - from) * t;
-          const next = pointAlongRoute(routeLine, at);
-          if (next && techMarkerRef.current) {
-            techMarkerRef.current.setLngLat(next.point);
-            techMarkerRef.current.setRotation(next.bearing);
-          }
-          animRef.current = t < 1 ? requestAnimationFrame(stepFrame) : null;
-        };
-        animRef.current = requestAnimationFrame(stepFrame);
-        followRef.current = { key, miles: target };
-      } else if (techMarkerRef.current) {
+      // A technician is a person, not a train. Real fixes wander off the drawn
+      // line at a turn, a driveway, a detour or a parking spot, and snapping the
+      // car onto the route would show a trip the crew never drove. The marker
+      // follows the fix itself; the route stays as the planned line only.
+      if (techMarkerRef.current) {
         slideMarker(techMarkerRef.current, [fix.longitude, fix.latitude]);
-        techMarkerRef.current.setRotation(Number(fix.heading) || 0);
+        const heading = Number(fix.heading);
+        if (Number.isFinite(heading)) techMarkerRef.current.setRotation(heading);
       }
     }
 
-    if (!fittedRef.current && hasDest && fix) {
-      const bounds = new mapboxgl.LngLatBounds(
-        [destination.longitude!, destination.latitude!],
-        [destination.longitude!, destination.latitude!]
-      );
-      bounds.extend([fix.longitude, fix.latitude]);
-      map.fitBounds(bounds, { padding: { top: 150, bottom: 260, left: 60, right: 60 }, maxZoom: 14.5, duration: 0 });
-      fittedRef.current = true;
-    } else if (fix) {
-      // Keep the car in frame. The map fits once when it opens, so a technician
-      // still a few miles out would otherwise drive straight off the screen and
-      // the customer would be watching an empty map. It only refits when the
-      // car leaves the view, so a reader who pans around keeps their view while
-      // the technician stays visible.
-      const point = map.project([fix.longitude, fix.latitude]);
+    if (hasDest && fix) {
+      const car: [number, number] = [fix.longitude, fix.latitude];
+      const address: [number, number] = [destination.longitude!, destination.latitude!];
       const { clientWidth: width, clientHeight: height } = map.getContainer();
-      const margin = 60;
-      if (point.x < margin || point.y < margin || point.x > width - margin || point.y > height - margin) {
-        const bounds = new mapboxgl.LngLatBounds(
-          [fix.longitude, fix.latitude],
-          [fix.longitude, fix.latitude]
-        );
-        if (hasDest) bounds.extend([destination.longitude!, destination.latitude!]);
-        map.fitBounds(bounds, {
+      const nearAddress =
+        data.distanceMiles !== null && data.distanceMiles <= CLOSE_TO_DESTINATION_MILES;
+
+      if (nearAddress) {
+        // Nearly there: the customer wants the street the car is on, so the
+        // camera rides with the technician at street level.
+        const point = map.project(car);
+        const drifted =
+          Math.abs(point.x - width / 2) > width * 0.12 ||
+          Math.abs(point.y - height / 2) > height * 0.12;
+        if (cameraRef.current !== "follow" || drifted) {
+          map.easeTo({ center: car, zoom: FOLLOW_ZOOM, duration: 700 });
+          cameraRef.current = "follow";
+        }
+      } else {
+        // Still on the way: both ends of the trip in one view. The zoom is
+        // capped so street names stay readable — a whole-city view with
+        // unreadable labels helps nobody — which crops the view when the drive
+        // is long instead of shrinking it past legibility.
+        const bounds = new mapboxgl.LngLatBounds(address, address);
+        bounds.extend(car);
+        const camera = map.cameraForBounds(bounds, {
           padding: { top: 150, bottom: 260, left: 60, right: 60 },
-          maxZoom: 14.5,
-          duration: 600,
         });
+        const zoom = Math.max(camera?.zoom ?? TRIP_MIN_ZOOM, TRIP_MIN_ZOOM);
+        const center = camera?.center ?? {
+          lng: (car[0] + address[0]) / 2,
+          lat: (car[1] + address[1]) / 2,
+        };
+        const carPoint = map.project(car);
+        const addressPoint = map.project(address);
+        const outOfView = (p: { x: number; y: number }) =>
+          p.x < 48 || p.y < 110 || p.x > width - 48 || p.y > height - 48;
+        if (cameraRef.current !== "trip" || outOfView(carPoint) || outOfView(addressPoint)) {
+          map.easeTo({ center, zoom, duration: 700 });
+          cameraRef.current = "trip";
+        }
       }
     }
   }, [data, ready, liveFix]);
@@ -892,16 +883,26 @@ function LiveTrackMap({ data, livePath }: { data: TrackingResponse; livePath?: s
             const { destination, fix } = data;
             if (!map) return;
             if (destination.latitude !== null && destination.longitude !== null && fix) {
-              const bounds = new mapboxgl.LngLatBounds(
-                [destination.longitude, destination.latitude],
-                [destination.longitude, destination.latitude]
-              );
-              bounds.extend([fix.longitude, fix.latitude]);
-              map.fitBounds(bounds, {
-                padding: { top: 150, bottom: 260, left: 60, right: 60 },
-                maxZoom: 14.5,
-                duration: 600,
-              });
+              const nearAddress =
+                data.distanceMiles !== null && data.distanceMiles <= CLOSE_TO_DESTINATION_MILES;
+              if (nearAddress) {
+                map.easeTo({ center: [fix.longitude, fix.latitude], zoom: FOLLOW_ZOOM, duration: 700 });
+              } else {
+                const bounds = new mapboxgl.LngLatBounds(
+                  [destination.longitude, destination.latitude],
+                  [destination.longitude, destination.latitude]
+                );
+                bounds.extend([fix.longitude, fix.latitude]);
+                const camera = map.cameraForBounds(bounds, {
+                  padding: { top: 150, bottom: 260, left: 60, right: 60 },
+                });
+                map.easeTo({
+                  center: camera?.center ?? [fix.longitude, fix.latitude],
+                  zoom: Math.max(camera?.zoom ?? TRIP_MIN_ZOOM, TRIP_MIN_ZOOM),
+                  duration: 700,
+                });
+              }
+              cameraRef.current = nearAddress ? "follow" : "trip";
             } else if (destination.latitude !== null && destination.longitude !== null) {
               map.easeTo({ center: [destination.longitude, destination.latitude], zoom: 14, duration: 600 });
             }
