@@ -39,7 +39,6 @@ import {
 
 const MAPBOX_TOKEN = process.env.NEXT_PUBLIC_MAPBOX_ACCESS_TOKEN || "";
 
-/** How long the car takes to travel the distance between two fixes. */
 /** Inside this many miles of the address the map follows the car closely. */
 const CLOSE_TO_DESTINATION_MILES = 0.5;
 /** Never so far out that street names stop being readable; crop the trip instead. */
@@ -92,6 +91,16 @@ function brandColor() {
 }
 
 type TrackingResponse = TrackingPayload & { phaseLabel?: string };
+
+/** What the route's source lets the UI claim about its own number. */
+function routeFlags(source: string | undefined) {
+  return {
+    /** A traffic-aware router priced this drive, so it is not an estimate. */
+    trafficAware: source === "mapbox",
+    /** A straight line is not a road, so its minutes are marked rough. */
+    approximate: source === "straight",
+  };
+}
 
 async function authHeader(): Promise<Record<string, string>> {
   const {
@@ -236,11 +245,8 @@ export function TechTracking({ bookingId }: { bookingId: string }) {
   const eta = data.etaMinutes;
   // Traffic picks the route and prices the drive; it is never drawn. The only
   // thing the customer sees is whether the number is traffic-aware.
-  const trafficAware = data.route?.source === "mapbox";
+  const { trafficAware, approximate } = routeFlags(data.route?.source);
   const stale = data.fix?.stale ?? false;
-  // A straight-line fallback is not a road route, so its number is marked as the
-  // rough figure it is instead of posing as a routed ETA.
-  const approximate = data.route?.source === "straight";
   const cardCadenceMinutes = Math.max(1, Math.round(CARD_POLL_MS / 60_000));
 
   return (
@@ -374,47 +380,13 @@ export function TrackingScreen({
   // payload can be two minutes old on the card, and an ETA that ignores a car
   // which has just moved half a mile is the thing customers notice.
   const liveFix = useLiveFix(data.bookingId, Boolean(MAPBOX_TOKEN), livePath);
-  const liveEstimate = useMemo(() => {
-    const geometry = data.route?.geometry;
-    const duration = data.route?.durationSeconds;
-    if (!liveFix || !geometry || !duration) return null;
-    const progress = routeProgress(geometry, liveFix);
-    if (!progress) return null;
-    const seconds = Math.max(30, Math.round(duration * (1 - progress.fraction)));
-    return {
-      arrivalAt: new Date(Date.now() + seconds * 1_000).toISOString(),
-      seconds,
-      miles: progress.milesRemaining,
-    };
-  }, [liveFix, data.route]);
-  // Arrival is a geofence around the newest fix too: a payload that was computed
-  // while the car was at the address must not keep saying "on site" after it has
-  // moved away, nor hide the countdown behind a stale flag.
-  const liveMiles =
-    liveFix && data.destination.latitude !== null && data.destination.longitude !== null
-      ? distanceMiles(
-          liveFix.latitude,
-          liveFix.longitude,
-          data.destination.latitude,
-          data.destination.longitude
-        )
-      : null;
-  const arrived = liveMiles !== null ? liveMiles <= ARRIVAL_RADIUS_MILES : data.arrived;
-  const distanceLeft = arrived ? 0 : liveEstimate?.miles ?? liveMiles ?? data.distanceMiles;
-  const countdown = useArrivalCountdown(
-    arrived ? data.arrivalAt : liveEstimate?.arrivalAt ?? data.arrivalAt
-  );
-  const stale = data.fix?.stale ?? false;
-  const approximate = data.route?.source === "straight";
-  // Only a route from a traffic-aware router is labelled as traffic-priced;
-  // anything else is called what it is.
-  const trafficAware = data.route?.source === "mapbox";
+  const { arrived, distanceLeft, countdown, countdownLabel, trafficAware, approximate, stale } =
+    useLiveTracking(data, liveFix);
   const mapCadenceSeconds = Math.max(1, Math.round(LIVE_FIX_POLL_MS / 1_000));
-  // "~" only on a real count: "~Arriving now" would read as a bug.
-  const countdownLabel =
-    approximate && countdown !== null && countdown > 60
-      ? `~${formatCountdown(countdown)}`
-      : formatCountdown(countdown);
+  // One wording for the places the screen states the same thing.
+  const statusText = arrived ? "On site" : countdown !== null ? countdownLabel : "Locating";
+  const stripStatus = arrived ? "On site" : countdown !== null ? countdownLabel : "—";
+  const distanceText = distanceLeft !== null ? `${distanceLeft.toFixed(1)} mi` : "measuring";
   const [shared, setShared] = useState(false);
   // The job details start folded away: this screen is a live map, and the sheet
   // used to cover more than half of it before the customer asked for anything.
@@ -487,7 +459,7 @@ export function TrackingScreen({
           <>
             <p className="text-[2rem] font-black leading-none text-primary">{countdownLabel}</p>
             <p className="mt-1 text-[10px] font-bold uppercase tracking-widest text-white/45">
-              {distanceLeft !== null ? `${distanceLeft.toFixed(1)} mi away` : "measuring"}
+              {distanceText} away
               {trafficAware ? "" : " · estimate, no live traffic"}
             </p>
           </>
@@ -528,11 +500,8 @@ export function TrackingScreen({
               </p>
               {!detailsOpen && (
                 <p className="truncate text-[10px] font-black uppercase tracking-widest text-primary">
-                  {arrived
-                    ? "On site"
-                    : countdown !== null
-                      ? `${countdownLabel} · ${distanceLeft !== null ? `${distanceLeft.toFixed(1)} mi` : "measuring"}`
-                      : "Locating"}
+                  {statusText}
+                  {countdown !== null && !arrived ? ` · ${distanceText}` : ""}
                 </p>
               )}
             </div>
@@ -598,13 +567,13 @@ export function TrackingScreen({
           <div className="min-w-0 flex-1 px-2">
             <p className="text-[8px] font-black uppercase tracking-widest text-white/35">Arriving</p>
             <p className="truncate text-[11px] font-black uppercase text-white/85">
-              {arrived ? "On site" : countdown !== null ? countdownLabel : "—"}
+              {stripStatus}
             </p>
           </div>
           <div className="min-w-0 flex-1 pl-2">
             <p className="text-[8px] font-black uppercase tracking-widest text-white/35">Distance</p>
             <p className="truncate text-[11px] font-black uppercase text-white/85">
-              {distanceLeft !== null ? `${distanceLeft.toFixed(1)} mi` : "—"}
+              {distanceLeft !== null ? distanceText : "—"}
             </p>
           </div>
         </div>
@@ -658,6 +627,62 @@ export function TrackingScreen({
       </div>
     </div>
   );
+}
+
+/**
+ * The numbers the tracking screen shows, measured from the newest fix when one
+ * exists and from the payload otherwise.
+ *
+ * A payload can be two minutes old on the card while the car has moved half a
+ * mile, so the live fix wins: it sets the arrival fence, the miles left and the
+ * countdown the sheet ticks. One hook so the card, the sheet and the map agree.
+ */
+function useLiveTracking(data: TrackingResponse, liveFix: ReturnType<typeof useLiveFix>) {
+  const liveEstimate = useMemo(() => {
+    const geometry = data.route?.geometry;
+    const duration = data.route?.durationSeconds;
+    if (!liveFix || !geometry || !duration) return null;
+    const progress = routeProgress(geometry, liveFix);
+    if (!progress) return null;
+    const seconds = Math.max(30, Math.round(duration * (1 - progress.fraction)));
+    return {
+      arrivalAt: new Date(Date.now() + seconds * 1_000).toISOString(),
+      seconds,
+      miles: progress.milesRemaining,
+    };
+  }, [liveFix, data.route]);
+
+  // Arrival is a geofence around the newest fix too: a payload computed while the
+  // car was at the address must not keep saying "on site" after it moved away.
+  const liveMiles =
+    liveFix && data.destination.latitude !== null && data.destination.longitude !== null
+      ? distanceMiles(
+          liveFix.latitude,
+          liveFix.longitude,
+          data.destination.latitude,
+          data.destination.longitude
+        )
+      : null;
+  const arrived = liveMiles !== null ? liveMiles <= ARRIVAL_RADIUS_MILES : data.arrived;
+  const countdown = useArrivalCountdown(
+    arrived ? data.arrivalAt : liveEstimate?.arrivalAt ?? data.arrivalAt
+  );
+  const { trafficAware, approximate } = routeFlags(data.route?.source);
+  // "~" only on a real count: "~Arriving now" would read as a bug.
+  const countdownLabel =
+    approximate && countdown !== null && countdown > 60
+      ? `~${formatCountdown(countdown)}`
+      : formatCountdown(countdown);
+
+  return {
+    arrived,
+    countdown,
+    countdownLabel,
+    distanceLeft: arrived ? 0 : liveEstimate?.miles ?? liveMiles ?? data.distanceMiles,
+    trafficAware,
+    approximate,
+    stale: data.fix?.stale ?? false,
+  };
 }
 
 /**

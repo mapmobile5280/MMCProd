@@ -56,16 +56,6 @@ export type RouteProgress = {
 
 const EARTH_RADIUS_MILES = 3958.8;
 
-/** Compass bearing of a segment, for pointing the car down the road. */
-export function bearingDegrees(a: [number, number], b: [number, number]): number {
-  const lat1 = (a[1] * Math.PI) / 180;
-  const lat2 = (b[1] * Math.PI) / 180;
-  const dLon = ((b[0] - a[0]) * Math.PI) / 180;
-  const y = Math.sin(dLon) * Math.cos(lat2);
-  const x = Math.cos(lat1) * Math.sin(lat2) - Math.sin(lat1) * Math.cos(lat2) * Math.cos(dLon);
-  return (Math.atan2(y, x) * 180 / Math.PI + 360) % 360;
-}
-
 /** Cumulative miles at each vertex of the line. */
 function cumulativeMiles(geometry: [number, number][]): number[] {
   const cumulative = [0];
@@ -128,13 +118,6 @@ export function projectOnRoute(
   return { miles: bestMiles, offsetMiles: best, index: bestIndex };
 }
 
-export function milesAlongRoute(
-  geometry: [number, number][] | null | undefined,
-  fix: { latitude: number; longitude: number } | null | undefined
-): number | null {
-  return projectOnRoute(geometry, fix)?.miles ?? null;
-}
-
 /** Length of a polyline in miles. */
 export function routeMiles(geometry: [number, number][] | null | undefined): number {
   if (!geometry || geometry.length < 2) return 0;
@@ -142,33 +125,7 @@ export function routeMiles(geometry: [number, number][] | null | undefined): num
   return cumulative[cumulative.length - 1];
 }
 
-/** The point and heading a given distance along the route. */
-export function pointAlongRoute(
-  geometry: [number, number][] | null | undefined,
-  miles: number
-): { point: [number, number]; bearing: number } | null {
-  if (!geometry || geometry.length < 2) return null;
-  const cumulative = cumulativeMiles(geometry);
-  const total = cumulative[cumulative.length - 1];
-  if (!(total > 0)) return null;
-
-  const target = Math.min(total, Math.max(0, miles));
-  let index = 1;
-  while (index < cumulative.length - 1 && cumulative[index] < target) index += 1;
-
-  const startMiles = cumulative[index - 1];
-  const endMiles = cumulative[index];
-  const t = endMiles > startMiles ? (target - startMiles) / (endMiles - startMiles) : 0;
-  const a = geometry[index - 1];
-  const b = geometry[index] ?? a;
-
-  return {
-    point: [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t],
-    bearing: bearingDegrees(a, b),
-  };
-}
-
-export function segmentMiles(a: [number, number], b: [number, number]): number {
+function segmentMiles(a: [number, number], b: [number, number]): number {
   const [lon1, lat1] = a;
   const [lon2, lat2] = b;
   const dLat = ((lat2 - lat1) * Math.PI) / 180;
@@ -232,15 +189,6 @@ export function planRemainingSeconds(
   }
   if (!(plan.durationSeconds > 0)) return null;
   return Math.max(30, Math.round(plan.durationSeconds * (1 - progress.fraction)));
-}
-
-/** The part of the plan already behind the technician, for the dimmed layer. */
-export function drivenGeometry(
-  geometry: [number, number][] | null | undefined,
-  progress: RouteProgress | null | undefined
-): [number, number][] | null {
-  if (!geometry || geometry.length < 2 || !progress || progress.index < 1) return null;
-  return geometry.slice(0, progress.index + 1);
 }
 
 /**
