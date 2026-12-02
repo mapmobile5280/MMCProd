@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { fixAgeSeconds, fixIsStale } from "@/lib/tech-tracking";
 import { bookingByTrackingToken } from "@/lib/tracking-token";
+import { isDemoBooking } from "@/lib/seeded-jobs";
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -28,11 +29,16 @@ export async function GET(
   try {
     const { data: booking } = await supabase
       .from("bookings")
-      .select("id, assigned_tech_id")
+      .select("id, assigned_tech_id, metadata")
       .eq("id", match.id)
       .maybeSingle();
 
-    if (!booking?.assigned_tech_id) {
+    // Same rule as the payload: no hand-placed positions for demo bookings.
+    if (!booking || isDemoBooking(booking)) {
+      return NextResponse.json({ error: "This tracking link is not valid." }, { status: 404 });
+    }
+
+    if (!booking.assigned_tech_id) {
       return NextResponse.json({ fix: null }, { headers: { "Cache-Control": "no-store" } });
     }
 

@@ -16,6 +16,21 @@ export function isSeededBooking(booking: WithMetadata | null | undefined): boole
   return record.seeded === true || Boolean(record.seed_key);
 }
 
+/**
+ * A walkthrough row: seeded map coverage (metadata.seeded / seed_key) or a demo
+ * customer's booking (metadata.demo / demo_key).
+ *
+ * These rows make screens look populated, and any technician position attached
+ * to one was placed by hand rather than reported by a phone. Nothing that shows
+ * a live drive may serve them, or a customer watches a car that does not exist.
+ */
+export function isDemoBooking(booking: WithMetadata | null | undefined): boolean {
+  const meta = booking?.metadata;
+  if (!meta || typeof meta !== "object") return false;
+  const record = meta as Record<string, unknown>;
+  return record.demo === true || Boolean(record.demo_key) || isSeededBooking(booking);
+}
+
 /** Rows a real customer actually booked, in their original order. */
 export function realBookings<T extends WithMetadata>(rows: T[] | null | undefined): T[] {
   return (rows ?? []).filter((row) => !isSeededBooking(row));

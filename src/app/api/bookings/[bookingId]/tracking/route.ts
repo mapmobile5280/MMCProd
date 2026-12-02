@@ -12,6 +12,7 @@ import {
 } from "@/lib/tech-tracking";
 import { routeToAddress } from "@/lib/tech-routing";
 import { readRoutePlan, routeProgress } from "@/lib/route-plan";
+import { isDemoBooking } from "@/lib/seeded-jobs";
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -96,6 +97,14 @@ export async function GET(
     if (error) throw error;
     if (!booking) {
       return NextResponse.json({ error: "Job not found" }, { status: 404 });
+    }
+    // Seeded and demo jobs carry hand-placed positions, so there is no drive to
+    // show; refusing here keeps the same rule as the public link.
+    if (isDemoBooking(booking)) {
+      return NextResponse.json(
+        { error: "Live tracking is not available for this job" },
+        { status: 404 }
+      );
     }
 
     // Vehicles have no foreign key on bookings either, so the row (when one is

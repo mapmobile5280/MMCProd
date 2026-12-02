@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { requireStaff } from "@/lib/api-auth";
 import { createClient } from "@supabase/supabase-js";
 import { ensureTrackingToken } from "@/lib/tracking-token";
+import { isDemoBooking } from "@/lib/seeded-jobs";
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -42,12 +43,20 @@ export async function POST(
 
   const { data: booking } = await supabase
     .from("bookings")
-    .select("id, user_id, status, tracking_token")
+    .select("id, user_id, status, tracking_token, metadata")
     .eq("id", bookingId)
     .maybeSingle();
 
   if (!booking) {
     return NextResponse.json({ error: "Job not found" }, { status: 404 });
+  }
+  // Never mint a link for a demo job: a customer would be sent to a car that
+  // never drove.
+  if (isDemoBooking(booking)) {
+    return NextResponse.json(
+      { error: "Live tracking is not available for this job" },
+      { status: 404 }
+    );
   }
   if (!isStaff && booking.user_id !== viewerId) {
     return NextResponse.json({ error: "This job is not yours" }, { status: 403 });

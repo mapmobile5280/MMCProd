@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { requireStaff } from "@/lib/api-auth";
 import { fixAgeSeconds, fixIsStale } from "@/lib/tech-tracking";
+import { isDemoBooking } from "@/lib/seeded-jobs";
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -48,12 +49,18 @@ export async function GET(
   try {
     const { data: booking } = await supabase
       .from("bookings")
-      .select("id, user_id, assigned_tech_id")
+      .select("id, user_id, assigned_tech_id, metadata")
       .eq("id", bookingId)
       .maybeSingle();
 
     if (!booking) {
       return NextResponse.json({ error: "Job not found" }, { status: 404 });
+    }
+    if (isDemoBooking(booking)) {
+      return NextResponse.json(
+        { error: "Live tracking is not available for this job" },
+        { status: 404 }
+      );
     }
 
     if (!isStaff && booking.user_id !== viewerId && booking.assigned_tech_id !== viewerId) {

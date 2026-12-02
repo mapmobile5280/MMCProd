@@ -11,6 +11,7 @@ import {
 import { routeToAddress } from "@/lib/tech-routing";
 import { readRoutePlan, routeProgress } from "@/lib/route-plan";
 import { bookingByTrackingToken } from "@/lib/tracking-token";
+import { isDemoBooking } from "@/lib/seeded-jobs";
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -52,6 +53,12 @@ export async function GET(
       .maybeSingle();
 
     if (!booking) {
+      return NextResponse.json({ error: "This tracking link is not valid." }, { status: 404 });
+    }
+
+    // A seeded or demo booking has a hand-placed technician, not a drive: the
+    // link answers exactly like an expired one rather than show a fake journey.
+    if (isDemoBooking(booking)) {
       return NextResponse.json({ error: "This tracking link is not valid." }, { status: 404 });
     }
 
