@@ -98,9 +98,11 @@ export async function GET(
     if (!booking) {
       return NextResponse.json({ error: "Job not found" }, { status: 404 });
     }
-    // Seeded and demo jobs carry hand-placed positions, so there is no drive to
-    // show; refusing here keeps the same rule as the public link.
-    if (isDemoBooking(booking)) {
+    // Seeded and demo jobs carry hand-placed positions, so there is no drive a
+    // customer should ever see. Staff keep access on purpose: it is how the
+    // seeded walkthrough is demoed from the office, and it never leaves a
+    // session — the public link answers 404 for the same row.
+    if (isDemoBooking(booking) && !isStaff) {
       return NextResponse.json(
         { error: "Live tracking is not available for this job" },
         { status: 404 }

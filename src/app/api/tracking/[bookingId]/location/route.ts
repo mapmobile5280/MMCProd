@@ -56,7 +56,9 @@ export async function GET(
     if (!booking) {
       return NextResponse.json({ error: "Job not found" }, { status: 404 });
     }
-    if (isDemoBooking(booking)) {
+    // Same split as the payload: staff may watch the seeded walkthrough, a
+    // customer may not be shown a hand-placed position.
+    if (isDemoBooking(booking) && !isStaff) {
       return NextResponse.json(
         { error: "Live tracking is not available for this job" },
         { status: 404 }
