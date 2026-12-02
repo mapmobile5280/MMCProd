@@ -36,6 +36,102 @@ export type RouteProgress = {
 
 const EARTH_RADIUS_MILES = 3958.8;
 
+/** Compass bearing of a segment, for pointing the car down the road. */
+export function bearingDegrees(a: [number, number], b: [number, number]): number {
+  const lat1 = (a[1] * Math.PI) / 180;
+  const lat2 = (b[1] * Math.PI) / 180;
+  const dLon = ((b[0] - a[0]) * Math.PI) / 180;
+  const y = Math.sin(dLon) * Math.cos(lat2);
+  const x = Math.cos(lat1) * Math.sin(lat2) - Math.sin(lat1) * Math.cos(lat2) * Math.cos(dLon);
+  return (Math.atan2(y, x) * 180 / Math.PI + 360) % 360;
+}
+
+/** Cumulative miles at each vertex of the line. */
+function cumulativeMiles(geometry: [number, number][]): number[] {
+  const cumulative = [0];
+  for (let i = 1; i < geometry.length; i += 1) {
+    cumulative.push(cumulative[i - 1] + segmentMiles(geometry[i - 1], geometry[i]));
+  }
+  return cumulative;
+}
+
+/** Where along the segment the point projects, as 0 → start, 1 → end. */
+function projectOnSegment(
+  a: [number, number],
+  b: [number, number],
+  p: [number, number]
+): number {
+  // Local equirectangular flattening: over one route segment in one city this is
+  // far below GPS noise, and it keeps the projection to plain arithmetic.
+  const scale = Math.cos((((a[1] + b[1]) / 2) * Math.PI) / 180);
+  const ax = a[0] * scale;
+  const bx = b[0] * scale;
+  const px = p[0] * scale;
+  const dx = bx - ax;
+  const dy = b[1] - a[1];
+  const lengthSquared = dx * dx + dy * dy;
+  if (lengthSquared === 0) return 0;
+  const t = ((px - ax) * dx + (p[1] - a[1]) * dy) / lengthSquared;
+  return Math.min(1, Math.max(0, t));
+}
+
+/**
+ * How far along the route the technician is.
+ *
+ * A GPS fix almost never sits exactly on the polyline, so it is projected onto
+ * the nearest segment instead of matched to the nearest vertex: a vertex match
+ * jumps a whole block at every corner and the car would skip the turn.
+ */
+export function milesAlongRoute(
+  geometry: [number, number][] | null | undefined,
+  fix: { latitude: number; longitude: number } | null | undefined
+): number | null {
+  if (!geometry || geometry.length < 2 || !fix) return null;
+  const point: [number, number] = [fix.longitude, fix.latitude];
+  const cumulative = cumulativeMiles(geometry);
+
+  let best = Number.POSITIVE_INFINITY;
+  let bestMiles = 0;
+  for (let i = 1; i < geometry.length; i += 1) {
+    const a = geometry[i - 1];
+    const b = geometry[i];
+    const t = projectOnSegment(a, b, point);
+    const projected: [number, number] = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+    const off = segmentMiles(projected, point);
+    if (off < best) {
+      best = off;
+      bestMiles = cumulative[i - 1] + (cumulative[i] - cumulative[i - 1]) * t;
+    }
+  }
+  return bestMiles;
+}
+
+/** The point and heading a given distance along the route. */
+export function pointAlongRoute(
+  geometry: [number, number][] | null | undefined,
+  miles: number
+): { point: [number, number]; bearing: number } | null {
+  if (!geometry || geometry.length < 2) return null;
+  const cumulative = cumulativeMiles(geometry);
+  const total = cumulative[cumulative.length - 1];
+  if (!(total > 0)) return null;
+
+  const target = Math.min(total, Math.max(0, miles));
+  let index = 1;
+  while (index < cumulative.length - 1 && cumulative[index] < target) index += 1;
+
+  const startMiles = cumulative[index - 1];
+  const endMiles = cumulative[index];
+  const t = endMiles > startMiles ? (target - startMiles) / (endMiles - startMiles) : 0;
+  const a = geometry[index - 1];
+  const b = geometry[index] ?? a;
+
+  return {
+    point: [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t],
+    bearing: bearingDegrees(a, b),
+  };
+}
+
 export function segmentMiles(a: [number, number], b: [number, number]): number {
   const [lon1, lat1] = a;
   const [lon2, lat2] = b;

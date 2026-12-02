@@ -22,7 +22,7 @@ import { supabase } from "@/lib/supabase";
 import { staffFetch } from "@/lib/staff-fetch";
 import { LIVE_FIX_POLL_MS, useLiveFix } from "@/lib/use-live-fix";
 import { slideMarker } from "@/lib/map-slide";
-import { drivenGeometry, routeProgress } from "@/lib/route-plan";
+import { drivenGeometry, milesAlongRoute, pointAlongRoute, routeProgress } from "@/lib/route-plan";
 import {
   ARRIVAL_RADIUS_MILES,
   CARD_POLL_MS,
@@ -37,6 +37,9 @@ import {
 } from "@/lib/tech-tracking";
 
 const MAPBOX_TOKEN = process.env.NEXT_PUBLIC_MAPBOX_ACCESS_TOKEN || "";
+
+/** How long the car takes to travel the distance between two fixes. */
+const ROUTE_SLIDE_MS = 3_600;
 
 /** Satisfies the library's required-token check for a non-Mapbox raster style. */
 const PLACEHOLDER_TOKEN = "pk.no-mapbox-token";
@@ -594,6 +597,9 @@ function LiveTrackMap({ data, livePath }: { data: TrackingResponse; livePath?: s
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<mapboxgl.Map | null>(null);
   const techMarkerRef = useRef<mapboxgl.Marker | null>(null);
+  /** Distance along the drawn route the car has been animated to. */
+  const followRef = useRef<{ key: string; miles: number } | null>(null);
+  const animRef = useRef<number | null>(null);
   const destMarkerRef = useRef<mapboxgl.Marker | null>(null);
   const fittedRef = useRef(false);
   const [ready, setReady] = useState(false);
@@ -711,6 +717,9 @@ function LiveTrackMap({ data, livePath }: { data: TrackingResponse; livePath?: s
       destMarkerRef.current?.remove();
       techMarkerRef.current = null;
       destMarkerRef.current = null;
+      if (animRef.current !== null) cancelAnimationFrame(animRef.current);
+      animRef.current = null;
+      followRef.current = null;
       map.remove();
       mapRef.current = null;
       fittedRef.current = false;
@@ -797,9 +806,36 @@ function LiveTrackMap({ data, livePath }: { data: TrackingResponse; livePath?: s
         })
           .setLngLat([fix.longitude, fix.latitude])
           .addTo(map);
-      } else {
-        // Each poll eases the car to the new fix instead of teleporting it, so a
-        // drive reads as continuous movement on the customer's screen.
+      }
+
+      // The technician drives the line the customer was shown, not the straight
+      // chord between two GPS fixes. The fix is projected onto the route and the
+      // car travels along the route's own geometry, so it takes the corners the
+      // crew was given instead of cutting across blocks. A job with no route
+      // geometry still moves, straight from fix to fix.
+      const routeLine = data.route?.geometry && data.route.geometry.length > 1 ? data.route.geometry : null;
+      const target = routeLine ? milesAlongRoute(routeLine, fix) : null;
+
+      if (routeLine && target !== null) {
+        const key = `${routeLine.length}:${routeLine[0][0]},${routeLine[0][1]}`;
+        const previous = followRef.current?.key === key ? followRef.current.miles : null;
+        const from = previous ?? target;
+
+        if (animRef.current !== null) cancelAnimationFrame(animRef.current);
+        const startedAt = performance.now();
+        const stepFrame = (now: number) => {
+          const t = Math.min((now - startedAt) / ROUTE_SLIDE_MS, 1);
+          const at = from + (target - from) * t;
+          const next = pointAlongRoute(routeLine, at);
+          if (next && techMarkerRef.current) {
+            techMarkerRef.current.setLngLat(next.point);
+            techMarkerRef.current.setRotation(next.bearing);
+          }
+          animRef.current = t < 1 ? requestAnimationFrame(stepFrame) : null;
+        };
+        animRef.current = requestAnimationFrame(stepFrame);
+        followRef.current = { key, miles: target };
+      } else if (techMarkerRef.current) {
         slideMarker(techMarkerRef.current, [fix.longitude, fix.latitude]);
         techMarkerRef.current.setRotation(Number(fix.heading) || 0);
       }
