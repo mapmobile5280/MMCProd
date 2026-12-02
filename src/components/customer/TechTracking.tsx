@@ -813,6 +813,27 @@ function LiveTrackMap({ data, livePath }: { data: TrackingResponse; livePath?: s
       bounds.extend([fix.longitude, fix.latitude]);
       map.fitBounds(bounds, { padding: { top: 150, bottom: 260, left: 60, right: 60 }, maxZoom: 14.5, duration: 0 });
       fittedRef.current = true;
+    } else if (fix) {
+      // Keep the car in frame. The map fits once when it opens, so a technician
+      // still a few miles out would otherwise drive straight off the screen and
+      // the customer would be watching an empty map. It only refits when the
+      // car leaves the view, so a reader who pans around keeps their view while
+      // the technician stays visible.
+      const point = map.project([fix.longitude, fix.latitude]);
+      const { clientWidth: width, clientHeight: height } = map.getContainer();
+      const margin = 60;
+      if (point.x < margin || point.y < margin || point.x > width - margin || point.y > height - margin) {
+        const bounds = new mapboxgl.LngLatBounds(
+          [fix.longitude, fix.latitude],
+          [fix.longitude, fix.latitude]
+        );
+        if (hasDest) bounds.extend([destination.longitude!, destination.latitude!]);
+        map.fitBounds(bounds, {
+          padding: { top: 150, bottom: 260, left: 60, right: 60 },
+          maxZoom: 14.5,
+          duration: 600,
+        });
+      }
     }
   }, [data, ready, liveFix]);
 
