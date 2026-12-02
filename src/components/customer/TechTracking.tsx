@@ -594,7 +594,6 @@ function LiveTrackMap({ data, livePath }: { data: TrackingResponse; livePath?: s
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<mapboxgl.Map | null>(null);
   const techMarkerRef = useRef<mapboxgl.Marker | null>(null);
-  const techElRef = useRef<HTMLDivElement | null>(null);
   const destMarkerRef = useRef<mapboxgl.Marker | null>(null);
   const fittedRef = useRef(false);
   const [ready, setReady] = useState(false);
@@ -711,7 +710,6 @@ function LiveTrackMap({ data, livePath }: { data: TrackingResponse; livePath?: s
       techMarkerRef.current?.remove();
       destMarkerRef.current?.remove();
       techMarkerRef.current = null;
-      techElRef.current = null;
       destMarkerRef.current = null;
       map.remove();
       mapRef.current = null;
@@ -780,37 +778,30 @@ function LiveTrackMap({ data, livePath }: { data: TrackingResponse; livePath?: s
         const el = document.createElement("div");
         el.style.cssText =
           "width:46px;height:46px;display:flex;align-items:center;justify-content:center;filter:drop-shadow(0 0 10px rgba(56,189,248,.75))";
-        // The car turns inside this wrapper. Mapbox writes the marker element's
-        // own transform to place it on the map, so rotating that element stole
-        // the positioning and the car stopped following the newer fixes.
-        const car = document.createElement("div");
-        car.style.cssText =
-          "width:100%;height:100%;display:flex;align-items:center;justify-content:center";
-        car.innerHTML = `
+        el.innerHTML = `
           <svg width="46" height="46" viewBox="0 0 48 48" fill="none">
             <circle cx="24" cy="24" r="22" fill="${brand}" fill-opacity="0.14"/>
             <rect x="15" y="10" width="18" height="28" rx="6" fill="${brand}" />
             <rect x="18" y="14" width="12" height="7" rx="2" fill="#04121f" fill-opacity="0.8"/>
             <rect x="18" y="27" width="12" height="6" rx="2" fill="#04121f" fill-opacity="0.5"/>
           </svg>`;
-        el.appendChild(car);
-        techElRef.current = car;
-        techMarkerRef.current = new mapboxgl.Marker({ element: el, anchor: "center", rotationAlignment: "viewport" })
+        // The marker API owns the element's transform: it positions the icon and,
+        // with rotationAlignment "map", turns it too. The heading goes through
+        // `rotation` so the two never overwrite each other — writing the
+        // transform by hand is what froze the car at its first fix.
+        techMarkerRef.current = new mapboxgl.Marker({
+          element: el,
+          anchor: "center",
+          rotationAlignment: "map",
+          rotation: Number(fix.heading) || 0,
+        })
           .setLngLat([fix.longitude, fix.latitude])
           .addTo(map);
       } else {
         // Each poll eases the car to the new fix instead of teleporting it, so a
         // drive reads as continuous movement on the customer's screen.
         slideMarker(techMarkerRef.current, [fix.longitude, fix.latitude]);
-      }
-
-      // Point the car the way it is actually heading.
-      if (techElRef.current) {
-        const heading = Number(fix.heading);
-        techElRef.current.style.transform = Number.isFinite(heading)
-          ? `rotate(${heading}deg)`
-          : "rotate(0deg)";
-        techElRef.current.style.transition = "transform 600ms ease";
+        techMarkerRef.current.setRotation(Number(fix.heading) || 0);
       }
     }
 
