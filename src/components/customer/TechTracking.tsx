@@ -28,6 +28,7 @@ import {
   CARD_POLL_MS,
   MAP_POLL_MS,
   TECH_RING_RADIUS_MILES,
+  distanceMiles,
   circlePolygon,
   formatCountdown,
   formatFixAge,
@@ -830,8 +831,12 @@ function LiveTrackMap({ data, livePath }: { data: TrackingResponse; livePath?: s
       const car: [number, number] = [fix.longitude, fix.latitude];
       const address: [number, number] = [destination.longitude!, destination.latitude!];
       const { clientWidth: width, clientHeight: height } = map.getContainer();
+      // Measured from the live fix, not the slower payload, so the camera drops
+      // to street level as soon as the car crosses the half mile — not up to a
+      // poll later.
       const nearAddress =
-        data.distanceMiles !== null && data.distanceMiles <= CLOSE_TO_DESTINATION_MILES;
+        distanceMiles(fix.latitude, fix.longitude, address[1], address[0]) <=
+        CLOSE_TO_DESTINATION_MILES;
 
       if (nearAddress) {
         // Nearly there: the customer wants the street the car is on, so the
@@ -884,7 +889,8 @@ function LiveTrackMap({ data, livePath }: { data: TrackingResponse; livePath?: s
             if (!map) return;
             if (destination.latitude !== null && destination.longitude !== null && fix) {
               const nearAddress =
-                data.distanceMiles !== null && data.distanceMiles <= CLOSE_TO_DESTINATION_MILES;
+                distanceMiles(fix.latitude, fix.longitude, destination.latitude, destination.longitude) <=
+                CLOSE_TO_DESTINATION_MILES;
               if (nearAddress) {
                 map.easeTo({ center: [fix.longitude, fix.latitude], zoom: FOLLOW_ZOOM, duration: 700 });
               } else {
