@@ -387,9 +387,22 @@ export function TrackingScreen({
       miles: progress.milesRemaining,
     };
   }, [liveFix, data.route]);
-  const distanceLeft = data.arrived ? 0 : liveEstimate?.miles ?? data.distanceMiles;
+  // Arrival is a geofence around the newest fix too: a payload that was computed
+  // while the car was at the address must not keep saying "on site" after it has
+  // moved away, nor hide the countdown behind a stale flag.
+  const liveMiles =
+    liveFix && data.destination.latitude !== null && data.destination.longitude !== null
+      ? distanceMiles(
+          liveFix.latitude,
+          liveFix.longitude,
+          data.destination.latitude,
+          data.destination.longitude
+        )
+      : null;
+  const arrived = liveMiles !== null ? liveMiles <= ARRIVAL_RADIUS_MILES : data.arrived;
+  const distanceLeft = arrived ? 0 : liveEstimate?.miles ?? liveMiles ?? data.distanceMiles;
   const countdown = useArrivalCountdown(
-    data.arrived ? data.arrivalAt : liveEstimate?.arrivalAt ?? data.arrivalAt
+    arrived ? data.arrivalAt : liveEstimate?.arrivalAt ?? data.arrivalAt
   );
   const stale = data.fix?.stale ?? false;
   const approximate = data.route?.source === "straight";
@@ -466,9 +479,9 @@ export function TrackingScreen({
       {/* Arrival card */}
       <div className="absolute right-3 top-[6.75rem] rounded-3xl border border-white/10 bg-black/70 px-4 py-3 text-right backdrop-blur-md">
         <p className="text-[9px] font-black uppercase tracking-widest text-white/45">
-          {data.arrived ? "Status" : "Arriving in"}
+          {arrived ? "Status" : "Arriving in"}
         </p>
-        {data.arrived ? (
+        {arrived ? (
           <p className="text-2xl font-black uppercase leading-none tracking-tight text-emerald-300">On site</p>
         ) : countdown !== null ? (
           <>
@@ -491,7 +504,7 @@ export function TrackingScreen({
       >
         <Car className="h-4 w-4 shrink-0 text-primary" />
         <p className="max-w-[9rem] text-[11px] font-bold leading-snug text-white/80">
-          {data.arrived ? "Your technician is on site" : label}
+          {arrived ? "Your technician is on site" : label}
         </p>
       </div>
 
@@ -549,7 +562,7 @@ export function TrackingScreen({
 
         {!detailsOpen && (
           <p className="px-5 pb-1 pt-1 text-[10px] font-bold uppercase tracking-widest text-white/45">
-            {data.arrived
+            {arrived
               ? "On site"
               : countdown !== null
                 ? `${countdownLabel} · ${distanceLeft !== null ? `${distanceLeft.toFixed(1)} mi` : "measuring"}`
@@ -584,7 +597,7 @@ export function TrackingScreen({
           <div className="min-w-0 flex-1 px-2">
             <p className="text-[8px] font-black uppercase tracking-widest text-white/35">Arriving</p>
             <p className="truncate text-[11px] font-black uppercase text-white/85">
-              {data.arrived ? "On site" : countdown !== null ? countdownLabel : "—"}
+              {arrived ? "On site" : countdown !== null ? countdownLabel : "—"}
             </p>
           </div>
           <div className="min-w-0 flex-1 pl-2">
