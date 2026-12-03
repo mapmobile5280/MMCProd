@@ -4,6 +4,7 @@ import { Suspense, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { supabase } from "@/lib/supabase";
+import { safeNextPath } from "@/lib/redirect";
 import { Car, Loader2, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
@@ -44,7 +45,7 @@ function FinishSignIn() {
       }).catch(() => null);
 
       if (cancelled) return;
-      const target = next.startsWith("/") && !next.startsWith("//") ? next : "/dashboard";
+      const target = safeNextPath(next);
       window.location.replace(target);
     })();
 

@@ -1,8 +1,6 @@
 import { createClient } from "@supabase/supabase-js";
 import { requireStaff } from "@/lib/api-auth";
 import { NextResponse } from "next/server";
-import { db } from "@/lib/db";
-import { user as userTable } from "@/lib/auth-schema";
 
 export async function POST(req: Request) {
   const auth = await requireStaff(req, { roles: ["admin"] });
@@ -65,30 +63,9 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: `Profile creation failed: ${profileError.message}` }, { status: 500 });
     }
 
-    // Also create in better-auth user table for consistency and session management
-    try {
-      const nameParts = full_name.split(' ');
-      const firstName = nameParts[0] || '';
-      const lastName = nameParts.slice(1).join(' ') || '';
-
-      await db.insert(userTable).values({
-        id: authUser.user.id,
-        name: full_name,
-        email,
-        emailVerified: true,
-        role: role,
-        firstName,
-        lastName,
-        phone,
-        createdAt: new Date(),
-        updatedAt: new Date(),
-      });
-    } catch (dbError: any) {
-      console.error("Failed to create better-auth user record:", dbError);
-      // We don't fail the whole request if this fails, as profiles table is the primary source for admin dashboard
-      // but it might cause issues with login. However, profiles table is already updated.
-    }
-
+    // No better-auth mirror: staff sign in with Supabase, and better-auth's own
+    // tables live in D1 now — a row written to the old Postgres table would only
+    // fail at random with the pool a Worker cannot keep.
     return NextResponse.json({ success: true, user: authUser.user });
   } catch (error: any) {
     return NextResponse.json({ error: error.message }, { status: 500 });

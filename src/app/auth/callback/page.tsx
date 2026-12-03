@@ -4,6 +4,7 @@ import { Suspense, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { supabase } from "@/lib/supabase";
+import { safeNextPath } from "@/lib/redirect";
 import { Car, CheckCircle2, Loader2, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
@@ -40,8 +41,8 @@ function CallbackContent() {
 
           if (cancelled) return;
 
-          const next = searchParams.get("next");
-          const target = next && next.startsWith("/") ? next : "/dashboard";
+          // The guard keeps a crafted `next=//host` from leaving the site.
+          const target = safeNextPath(searchParams.get("next"));
           setReady(true);
           window.location.replace(target);
           return;

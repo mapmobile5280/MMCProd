@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getAuth } from "@/lib/auth";
 import { supabaseAdmin } from "@/lib/supabase-admin";
+import { safeNextPath } from "@/lib/redirect";
 
 type GoogleSession = {
   user?: { email?: string | null; name?: string | null; image?: string | null } | null;
@@ -20,11 +21,6 @@ export const dynamic = "force-dynamic";
  * all keep reading Supabase.
  */
 
-/** Only same-site paths: `next` arrives from a query string. */
-function safeNext(value: string | null): string {
-  return value && value.startsWith("/") && !value.startsWith("//") ? value : "/dashboard";
-}
-
 function failure(req: NextRequest, message: string) {
   // The callback page already knows how to show a failed sign-in.
   return NextResponse.redirect(
@@ -33,7 +29,7 @@ function failure(req: NextRequest, message: string) {
 }
 
 export async function GET(req: NextRequest) {
-  const next = safeNext(req.nextUrl.searchParams.get("next"));
+  const next = safeNextPath(req.nextUrl.searchParams.get("next"));
 
   let session: GoogleSession = null;
   try {

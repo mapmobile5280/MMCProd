@@ -8,6 +8,7 @@ import { Radio, Menu, X, User, ShoppingCart } from "lucide-react";
 import { useState, useEffect } from "react";
 import Image from "next/image";
 import { supabase } from "@/lib/supabase";
+import type { Session } from "@supabase/supabase-js";
 import { CartDrawer } from "./CartDrawer";
 import { ThemeToggle } from "./ThemeToggle";
 import { SoundControl } from "./SoundControl";
@@ -19,38 +20,47 @@ export function Navbar() {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    async function getInitialSession() {
-      const { data: { session } } = await supabase.auth.getSession();
-      if (session?.user) {
+    let cancelled = false;
+
+    /**
+     * The profile row is fetched *after* the auth callback returns.
+     *
+     * supabase-js holds its session lock while it awaits these listeners, so a
+     * Supabase query inside the callback waits on that same lock — a deadlock
+     * that also stops every later `getUser()` from ever resolving.
+     */
+    function applySession(session: Session | null) {
+      if (!session?.user) {
+        setUser(null);
+        setLoading(false);
+        return;
+      }
+
+      const userId = session.user.id;
+      setUser(session.user);
+      setLoading(false);
+      window.setTimeout(async () => {
         const { data: profile } = await supabase
           .from("profiles")
           .select("first_name, last_name, full_name, role")
-          .eq("id", session.user.id)
+          .eq("id", userId)
           .single();
-        setUser({ ...session.user, profile });
-      } else {
-        setUser(null);
-      }
-      setLoading(false);
+        if (!cancelled) setUser((current: { id?: string } | null) => (current?.id === userId ? { ...current, profile } : current));
+      }, 0);
     }
 
-    getInitialSession();
-
-    const { data: { subscription } } = supabase.auth.onAuthStateChange(async (_event, session) => {
-      if (session?.user) {
-        const { data: profile } = await supabase
-          .from("profiles")
-          .select("first_name, last_name, full_name, role")
-          .eq("id", session.user.id)
-          .single();
-        setUser({ ...session.user, profile });
-      } else {
-        setUser(null);
-      }
-      setLoading(false);
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      if (!cancelled) applySession(session);
     });
 
-    return () => subscription.unsubscribe();
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+      applySession(session);
+    });
+
+    return () => {
+      cancelled = true;
+      subscription.unsubscribe();
+    };
   }, []);
 
   const navLinks = [
