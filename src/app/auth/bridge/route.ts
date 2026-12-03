@@ -1,0 +1,81 @@
+import { NextRequest, NextResponse } from "next/server";
+import { auth } from "@/lib/auth";
+import { supabaseAdmin } from "@/lib/supabase-admin";
+
+export const dynamic = "force-dynamic";
+
+/**
+ * Turns a better-auth Google sign-in into the Supabase session the rest of the
+ * app runs on.
+ *
+ * better-auth completes the Google consent screen, then sends the browser here
+ * with its own session cookie. The email it verified is mirrored into Supabase
+ * (created confirmed, so no email round trip is needed) and a one-time magic
+ * token is handed to a page that exchanges it for a Supabase session. That keeps
+ * one session system for the whole app — RLS, server guards and the staff API
+ * all keep reading Supabase.
+ */
+
+/** Only same-site paths: `next` arrives from a query string. */
+function safeNext(value: string | null): string {
+  return value && value.startsWith("/") && !value.startsWith("//") ? value : "/dashboard";
+}
+
+function failure(req: NextRequest, message: string) {
+  // The callback page already knows how to show a failed sign-in.
+  return NextResponse.redirect(
+    new URL(`/auth/callback?error_description=${encodeURIComponent(message)}`, req.url)
+  );
+}
+
+export async function GET(req: NextRequest) {
+  const next = safeNext(req.nextUrl.searchParams.get("next"));
+
+  let session: Awaited<ReturnType<typeof auth.api.getSession>> | null = null;
+  try {
+    session = await auth.api.getSession({ headers: req.headers });
+  } catch (error) {
+    console.error("auth/bridge: could not read the Google session", error);
+    return failure(req, "Google sign-in is unavailable right now. Please try again.");
+  }
+
+  const email = session?.user?.email;
+  if (!session || !email) {
+    return failure(req, "We could not confirm your Google sign-in. Please try again.");
+  }
+
+  const userMetadata = {
+    full_name: session.user.name || undefined,
+    name: session.user.name || undefined,
+    avatar_url: session.user.image || undefined,
+    picture: session.user.image || undefined,
+  };
+
+  let link = await supabaseAdmin.auth.admin.generateLink({ type: "magiclink", email });
+  if (link.error) {
+    // A first-time Google user has no Supabase account yet. Create it confirmed:
+    // Google already verified the address, so an email round trip would only add
+    // a step to the signup.
+    const created = await supabaseAdmin.auth.admin.createUser({
+      email,
+      email_confirm: true,
+      user_metadata: userMetadata,
+    });
+    if (created.error && !/already/i.test(created.error.message)) {
+      console.error("auth/bridge: could not create the Supabase user", created.error);
+      return failure(req, "We could not finish creating your account. Please try again.");
+    }
+    link = await supabaseAdmin.auth.admin.generateLink({ type: "magiclink", email });
+  }
+
+  const tokenHash = link.data?.properties?.hashed_token;
+  if (!tokenHash) {
+    console.error("auth/bridge: no sign-in token for", email);
+    return failure(req, "We could not finish signing you in. Please try again.");
+  }
+
+  const complete = new URL("/auth/bridge/complete", req.url);
+  complete.searchParams.set("token_hash", tokenHash);
+  complete.searchParams.set("next", next);
+  return NextResponse.redirect(complete);
+}

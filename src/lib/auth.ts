@@ -6,6 +6,25 @@ import { Resend } from "resend";
 
 const resend = process.env.RESEND_API_KEY ? new Resend(process.env.RESEND_API_KEY) : null;
 
+/**
+ * Google sign-in through better-auth.
+ *
+ * This is the app's own OAuth client, so it does not depend on the Supabase
+ * project's Google provider being enabled. When the credentials are missing the
+ * provider is simply absent, and the button falls back to Supabase's flow.
+ * Authorised redirect URI: <site>/api/auth/callback/google
+ */
+const googleProvider =
+  process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET
+    ? {
+        google: {
+          clientId: process.env.GOOGLE_CLIENT_ID,
+          clientSecret: process.env.GOOGLE_CLIENT_SECRET,
+          prompt: "select_account" as const,
+        },
+      }
+    : undefined;
+
 export const auth = betterAuth({
     database: drizzleAdapter(db, {
         provider: "pg",
@@ -18,6 +37,7 @@ export const auth = betterAuth({
     emailAndPassword: {
         enabled: true,
     },
+    socialProviders: googleProvider,
     emailVerification: {
         async sendVerificationEmail({ user, url }: { user: { email: string; name?: string }; url: string }) {
             if (!resend) {

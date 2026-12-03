@@ -2,10 +2,20 @@
 
 import { useState } from "react";
 import { supabase } from "@/lib/supabase";
+import { authClient } from "@/lib/auth-client";
 import { Button } from "@/components/ui/button";
 import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
 
+/**
+ * "Continue with Google", for every screen that offers it.
+ *
+ * The app's own better-auth Google client is tried first, because it does not
+ * depend on the Supabase project's Google provider being enabled. If that
+ * provider is not configured (or Google rejects the request), the button falls
+ * back to Supabase's OAuth flow, so whichever one is set up is the one that
+ * signs the customer in.
+ */
 export function GoogleAuthButton({
   next = "/dashboard",
   onBeforeRedirect,
@@ -21,7 +31,23 @@ export function GoogleAuthButton({
     setLoading(true);
     try {
       await onBeforeRedirect?.();
-      const redirectTo = `${window.location.origin}/auth/callback?next=${encodeURIComponent(next)}`;
+      const target = next || "/dashboard";
+
+      // 1) The app's better-auth Google client, bridged into a Supabase session.
+      try {
+        const { error } = await authClient.signIn.social({
+          provider: "google",
+          callbackURL: `${window.location.origin}/auth/bridge?next=${encodeURIComponent(target)}`,
+          errorCallbackURL: `${window.location.origin}/login`,
+        });
+        // Success means the browser is already on its way to Google.
+        if (!error) return;
+      } catch {
+        // Provider missing or unreachable: use Supabase below.
+      }
+
+      // 2) Supabase's own Google provider, when the project has it enabled.
+      const redirectTo = `${window.location.origin}/auth/callback?next=${encodeURIComponent(target)}`;
       const { error } = await supabase.auth.signInWithOAuth({
         provider: "google",
         options: {

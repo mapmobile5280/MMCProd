@@ -62,3 +62,4 @@ backups/
 # from bun.lock — three Next versions behind and missing 40 packages last time —
 # so it is never committed.
 /package-lock.json
+.secret-tmp/
