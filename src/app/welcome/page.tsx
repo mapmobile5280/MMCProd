@@ -85,9 +85,11 @@ function FinishAccount() {
 
         const storedName = profile?.full_name || user.user_metadata?.full_name || "";
         // Only prefill a name we would accept; "mapmobilecodenver" is not one.
-        if (!fullNameProblem(storedName, user.email)) setFullName(storedName);
-        if (profile?.phone_number) setPhone(String(profile.phone_number));
-        if (profile?.birthday) setBirthday(String(profile.birthday).slice(0, 10));
+        // Functional updates: a fast typist must not have their input replaced
+        // by the value that was already stored.
+        if (!fullNameProblem(storedName)) setFullName((current) => current || storedName);
+        if (profile?.phone_number) setPhone((current) => current || String(profile.phone_number));
+        if (profile?.birthday) setBirthday((current) => current || String(profile.birthday).slice(0, 10));
       } catch {
         if (!cancelled) toast.error("Could not load your account details");
       } finally {
@@ -104,21 +106,27 @@ function FinishAccount() {
     if (!userId) return;
 
     const found: Record<string, string> = {};
-    const nameIssue = fullNameProblem(fullName, email);
+    const nameIssue = fullNameProblem(fullName);
     if (nameIssue) found.fullName = nameIssue;
     const phoneIssue = phoneProblem(phone);
     if (phoneIssue) found.phone = phoneIssue;
     const birthdayIssue = birthdayProblem(birthday);
     if (birthdayIssue) found.birthday = birthdayIssue;
 
-    const addressTouched = Object.values(address).some((value) => value.trim());
+    // "state" and "type" always hold a default, so they cannot be the signal
+    // that the optional block was used.
+    const addressTouched = Boolean(
+      address.street.trim() || address.city.trim() || address.zip_code.trim()
+    );
     if (addressTouched) {
       if (!address.street.trim()) found.street = "Enter the street address.";
       if (!address.city.trim()) found.city = "Enter the city.";
       if (!/^\d{5}$/.test(address.zip_code.trim())) found.zip = "Enter a 5-digit ZIP code.";
     }
 
-    const vehicleTouched = Object.values(vehicle).some((value) => String(value).trim()) && (vehicle.make.trim() || vehicle.model.trim() || vehicle.year.trim());
+    const vehicleTouched = Boolean(
+      vehicle.year.trim() || vehicle.make.trim() || vehicle.model.trim()
+    );
     if (vehicleTouched) {
       const year = Number(vehicle.year);
       if (!/^\d{4}$/.test(vehicle.year.trim()) || year < 1900 || year > new Date().getFullYear() + 1) {
@@ -130,7 +138,10 @@ function FinishAccount() {
 
     setErrors(found);
     if (Object.keys(found).length > 0) {
-      toast.error("Check the highlighted fields");
+      // Never hide an error inside a collapsed optional block.
+      if (found.street || found.city || found.zip) setShowAddress(true);
+      if (found.year || found.make || found.model) setShowVehicle(true);
+      toast.error(found.fullName || found.phone || found.birthday || "Check the highlighted fields");
       return;
     }
 
@@ -199,7 +210,7 @@ function FinishAccount() {
         <h1 className="mt-2 text-4xl font-black uppercase italic tracking-tighter">Finish your account</h1>
         <p className="mt-2 text-sm text-foreground/60">
           Google confirmed your email. We still need the details our technicians use on the day of
-          the install.
+          the install — your dashboard, cart and booking stay locked until they are saved.
         </p>
       </div>
 

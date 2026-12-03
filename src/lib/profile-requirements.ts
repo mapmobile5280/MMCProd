@@ -3,12 +3,13 @@
  *
  * Google hands back an email and a display name only — birthday and phone are
  * not available from any of its scopes — so those are asked for once, on
- * /welcome. The checks below also reject obvious placeholders: the name goes on
- * the job sheet a technician drives to, and the phone is how they call ahead.
+ * /welcome, and the rest of the account stays closed until they are saved.
  *
- * This cannot prove someone is using their legal name; it stops the shapes of
- * junk a sign-up form actually attracts (keyboard mash, "Test User", the email
- * handle, initials only). Identity documents are the only real proof.
+ * The name check has to accept the names people actually have: accents,
+ * non-Latin scripts, apostrophes, hyphens, middle initials and short surnames
+ * like "Na". It rejects the shapes a public sign-up actually attracts —
+ * keyboard mash, "Test User", digits, emoji — and nothing else. It cannot prove
+ * a name is the legal one; only an ID check can do that.
  */
 
 export type OnboardingProfile = {
@@ -18,7 +19,13 @@ export type OnboardingProfile = {
   role?: string | null;
 } | null | undefined;
 
-/** Names that are placeholders rather than people. Whole-word, case-insensitive. */
+/**
+ * Words that are placeholders rather than names. These are the ones no real
+ * first or last name is made of, so a single one of them fails the check.
+ *
+ * Short surnames that are also English words — Na, Li, No, An — are deliberately
+ * not here, and neither are particles like "van" or "de".
+ */
 const PLACEHOLDER_WORDS = new Set([
   "test",
   "tester",
@@ -33,70 +40,68 @@ const PLACEHOLDER_WORDS = new Set([
   "xyz",
   "none",
   "null",
-  "na",
-  "n/a",
+  "undefined",
   "unknown",
   "customer",
   "guest",
   "user",
   "admin",
-  "name",
   "firstname",
   "lastname",
-  "first",
-  "last",
   "fullname",
-  "sir",
-  "mr",
-  "mrs",
   "anonymous",
+  "nobody",
 ]);
 
-const NAME_WORD = /^[A-Za-z][A-Za-z'’.-]*$/;
+/** Letters in any script, plus the marks that compose them and the usual name punctuation. */
+const NAME_PUNCTUATION = "'’`ʼ.\u2010-\u2015-";
+
+const NAME_ANYWHERE = /^[\p{L}\p{M}][\p{L}\p{M}'’`ʼ.\u2010-\u2015 -]*$/u;
+const NAME_WORD = new RegExp(`^[\\p{L}\\p{M}][\\p{L}\\p{M}${NAME_PUNCTUATION}]*$`, "u");
 
 function squash(value: string) {
   return value.trim().replace(/\s+/g, " ");
 }
 
-export function fullNameProblem(value: string | null | undefined, email?: string | null): string | null {
+function lettersOnly(value: string) {
+  return value
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/\p{M}+/gu, "")
+    .replace(/[^\p{L}]/gu, "");
+}
+
+export function fullNameProblem(value: string | null | undefined): string | null {
   const name = squash(value || "");
+  const chars = [...name];
 
   if (!name) return "Enter your full name.";
-  if (name.length < 3) return "Enter your full name.";
-  if (name.length > 70) return "That name is too long.";
-  if (/[0-9]/.test(name)) return "A name cannot contain numbers.";
-  if (!/^[A-Za-z][A-Za-z'’.\- ]*$/.test(name)) {
-    return "Use letters only — no symbols or emoji.";
+  if (chars.length < 3) return "Enter your full name.";
+  if (chars.length > 80) return "That name is too long.";
+
+  // Numbers and symbols (incl. emoji) have no place in a person's name.
+  if (!NAME_ANYWHERE.test(name)) {
+    return "Use letters only — no numbers, symbols or emoji.";
   }
 
   const words = name.split(" ").filter(Boolean);
   if (words.length < 2) return "Enter both your first and last name.";
 
+  const letterCount = name.match(/\p{L}/gu)?.length ?? 0;
+  if (letterCount < 3) return "Enter both your first and last name.";
+
   for (const word of words) {
     if (!NAME_WORD.test(word)) return "Check each part of your name.";
-    if (word.replace(/[^A-Za-z]/g, "").length < 2) {
-      return "Single letters are not enough for a first or last name.";
-    }
   }
 
-  const lowered = words.map((word) => word.toLowerCase().replace(/[^a-z]/g, ""));
-  if (lowered.some((word) => PLACEHOLDER_WORDS.has(word))) {
+  const normalisedWords = words.map(lettersOnly).filter(Boolean);
+  if (normalisedWords.some((word) => PLACEHOLDER_WORDS.has(word))) {
     return "Enter the name on your ID — placeholders like “Test User” are not accepted.";
   }
 
-  // "Aa Aa", "Jj Kk": the same short syllable twice is a keyboard exercise.
-  if (lowered.length === 2 && lowered[0] === lowered[1]) {
+  // "Aaaa", "Jjjj": three of the same letter in a row is a keyboard exercise.
+  if (/(\p{L})\1{2,}/u.test(name)) {
     return "Enter your real first and last name.";
-  }
-
-  // Three or more of the same letter anywhere reads as a mashed keyboard.
-  if (/([A-Za-z])\1{2,}/.test(name)) {
-    return "Enter your real first and last name.";
-  }
-
-  const handle = (email || "").split("@")[0].toLowerCase().replace(/[^a-z]/g, "");
-  if (handle.length >= 4 && lowered.join("") === handle) {
-    return "Use your real name, not your email handle.";
   }
 
   return null;
@@ -148,14 +153,14 @@ export function birthdayProblem(value: string | null | undefined, now: Date = ne
 }
 
 /**
- * True when a customer still owes us details. Staff rows are exempt: their
- * records are created by an admin, with the same fields already required there.
+ * True when a customer still owes us details. Staff rows are exempt: an admin
+ * creates them with the same fields already required there.
  */
-export function profileNeedsOnboarding(profile: OnboardingProfile, email?: string | null): boolean {
+export function profileNeedsOnboarding(profile: OnboardingProfile): boolean {
   if (!profile) return true;
   if (profile.role && profile.role !== "customer") return false;
   return Boolean(
-    fullNameProblem(profile.full_name, email) ||
+    fullNameProblem(profile.full_name) ||
       phoneProblem(profile.phone_number) ||
       birthdayProblem(profile.birthday)
   );

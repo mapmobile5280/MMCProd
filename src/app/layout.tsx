@@ -5,6 +5,7 @@ import { Toaster } from "@/components/ui/sonner";
 import { CartProvider } from "@/context/CartContext";
 import { ThemeProvider } from "@/context/ThemeContext";
 import { AuthProvider } from "@/context/AuthContext";
+import { ProfileGate } from "@/components/auth/ProfileGate";
 import { SoundProvider } from "@/lib/sound/SoundProvider";
 import VisualEditsMessenger from "@/visual-edits/VisualEditsMessenger";
 import ErrorReporter from "@/components/ErrorReporter";
@@ -70,7 +71,9 @@ export default function RootLayout({
           <CartProvider>
             <ThemeProvider>
               <SoundProvider>
-              <SiteFrame>{children}</SiteFrame>
+              <ProfileGate>
+                <SiteFrame>{children}</SiteFrame>
+              </ProfileGate>
               <Toaster position="top-center" />
               </SoundProvider>
             </ThemeProvider>

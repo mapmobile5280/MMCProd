@@ -8,6 +8,7 @@ import { calculateOrderTax } from '@/lib/stripe-tax';
 import { CARD_ON_FILE_POLICY_VERSION } from '@/lib/restocking-policy';
 import { guardPaymentRequest } from '@/lib/payment-guard';
 import { reserveBookingPromo, resolvePromo } from '@/lib/promo';
+import { incompleteProfileResponse } from '@/lib/require-profile';
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -272,6 +273,13 @@ export async function POST(request: NextRequest) {
           : 'full';
 
     const user = await getRequestUser(request);
+
+    // An account still missing its name, phone or birthday cannot spend yet.
+    if (user) {
+      const blocked = await incompleteProfileResponse(user.id);
+      if (blocked) return blocked;
+    }
+
     const details: InstallDetails = install || {};
     const scheduledTime =
       details.scheduledTime && details.scheduledTime !== 'No Installation'

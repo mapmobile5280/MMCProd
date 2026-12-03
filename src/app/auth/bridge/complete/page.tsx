@@ -63,7 +63,7 @@ function FinishSignIn() {
       const target = safeNextPath(next);
       // Google only hands over a name and an email, so a customer who has not
       // given us a phone and a birthday yet finishes the account first.
-      const needsDetails = profileNeedsOnboarding(payload?.profile, session.user.email);
+      const needsDetails = profileNeedsOnboarding(payload?.profile);
       window.location.replace(
         needsDetails && !target.startsWith("/welcome")
           ? `/welcome?next=${encodeURIComponent(target)}`
