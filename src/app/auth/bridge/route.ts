@@ -30,6 +30,14 @@ function failure(req: NextRequest, message: string) {
 
 export async function GET(req: NextRequest) {
   const next = safeNextPath(req.nextUrl.searchParams.get("next"));
+  // How many times the complete page has already tried this sign-in. Supabase
+  // magic tokens are single use, so a token that lost a race is retried once
+  // with a freshly minted one before the customer sees an error.
+  const requestedAttempt = Number(req.nextUrl.searchParams.get("retry") ?? "0");
+  const attempt =
+    Number.isFinite(requestedAttempt) && requestedAttempt > 0
+      ? Math.min(Math.trunc(requestedAttempt), 2)
+      : 0;
 
   let session: GoogleSession = null;
   try {
@@ -79,5 +87,6 @@ export async function GET(req: NextRequest) {
   const complete = new URL("/auth/bridge/complete", req.url);
   complete.searchParams.set("token_hash", tokenHash);
   complete.searchParams.set("next", next);
+  complete.searchParams.set("attempt", String(attempt));
   return NextResponse.redirect(complete);
 }

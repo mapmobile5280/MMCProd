@@ -22,6 +22,7 @@ function FinishSignIn() {
     (async () => {
       const tokenHash = params.get("token_hash");
       const next = params.get("next") || "/dashboard";
+      const attempt = Number(params.get("attempt") ?? "0") || 0;
 
       if (!tokenHash) {
         setError("This sign-in link is incomplete. Please start again.");
@@ -35,7 +36,17 @@ function FinishSignIn() {
 
       const session = data?.session;
       if (verifyError || !session) {
-        if (!cancelled) setError(verifyError?.message || "We could not confirm your sign-in.");
+        if (cancelled) return;
+        // Magic tokens are single use, so a second bridge request (or a cold
+        // start that re-ran the handler) can leave this one already spent.
+        // The better-auth cookie is still valid, so ask the bridge for a fresh
+        // token once instead of dead-ending the customer on an error page.
+        if (attempt < 1) {
+          const retry = new URLSearchParams({ next, retry: String(attempt + 1) });
+          window.location.replace(`/auth/bridge?${retry.toString()}`);
+          return;
+        }
+        setError(verifyError?.message || "We could not confirm your sign-in.");
         return;
       }
 
