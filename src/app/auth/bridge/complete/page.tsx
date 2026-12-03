@@ -5,6 +5,7 @@ import { useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { supabase } from "@/lib/supabase";
 import { safeNextPath } from "@/lib/redirect";
+import { profileNeedsOnboarding } from "@/lib/profile-requirements";
 import { Car, Loader2, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
@@ -50,14 +51,24 @@ function FinishSignIn() {
         return;
       }
 
-      await fetch("/api/auth/ensure-profile", {
+      const profileResponse = await fetch("/api/auth/ensure-profile", {
         method: "POST",
         headers: { Authorization: `Bearer ${session.access_token}` },
       }).catch(() => null);
+      const payload = profileResponse
+        ? await profileResponse.json().catch(() => null)
+        : null;
 
       if (cancelled) return;
       const target = safeNextPath(next);
-      window.location.replace(target);
+      // Google only hands over a name and an email, so a customer who has not
+      // given us a phone and a birthday yet finishes the account first.
+      const needsDetails = profileNeedsOnboarding(payload?.profile, session.user.email);
+      window.location.replace(
+        needsDetails && !target.startsWith("/welcome")
+          ? `/welcome?next=${encodeURIComponent(target)}`
+          : target
+      );
     })();
 
     return () => {

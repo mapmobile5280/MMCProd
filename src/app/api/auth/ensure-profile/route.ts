@@ -39,7 +39,7 @@ export async function POST(request: NextRequest) {
 
     const { data: existing } = await supabase
       .from('profiles')
-      .select('id, email, full_name, first_name, last_name, avatar_url, role')
+      .select('id, email, full_name, first_name, last_name, avatar_url, role, phone_number, birthday')
       .eq('id', user.id)
       .maybeSingle();
 
