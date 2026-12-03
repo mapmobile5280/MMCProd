@@ -1,6 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
-import { auth } from "@/lib/auth";
+import { getAuth } from "@/lib/auth";
 import { supabaseAdmin } from "@/lib/supabase-admin";
+
+type GoogleSession = {
+  user?: { email?: string | null; name?: string | null; image?: string | null } | null;
+} | null;
 
 export const dynamic = "force-dynamic";
 
@@ -31,24 +35,26 @@ function failure(req: NextRequest, message: string) {
 export async function GET(req: NextRequest) {
   const next = safeNext(req.nextUrl.searchParams.get("next"));
 
-  let session: Awaited<ReturnType<typeof auth.api.getSession>> | null = null;
+  let session: GoogleSession = null;
   try {
-    session = await auth.api.getSession({ headers: req.headers });
+    const auth = await getAuth();
+    session = (await auth.api.getSession({ headers: req.headers })) as GoogleSession;
   } catch (error) {
     console.error("auth/bridge: could not read the Google session", error);
     return failure(req, "Google sign-in is unavailable right now. Please try again.");
   }
 
-  const email = session?.user?.email;
-  if (!session || !email) {
+  const user = session?.user;
+  const email = user?.email;
+  if (!user || !email) {
     return failure(req, "We could not confirm your Google sign-in. Please try again.");
   }
 
   const userMetadata = {
-    full_name: session.user.name || undefined,
-    name: session.user.name || undefined,
-    avatar_url: session.user.image || undefined,
-    picture: session.user.image || undefined,
+    full_name: user.name || undefined,
+    name: user.name || undefined,
+    avatar_url: user.image || undefined,
+    picture: user.image || undefined,
   };
 
   let link = await supabaseAdmin.auth.admin.generateLink({ type: "magiclink", email });

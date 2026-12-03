@@ -1,8 +1,88 @@
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
-import { db } from "./db";
-import * as schema from "./auth-schema";
+import { drizzle } from "drizzle-orm/d1";
+import { getCloudflareContext } from "@opennextjs/cloudflare";
+import * as schema from "./auth-schema-sqlite";
 import { Resend } from "resend";
+
+/** D1's HTTP binding, which is what a Worker can hold between requests. */
+type AuthDatabase = Parameters<typeof drizzle>[0] & {
+  prepare(sql: string): { run(): Promise<unknown> };
+};
+
+
+
+/**
+ * better-auth's tables, created on first use.
+ *
+ * A Worker cannot keep a Postgres socket alive across requests — better-auth's
+ * own Cloudflare guide rules out a pg pool — so auth identities live in D1 and
+ * are queried over the platform binding. The app's business data stays in
+ * Supabase. Every statement is idempotent, so this is safe on every cold start.
+ */
+const AUTH_SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS "user" (
+  "id" TEXT PRIMARY KEY,
+  "name" TEXT NOT NULL,
+  "email" TEXT NOT NULL UNIQUE,
+  "emailVerified" INTEGER NOT NULL,
+  "image" TEXT,
+  "createdAt" INTEGER NOT NULL,
+  "updatedAt" INTEGER NOT NULL,
+  "role" TEXT DEFAULT 'customer',
+  "firstName" TEXT,
+  "lastName" TEXT,
+  "phone" TEXT,
+  "stripeCustomerId" TEXT
+);
+CREATE TABLE IF NOT EXISTS "session" (
+  "id" TEXT PRIMARY KEY,
+  "expiresAt" INTEGER NOT NULL,
+  "token" TEXT NOT NULL UNIQUE,
+  "createdAt" INTEGER NOT NULL,
+  "updatedAt" INTEGER NOT NULL,
+  "ipAddress" TEXT,
+  "userAgent" TEXT,
+  "userId" TEXT NOT NULL REFERENCES "user"("id") ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS "account" (
+  "id" TEXT PRIMARY KEY,
+  "accountId" TEXT NOT NULL,
+  "providerId" TEXT NOT NULL,
+  "userId" TEXT NOT NULL REFERENCES "user"("id") ON DELETE CASCADE,
+  "accessToken" TEXT,
+  "refreshToken" TEXT,
+  "idToken" TEXT,
+  "accessTokenExpiresAt" INTEGER,
+  "refreshTokenExpiresAt" INTEGER,
+  "scope" TEXT,
+  "password" TEXT,
+  "createdAt" INTEGER NOT NULL,
+  "updatedAt" INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS "verification" (
+  "id" TEXT PRIMARY KEY,
+  "identifier" TEXT NOT NULL,
+  "value" TEXT NOT NULL,
+  "expiresAt" INTEGER NOT NULL,
+  "createdAt" INTEGER,
+  "updatedAt" INTEGER
+);
+CREATE INDEX IF NOT EXISTS "session_userId_idx" ON "session"("userId");
+CREATE INDEX IF NOT EXISTS "account_userId_idx" ON "account"("userId");
+CREATE INDEX IF NOT EXISTS "verification_identifier_idx" ON "verification"("identifier");
+`;
+
+/**
+ * The same statements one at a time.
+ *
+ * D1's `exec()` splits its input with its own parser, which mangles quoted
+ * identifiers (`CREATE TABLE IF NOT EXISTS "user" (` came back as incomplete
+ * input), so each statement is prepared and run on its own.
+ */
+const AUTH_SCHEMA_STATEMENTS = AUTH_SCHEMA_SQL.split(";")
+  .map((statement) => statement.trim())
+  .filter(Boolean);
 
 const resend = process.env.RESEND_API_KEY ? new Resend(process.env.RESEND_API_KEY) : null;
 
@@ -25,10 +105,11 @@ const googleProvider =
       }
     : undefined;
 
-export const auth = betterAuth({
-    database: drizzleAdapter(db, {
-        provider: "pg",
-        schema: schema,
+function createAuth(database: AuthDatabase) {
+  return betterAuth({
+    database: drizzleAdapter(drizzle(database, { schema }), {
+        provider: "sqlite",
+        schema,
     }),
     session: {
         expiresIn: 3600, // 1 hour
@@ -145,4 +226,25 @@ export const auth = betterAuth({
         },
     },
     trustedOrigins: ["*"],
-});
+  });
+}
+
+let authInstance: ReturnType<typeof createAuth> | null = null;
+
+/**
+ * The auth instance for this isolate, built against the D1 binding.
+ *
+ * Built on demand rather than at module scope because the binding is only
+ * available inside a request, and cached because creating it is not free.
+ */
+export async function getAuth() {
+  if (authInstance) return authInstance;
+  const { env } = await getCloudflareContext({ async: true });
+  const database = (env as unknown as { DB?: AuthDatabase }).DB;
+  if (!database) throw new Error("The auth database binding (DB) is missing");
+  for (const statement of AUTH_SCHEMA_STATEMENTS) {
+    await database.prepare(statement).run();
+  }
+  authInstance = createAuth(database);
+  return authInstance;
+}

@@ -1,4 +1,5 @@
 import type { NextConfig } from "next";
+import { initOpenNextCloudflareForDev } from "@opennextjs/cloudflare";
 
 // Freebuff previews run the site inside a cross-origin iframe, so the frame
 // allowlist names those hosts instead of blocking framing outright.
@@ -100,6 +101,10 @@ const nextConfig: NextConfig = {
     .map((o) => o.trim())
     .filter(Boolean),
 }
+
+// `next dev` has no Worker, so this supplies the D1 binding that better-auth
+// needs (see src/lib/auth.ts) from the local Wrangler config.
+initOpenNextCloudflareForDev({ configPath: "./freebuff.wrangler.jsonc" });
 
 export default nextConfig;
 // Orchids restart: 1769509511377
