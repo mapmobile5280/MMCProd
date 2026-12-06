@@ -14,7 +14,37 @@ import { decideTechGate } from "@/lib/tech-gate";
  * instead of the hub's HTML. Authorization still happens in `requireStaff` on
  * every route, which also checks the revocation counter and roles.
  */
+/**
+ * Production moved to the Vercel deployment, and the Freebuff-published copy is
+ * kept only as a shop window. Setting CANONICAL_SITE_ORIGIN on that copy makes
+ * every page request continue on the real site instead. Unset (Vercel, local)
+ * means no redirect at all, so this cannot loop.
+ *
+ * API routes are never redirected: a cross-origin 308 turns a POST into a GET
+ * and would break the same-origin checks the payment routes rely on.
+ */
+function canonicalRedirect(request: NextRequest): NextResponse | null {
+  const raw = process.env.CANONICAL_SITE_ORIGIN?.trim();
+  if (!raw) return null;
+
+  let origin: URL;
+  try {
+    origin = new URL(/^https?:\/\//i.test(raw) ? raw : `https://${raw}`);
+  } catch {
+    return null;
+  }
+
+  const { pathname, search } = request.nextUrl;
+  if (pathname.startsWith("/api/") || pathname.startsWith("/_next/")) return null;
+  if (request.headers.get("host") === origin.host) return null;
+
+  return NextResponse.redirect(new URL(`${pathname}${search}`, origin), 308);
+}
+
 export function proxy(request: NextRequest) {
+  const moved = canonicalRedirect(request);
+  if (moved) return moved;
+
   const token = readTechCookie(request) ?? request.headers.get("x-tech-session");
   const decision = decideTechGate({
     pathname: request.nextUrl.pathname,
@@ -37,5 +67,7 @@ export function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/technician/:path*", "/api/tech/:path*", "/api/admin/staff/:path*"],
+  // The canonical redirect has to see ordinary pages; the technician matcher
+  // below still does the actual gating for the hub and its API.
+  matcher: ["/((?!_next/static|_next/image|favicon.ico|.*\\.(?:png|jpg|jpeg|svg|ico|webp|css|js|map|txt)$).*)"],
 };
