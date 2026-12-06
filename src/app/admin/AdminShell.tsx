@@ -25,6 +25,7 @@ import {
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import ErrorBoundary from "@/components/error-boundary";
+import { canOpenConsoleSection, roleLabel, type StaffRole } from "@/lib/roles";
 
 const navigation = [
     { name: 'Dashboard', href: '/admin', icon: LayoutDashboard },
@@ -51,16 +52,22 @@ const navigation = [
  */
 export default function AdminShell({
   children,
+  role,
 }: {
   children: React.ReactNode;
+  role: StaffRole;
 }) {
   const pathname = usePathname();
   const router = useRouter();
   const [open, setOpen] = useState(false);
 
+  // Each role sees the sections it works in; the server gate in layout.tsx has
+  // already decided whether this role gets the console at all.
+  const visibleNavigation = navigation.filter((item) => canOpenConsoleSection(role, item.href));
+
   // /admin matches every console page as a prefix, so the longest match wins:
   // otherwise every page would call itself "Dashboard" and highlight it.
-  const activeItem = navigation
+  const activeItem = visibleNavigation
     .filter((item) => pathname === item.href || pathname.startsWith(item.href + "/"))
     .sort((a, b) => b.href.length - a.href.length)[0];
 
@@ -94,7 +101,9 @@ export default function AdminShell({
               <span className="text-white">MAP</span>
               <span className="text-primary">mobile</span>
             </Link>
-            <div className="mt-1 text-[10px] font-bold text-foreground/40 uppercase tracking-[0.2em]">Admin Control Panel</div>
+            <div className="mt-1 text-[10px] font-bold text-foreground/40 uppercase tracking-[0.2em]">
+              {roleLabel(role)} Console
+            </div>
           </div>
           <Button
             variant="ghost"
@@ -108,7 +117,7 @@ export default function AdminShell({
         </div>
 
         <nav className="flex-1 overflow-y-auto overscroll-contain px-4 pb-4 space-y-1">
-          {navigation.map((item) => {
+          {visibleNavigation.map((item) => {
             const isActive = item.href === activeItem?.href;
             return (
               <Link
@@ -131,11 +140,11 @@ export default function AdminShell({
 
         <div className="p-4 mt-auto border-t border-white/5">
           <Link
-            href="/dashboard"
+            href="/"
             className="flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-bold text-foreground/60 hover:text-white hover:bg-white/5 transition-all"
           >
             <Settings className="h-5 w-5 shrink-0 text-foreground/40" />
-            Back to User View
+            Back to Site
           </Link>
         </div>
       </aside>
@@ -159,19 +168,19 @@ export default function AdminShell({
 
               <div className="hidden md:flex bg-white/5 border border-white/10 p-1 rounded-xl items-center gap-1">
                 <Button 
-                  onClick={() => router.push("/dashboard")}
+                  onClick={() => router.push("/")}
                   variant="ghost" 
                   className="rounded-lg px-3 py-1.5 h-auto text-[9px] font-black uppercase tracking-widest text-foreground/40 hover:text-white hover:bg-white/5 lg:px-4"
                 >
-                  <User className="h-3 w-3 mr-2" />
-                  Client View
+                  <Globe className="h-3 w-3 mr-2" />
+                  Site View
                 </Button>
                 <Button 
                   variant="ghost" 
                   className="rounded-lg px-3 py-1.5 h-auto text-[9px] font-black uppercase tracking-widest bg-primary text-white shadow-lg shadow-primary/20 hover:bg-primary lg:px-4"
                 >
                   <ShieldCheck className="h-3 w-3 mr-2" />
-                  Admin Panel
+                  Staff Console
                 </Button>
               </div>
             </div>

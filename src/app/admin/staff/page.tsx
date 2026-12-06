@@ -59,6 +59,12 @@ import {
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "sonner";
 import { logActivity } from "@/lib/audit-logger";
+import {
+  roleLabel,
+  ROLE_BADGE_CLASS,
+  STAFF_ROLES,
+  STAFF_TABLE_ROLES,
+} from "@/lib/roles";
 import { cn } from "@/lib/utils";
 import { useDiagnostics } from "@/hooks/use-diagnostics";
 
@@ -109,7 +115,7 @@ export default function AdminStaffPage() {
         let query = supabase
           .from("profiles")
           .select("*")
-          .in("role", ["admin", "technician", "suspended"])
+          .in("role", STAFF_TABLE_ROLES)
           .order("created_at", { ascending: false });
 
         if (subTab === "active") {
@@ -426,8 +432,11 @@ export default function AdminStaffPage() {
                                 <SelectValue placeholder="Select Role" />
                               </SelectTrigger>
                               <SelectContent className="bg-[#0a0a0a] border-white/10 text-white font-bold uppercase tracking-widest text-[10px]">
-                                <SelectItem value="admin">Administrator</SelectItem>
-                                <SelectItem value="technician">Technician</SelectItem>
+                                {STAFF_ROLES.map((role) => (
+                                  <SelectItem key={role} value={role}>
+                                    {roleLabel(role)}
+                                  </SelectItem>
+                                ))}
                               </SelectContent>
                             </Select>
                           </div>
@@ -595,7 +604,7 @@ export default function AdminStaffPage() {
                             <Fingerprint className="h-3 w-3 text-primary/60" />
                             <span className="text-xs font-mono font-bold text-primary tracking-tighter uppercase">{user.map_id || 'N/A'}</span>
                           </div>
-                          {user.role === 'technician' && user.access_code && (
+                          {(user.role === 'technician' || user.role === 'admin') && user.access_code && (
                             <div className="flex items-center gap-1.5 px-2 py-0.5 rounded bg-blue-500/10 border border-blue-500/20 w-fit">
                               <Shield className="h-2.5 w-2.5 text-blue-400" />
                               <span className="text-[9px] font-black text-blue-400 uppercase tracking-widest leading-none">CODE: {user.access_code}</span>
@@ -606,13 +615,9 @@ export default function AdminStaffPage() {
                       <td className="p-6">
                         <Badge className={cn(
                           "uppercase text-[10px] font-black border-none",
-                          user.role === 'admin' 
-                            ? "bg-primary text-white shadow-[0_0_15px_rgba(0,102,255,0.2)]" 
-                            : user.role === 'technician'
-                            ? "bg-blue-600 text-white shadow-[0_0_15px_rgba(37,99,235,0.2)]"
-                            : "bg-red-600 text-white shadow-[0_0_15px_rgba(220,38,38,0.2)]"
+                          ROLE_BADGE_CLASS[user.role] ?? "bg-white/10 text-white"
                         )}>
-                          {user.role}
+                          {roleLabel(user.role)}
                         </Badge>
                       </td>
                       <td className="p-6">
@@ -649,24 +654,16 @@ export default function AdminStaffPage() {
                               </div>
                             ) : (
                               <>
-                                {user.role !== 'admin' && (
-                                  <DropdownMenuItem 
+                                {STAFF_ROLES.filter((role) => role !== 'admin' && role !== user.role).map((role) => (
+                                  <DropdownMenuItem
+                                    key={role}
                                     className="hover:bg-white/5 focus:bg-white/5 cursor-pointer flex items-center gap-2"
-                                    onClick={() => handleUpdateRole(user, 'admin')}
+                                    onClick={() => handleUpdateRole(user, role)}
                                   >
-                                    <ShieldCheck className="h-3 w-3 text-green-500" />
-                                    Promote to Admin
+                                    <ShieldCheck className={cn("h-3 w-3", role === 'technician' ? "text-blue-500" : "text-green-500")} />
+                                    Set as {roleLabel(role)}
                                   </DropdownMenuItem>
-                                )}
-                                {user.role !== 'technician' && (
-                                  <DropdownMenuItem 
-                                    className="hover:bg-white/5 focus:bg-white/5 cursor-pointer flex items-center gap-2"
-                                    onClick={() => handleUpdateRole(user, 'technician')}
-                                  >
-                                    <Wrench className="h-3 w-3 text-blue-500" />
-                                    Set as Technician
-                                  </DropdownMenuItem>
-                                )}
+                                ))}
                                 {user.role !== 'suspended' && (
                                   <DropdownMenuItem 
                                     className="hover:bg-red-500/10 focus:bg-red-500/10 cursor-pointer text-red-500 flex items-center gap-2"

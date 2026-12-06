@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { supabase } from "@/lib/supabase";
+import { isStaffRole, roleHome } from "@/lib/roles";
 import { useRouter } from "next/navigation";
 import { motion } from "framer-motion";
 import {
@@ -62,13 +63,9 @@ export default function DashboardPage() {
           console.error("Error fetching profile:", profileError);
         }
 
-        if (profileData?.role === "admin") {
-          router.push("/admin");
-          return;
-        }
-
-        if (profileData?.role === "technician") {
-          router.push("/technician");
+        // Staff sign in on the same page but work somewhere else.
+        if (isStaffRole(profileData?.role)) {
+          router.push(roleHome(profileData?.role));
           return;
         }
 

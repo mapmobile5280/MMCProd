@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import { isStaffRole, roleHome } from "@/lib/roles";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import {
@@ -76,12 +77,8 @@ export default function JobsPage() {
           .eq("id", user.id)
           .maybeSingle();
 
-        if (profile?.role === "admin") {
-          router.push("/admin");
-          return;
-        }
-        if (profile?.role === "technician") {
-          router.push("/technician");
+        if (isStaffRole(profile?.role)) {
+          router.push(roleHome(profile?.role));
           return;
         }
 

@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { isConsoleRole } from "@/lib/roles";
 import { Button } from "@/components/ui/button";
 import { motion } from "framer-motion";
 import { Radio, Menu, X, User, ShoppingCart } from "lucide-react";
@@ -76,8 +77,12 @@ export function Navbar() {
     { name: "Contact", href: "/contact" },
   ];
 
-    if (user?.profile?.role === "admin") {
-      navLinks.push({ name: "Admin", href: "/admin" });
+    // Office roles open the staff console; technicians go to their own hub.
+    const role = user?.profile?.role;
+    if (isConsoleRole(role)) {
+      navLinks.push({ name: "Staff", href: "/admin" });
+    } else if (role === "technician") {
+      navLinks.push({ name: "Tech Hub", href: "/technician" });
     }
 
 

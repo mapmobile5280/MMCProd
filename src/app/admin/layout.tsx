@@ -2,6 +2,7 @@ import { redirect } from "next/navigation";
 import { getServerUser } from "@/lib/supabase-server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import AdminShell from "./AdminShell";
+import { isConsoleRole, roleHome } from "@/lib/roles";
 
 /**
  * Server-side gate for the admin area: no session means no admin HTML at all,
@@ -34,10 +35,11 @@ export default async function AdminLayout({ children }: { children: React.ReactN
   const user = await getServerUser();
   if (!user) redirect("/login?redirect=/admin");
 
-  // Managers run the shop floor (jobs, refunds, promo codes); only they and
-  // admins see the operator area.
+  // The console belongs to the office roles (admin, manager, executive, HR,
+  // sales). Technicians work in the tech hub and customers on their dashboard,
+  // so both are sent to the place their role actually lives.
   const role = await roleFor(user.id);
-  if (role !== "admin" && role !== "manager") redirect("/dashboard");
+  if (!isConsoleRole(role)) redirect(roleHome(role));
 
-  return <AdminShell>{children}</AdminShell>;
+  return <AdminShell role={role}>{children}</AdminShell>;
 }

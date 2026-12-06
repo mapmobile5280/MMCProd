@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback } from "react";
 import { supabase } from "@/lib/supabase";
+import { NON_CUSTOMER_ROLE_FILTER } from "@/lib/roles";
 import { 
   Users as UsersIcon, 
   Calendar as CalendarIcon, 
@@ -86,7 +87,7 @@ export default function AdminDashboardPage() {
     try {
       const [bookingsRes, usersRes, revenueRes, taxRes] = await Promise.all([
         supabase.from("bookings").select("id, user_id, customer_number, status, customer_legal_name, customer_email, metadata, created_at"),
-        supabase.from("profiles").select("customer_number").not("role", "in", '("admin","technician","suspended")'),
+        supabase.from("profiles").select("customer_number").not("role", "in", NON_CUSTOMER_ROLE_FILTER),
         // Real Stripe money is written to booking_payments by the checkout and
         // webhook paths; the legacy payments table only ever held seed rows.
         supabase.from("booking_payments").select("amount, booking_id, status"),

@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from "react";
 import { supabase } from "@/lib/supabase";
+import { NON_CUSTOMER_ROLE_FILTER } from "@/lib/roles";
 import { 
   Users, 
   Shield, 
@@ -87,7 +88,7 @@ export default function CustomersPage() {
       const { data: profilesData, error: profilesError } = await supabase
         .from("profiles")
         .select("*")
-        .not("role", "in", '("admin","technician","suspended")')
+        .not("role", "in", NON_CUSTOMER_ROLE_FILTER)
         .order("created_at", { ascending: false });
 
       if (profilesError) throw profilesError;

@@ -3,8 +3,9 @@ import { supabaseAdmin } from "./supabase-admin";
 import { isTechSessionCurrent, verifyTechSessionToken } from "./tech-session";
 import { readTechCookie } from "./tech-cookie";
 import { isMutatingMethod, isSameOrigin } from "./request-guard";
+import { isStaffRole, STAFF_ROLES, type StaffRole } from "./roles";
 
-export type StaffRole = "admin" | "technician";
+export type { StaffRole } from "./roles";
 
 export interface StaffSession {
   userId: string;
@@ -47,12 +48,12 @@ export async function requireStaff(
         return { response: NextResponse.json({ error: "Could not verify staff role" }, { status: 500 }) };
       }
 
-      const role = profile?.role as StaffRole | undefined;
-      if (profile?.staff_removed_at || (role !== "admin" && role !== "technician")) {
+      const role = profile?.role ?? null;
+      if (profile?.staff_removed_at || !isStaffRole(role)) {
         return { response: NextResponse.json({ error: "Staff access required" }, { status: 403 }) };
       }
 
-      const roles = options.roles ?? ["admin", "technician"];
+      const roles = options.roles ?? STAFF_ROLES;
       if (!roles.includes(role)) {
         return { response: NextResponse.json({ error: "Insufficient role" }, { status: 403 }) };
       }
@@ -90,9 +91,7 @@ export async function requireStaff(
     return { response: NextResponse.json({ error: "Session expired" }, { status: 401 }) };
   }
 
-  const role = (profile.role === "admin" || profile.role === "technician")
-    ? (profile.role as StaffRole)
-    : null;
+  const role = isStaffRole(profile.role) ? profile.role : null;
 
   if (!role) {
     return { response: NextResponse.json({ error: "Staff access required" }, { status: 403 }) };

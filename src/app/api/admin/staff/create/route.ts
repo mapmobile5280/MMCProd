@@ -1,13 +1,22 @@
 import { createClient } from "@supabase/supabase-js";
 import { requireStaff } from "@/lib/api-auth";
+import { isStaffRole } from "@/lib/roles";
 import { NextResponse } from "next/server";
 
 export async function POST(req: Request) {
-  const auth = await requireStaff(req, { roles: ["admin"] });
+  // HR and managers run onboarding alongside the owner; nobody else creates
+  // staff accounts.
+  const auth = await requireStaff(req, { roles: ["admin", "manager", "hr"] });
   if ("response" in auth) return auth.response;
 
   try {
     const { email, full_name, role, map_id, password, dob, age, address, phone } = await req.json();
+
+    // Only the roles the app knows about can be created; anything else would
+    // produce an account that lands nowhere.
+    if (!isStaffRole(role)) {
+      return NextResponse.json({ error: "Unknown staff role" }, { status: 400 });
+    }
 
     // Generate a unique 4-digit access code
     const access_code = Math.floor(1000 + Math.random() * 9000).toString();
