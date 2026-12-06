@@ -80,7 +80,7 @@ export default function AdminShell({
   }, [pathname]);
 
   return (
-      <div className="flex min-h-screen bg-[#050505] dark">
+      <div className="dark dark-surface flex min-h-screen bg-[#050505]">
       {/* Drawer backdrop, only while the sidebar is over the page */}
       {open && (
         <button
