@@ -65,6 +65,15 @@ function FinishSignIn() {
       // Google only hands over a name and an email, so a customer who has not
       // given us a phone and a birthday yet finishes the account first.
       const role = payload?.profile?.role as string | undefined;
+      const staffDoor = params.get("mode") === "staff";
+      // The staff door admits staff only, exactly like the staff password form:
+      // a Google account that belongs to a customer is turned away instead of
+      // being quietly signed in on the customer side.
+      if (staffDoor && !isStaffRole(role)) {
+        await supabase.auth.signOut();
+        window.location.replace("/login?mode=staff&error=not-staff");
+        return;
+      }
       const needsDetails = profileNeedsOnboarding(payload?.profile);
       // Staff never land in the customer console, whatever ?next= said.
       const destination = isStaffRole(role) ? roleHome(role) : target;

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getAuth } from "@/lib/auth";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { safeNextPath } from "@/lib/redirect";
+import { isStaffRole } from "@/lib/roles";
 
 type GoogleSession = {
   user?: { email?: string | null; name?: string | null; image?: string | null } | null;
@@ -38,6 +39,10 @@ export async function GET(req: NextRequest) {
     Number.isFinite(requestedAttempt) && requestedAttempt > 0
       ? Math.min(Math.trunc(requestedAttempt), 2)
       : 0;
+  // Which sign-in form the person used. The staff door only admits staff, so
+  // the flag has to survive the Google round trip and the token exchange.
+  const mode =
+    req.nextUrl.searchParams.get("mode") === "staff" ? "staff" : "customer";
 
   let session: GoogleSession = null;
   try {
@@ -63,6 +68,21 @@ export async function GET(req: NextRequest) {
 
   let link = await supabaseAdmin.auth.admin.generateLink({ type: "magiclink", email });
   if (link.error) {
+    // An address that already belongs to a staff member must never become a
+    // second, customer account: Google has to be attached to the staff account
+    // (which means a staff sign-in exists for the email), not replace it.
+    const { data: staffProfile } = await supabaseAdmin
+      .from("profiles")
+      .select("role")
+      .ilike("email", email)
+      .maybeSingle();
+    if (isStaffRole(staffProfile?.role)) {
+      return failure(
+        req,
+        "This email belongs to a staff account. Sign in with your work email and password, or use the Customer tab for a personal account."
+      );
+    }
+
     // A first-time Google user has no Supabase account yet. Create it confirmed:
     // Google already verified the address, so an email round trip would only add
     // a step to the signup.
@@ -88,5 +108,6 @@ export async function GET(req: NextRequest) {
   complete.searchParams.set("token_hash", tokenHash);
   complete.searchParams.set("next", next);
   complete.searchParams.set("attempt", String(attempt));
+  complete.searchParams.set("mode", mode);
   return NextResponse.redirect(complete);
 }

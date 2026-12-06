@@ -5,6 +5,7 @@ import { useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { supabase } from "@/lib/supabase";
 import { safeNextPath } from "@/lib/redirect";
+import { isStaffRole, roleHome } from "@/lib/roles";
 import { Car, CheckCircle2, Loader2, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
@@ -19,6 +20,7 @@ function CallbackContent() {
     const finish = async () => {
       const code = searchParams.get("code");
       const oauthError = searchParams.get("error_description") || searchParams.get("error");
+      const staffDoor = searchParams.get("mode") === "staff";
 
       if (oauthError) {
         setError(oauthError);
@@ -41,8 +43,26 @@ function CallbackContent() {
 
           if (cancelled) return;
 
+          // Role lives on the profile, not in ?next=: staff go to the console
+          // their role works in, and the staff door refuses a customer's
+          // Google account instead of signing it in.
+          const { data: profile } = await supabase
+            .from("profiles")
+            .select("role")
+            .eq("id", data.session.user.id)
+            .maybeSingle();
+          if (cancelled) return;
+
+          if (staffDoor && !isStaffRole(profile?.role)) {
+            await supabase.auth.signOut();
+            window.location.replace("/login?mode=staff&error=not-staff");
+            return;
+          }
+
           // The guard keeps a crafted `next=//host` from leaving the site.
-          const target = safeNextPath(searchParams.get("next"));
+          const target = isStaffRole(profile?.role)
+            ? roleHome(profile?.role)
+            : safeNextPath(searchParams.get("next"));
           setReady(true);
           window.location.replace(target);
           return;
