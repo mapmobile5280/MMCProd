@@ -110,7 +110,7 @@ function RegisterContent() {
         <div className="text-center mb-8">
           <Link href="/" className="inline-flex items-center gap-2 text-2xl font-bold tracking-tighter mb-4">
             <Car className="h-8 w-8 text-accent" />
-            <span>MAP<span className="text-accent">MOBILE</span></span>
+            <span>MAP<span className="text-accent">mobile</span></span>
           </Link>
           <h1 className="text-2xl font-bold">Create Account</h1>
           <p className="text-foreground/60 mt-2">Join the premium car care community</p>

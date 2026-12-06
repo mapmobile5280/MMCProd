@@ -61,7 +61,7 @@ export default function ResetPasswordPage() {
         <div className="text-center mb-8">
           <Link href="/" className="inline-flex items-center gap-2 text-2xl font-bold tracking-tighter mb-4">
             <Car className="h-8 w-8 text-primary" />
-            <span>MAP<span className="text-primary">MOBILE</span></span>
+            <span>MAP<span className="text-primary">mobile</span></span>
           </Link>
           <h1 className="text-2xl font-bold">Reset Password</h1>
           <p className="text-foreground/60 mt-2">Enter your new password below to secure your account.</p>

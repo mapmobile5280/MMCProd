@@ -92,7 +92,7 @@ export default function AdminShell({
           <div>
             <Link href="/" className="inline-flex items-center gap-2 text-xl font-black tracking-tighter">
               <span className="text-white">MAP</span>
-              <span className="text-primary">MOBILE</span>
+              <span className="text-primary">mobile</span>
             </Link>
             <div className="mt-1 text-[10px] font-bold text-foreground/40 uppercase tracking-[0.2em]">Admin Control Panel</div>
           </div>

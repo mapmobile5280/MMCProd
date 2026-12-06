@@ -5,7 +5,8 @@ import { supabase } from "@/lib/supabase";
 import { useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { motion } from "framer-motion";
-import { Car, Loader2 } from "lucide-react";
+import { Loader2 } from "lucide-react";
+import Image from "next/image";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
@@ -100,9 +101,15 @@ function LoginContent() {
         className="glass-card w-full max-w-md p-8 rounded-3xl border border-white/10 shadow-2xl"
       >
         <div className="text-center mb-8">
-          <Link href="/" className="inline-flex items-center gap-2 text-2xl font-bold tracking-tighter mb-4">
-            <Car className="h-8 w-8 text-primary" />
-            <span>MAP<span className="text-primary">MOBILE</span></span>
+          <Link href="/" className="relative mx-auto mb-4 flex h-16 w-52 items-center justify-center">
+            <Image
+              src="https://slelguoygbfzlpylpxfs.supabase.co/storage/v1/render/image/public/project-uploads/b6d040d1-fad3-40b6-acb5-529a409fa8e6/PENUP_20260106_122704-resized-1767728177530.webp?width=400&height=200&resize=contain"
+              alt="MAPmobile"
+              fill
+              priority
+              className="object-contain"
+            />
+            <span className="sr-only">MAPmobile</span>
           </Link>
           <h1 className="text-2xl font-bold">Welcome Back</h1>
           <p className="text-foreground/60 mt-2">Sign in to your account</p>

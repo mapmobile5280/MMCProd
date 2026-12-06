@@ -81,7 +81,7 @@ function FinishSignIn() {
       <div className="glass-card w-full max-w-md rounded-3xl border border-white/10 p-10 text-center">
         <Link href="/" className="mb-6 inline-flex items-center gap-2 text-2xl font-bold tracking-tighter">
           <Car className="h-8 w-8 text-primary" />
-          <span>MAP<span className="text-primary">MOBILE</span></span>
+          <span>MAP<span className="text-primary">mobile</span></span>
         </Link>
 
         {error ? (

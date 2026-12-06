@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { Radio, Instagram, Facebook, Twitter, Mail, Phone, MapPin } from "lucide-react";
+import { Instagram, Facebook, Twitter, Mail, Phone, MapPin } from "lucide-react";
 import Image from "next/image";
 import {
   BUSINESS_ADDRESS,
@@ -8,11 +8,29 @@ import {
   INSTALL_EMAIL,
 } from "@/lib/business-contact";
 
+/** Same destinations as the header, so the two never disagree. */
+const SITE_LINKS = [
+  { name: "Home", href: "/" },
+  { name: "Installations", href: "/installations" },
+  { name: "Products", href: "/products" },
+  { name: "About", href: "/about" },
+  { name: "Contact", href: "/contact" },
+];
+
+const POLICY_LINKS = [
+  { name: "Shipping Policy", href: "/shipping-policy" },
+  { name: "Warranty", href: "/warranty" },
+  { name: "Refund Policy", href: "/refund-policy" },
+  { name: "Terms of Service", href: "/terms" },
+  { name: "Privacy Policy", href: "/privacy" },
+  { name: "Cookie Policy", href: "/cookie-policy" },
+];
+
 export function Footer() {
   return (
     <footer className="border-t border-foreground/10 bg-card py-16">
       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-        <div className="grid grid-cols-1 gap-10 xs:gap-12 md:grid-cols-4 3xl:gap-16">
+        <div className="grid grid-cols-1 gap-10 xs:gap-12 md:grid-cols-2 lg:grid-cols-5 3xl:gap-16">
           <div className="col-span-1 md:col-span-2">
               <Link href="/" className="flex items-center gap-2 h-16 w-40 relative">
                 <Image 
@@ -39,12 +57,28 @@ export function Footer() {
           </div>
 
           <div>
-            <h3 className="text-sm font-black uppercase tracking-widest text-primary">Installations</h3>
+            <h3 className="text-sm font-black uppercase tracking-widest text-primary">Explore</h3>
             <ul className="mt-4 space-y-3">
-              <li><Link href="/installations" className="text-foreground/60 hover:text-primary transition-colors">Audio Systems</Link></li>
-              <li><Link href="/installations" className="text-foreground/60 hover:text-primary transition-colors">Head Units</Link></li>
-              <li><Link href="/installations" className="text-foreground/60 hover:text-primary transition-colors">Car Security</Link></li>
-              <li><Link href="/installations" className="text-foreground/60 hover:text-primary transition-colors">Remote Starts</Link></li>
+              {SITE_LINKS.map((link) => (
+                <li key={link.href}>
+                  <Link href={link.href} className="text-foreground/60 hover:text-primary transition-colors">
+                    {link.name}
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </div>
+
+          <div>
+            <h3 className="text-sm font-black uppercase tracking-widest text-primary">Policies</h3>
+            <ul className="mt-4 space-y-3">
+              {POLICY_LINKS.map((link) => (
+                <li key={link.href}>
+                  <Link href={link.href} className="text-foreground/60 hover:text-primary transition-colors">
+                    {link.name}
+                  </Link>
+                </li>
+              ))}
             </ul>
           </div>
 

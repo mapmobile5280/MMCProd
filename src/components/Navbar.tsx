@@ -63,6 +63,11 @@ export function Navbar() {
     };
   }, []);
 
+  // A section stays highlighted on its own sub-pages, so /products/<id> still
+  // marks Products as the active tab.
+  const isActive = (href: string) =>
+    href === "/" ? pathname === "/" : pathname === href || pathname.startsWith(`${href}/`);
+
   const navLinks = [
     { name: "Home", href: "/" },
     { name: "Installations", href: "/installations" },
@@ -92,17 +97,23 @@ export function Navbar() {
           {/* Desktop Links */}
           <div className="hidden lg:block">
             <div className="ml-4 flex items-baseline space-x-4 xl:space-x-2 3xl:space-x-4">
-              {navLinks.map((link) => (
+              {navLinks.map((link) => {
+                const active = isActive(link.href);
+                return (
                   <Link
                     key={link.name}
                     href={link.href}
-                    className={`text-xs font-bold uppercase tracking-wider whitespace-nowrap transition-colors hover:text-[#49c5d0] ${
-                      pathname === link.href ? "text-[#49c5d0]" : "text-foreground/70"
+                    aria-current={active ? "page" : undefined}
+                    className={`relative text-xs font-bold uppercase tracking-wider whitespace-nowrap transition-colors hover:text-[#49c5d0] ${
+                      active
+                        ? "text-[#49c5d0] after:absolute after:-bottom-2 after:left-0 after:h-[2px] after:w-full after:rounded-full after:bg-[#49c5d0]"
+                        : "text-foreground/70"
                     }`}
                   >
                   {link.name}
                 </Link>
-              ))}
+                );
+              })}
             </div>
           </div>
 
@@ -156,18 +167,24 @@ export function Navbar() {
           animate={{ opacity: 1, y: 0 }}
                             className="max-h-[calc(100dvh-4rem)] overflow-y-auto overscroll-contain border-b border-foreground/10 bg-background px-2 pb-3 pt-2 sm:px-3 lg:hidden xs:max-h-[calc(100dvh-4.5rem)]"
         >
-            {navLinks.map((link) => (
+            {navLinks.map((link) => {
+              const active = isActive(link.href);
+              return (
               <Link
                 key={link.name}
                 href={link.href}
                 onClick={() => setIsOpen(false)}
+                aria-current={active ? "page" : undefined}
                 className={`block rounded-md px-3 py-2 text-base font-bold uppercase tracking-widest transition-colors ${
-                  pathname === link.href ? "text-[#49c5d0]" : "text-foreground/70"
+                  active
+                    ? "bg-foreground/5 text-[#49c5d0] shadow-[inset_2px_0_0_#49c5d0]"
+                    : "text-foreground/70"
                 } hover:bg-foreground/5 hover:text-[#49c5d0]`}
               >
                 {link.name}
               </Link>
-            ))}
+              );
+            })}
                   <div className="mt-4 flex flex-col gap-2 px-3">
                     <div className="flex items-center justify-center p-3 rounded-xl bg-white/5 border border-white/10 mb-2">
                       <ThemeToggle />
