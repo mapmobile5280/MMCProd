@@ -424,3 +424,25 @@
     --nav-height: 6.5rem;
   }
 }
+
+/*
+ * Console and overlay surfaces are dark no matter which theme the visitor
+ * picked, but the light-mode input rule above paints typed text near-black on
+ * them. These win on specificity and keep form values readable inside the
+ * console and its portalled dialogs.
+ */
+.dark-surface input,
+.dark-surface textarea,
+.dark-surface select {
+  color: #e6f7fb;
+}
+
+.dark-surface input::placeholder,
+.dark-surface textarea::placeholder {
+  color: rgb(255 255 255 / 0.32);
+}
+
+.dark-surface select option {
+  background-color: #0a0a0a;
+  color: #e6f7fb;
+}

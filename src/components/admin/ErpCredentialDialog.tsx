@@ -105,9 +105,9 @@ export default function ErpCredentialDialog({
           ERP
         </Button>
       </DialogTrigger>
-      <DialogContent className="max-w-xl border-white/10 bg-[#0a0a0a] text-white">
+      <DialogContent className="dark dark-surface max-w-xl border-white/10 bg-[#0a0a0a] text-white">
         <DialogHeader>
-          <DialogTitle className="text-xl font-black uppercase italic tracking-tight">
+          <DialogTitle className="text-xl font-black uppercase italic tracking-tight text-white">
             Terminal PIN &amp; Employee #
           </DialogTitle>
           <DialogDescription className="text-[11px] font-bold uppercase tracking-widest text-foreground/50">
