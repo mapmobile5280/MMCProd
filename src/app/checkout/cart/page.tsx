@@ -475,6 +475,9 @@ function CartCheckoutContent() {
   const [upsRates, setUpsRates] = useState<Array<{ code: string; name: string; amount: number; transitDays?: number | null }>>([]);
   const [selectedRateCode, setSelectedRateCode] = useState<string | null>(null);
   const [shippingSource, setShippingSource] = useState<"ups" | "fallback">("fallback");
+  // Which carrier actually priced the order. "table" means the shop's own
+  // shipping_rates row quoted it because UPS is not configured.
+  const [shippingCarrier, setShippingCarrier] = useState<"ups" | "table" | null>(null);
   const [shippingWarning, setShippingWarning] = useState<string | null>(null);
   const [shippingQuoteState, setShippingQuoteState] = useState<"idle" | "loading" | "done" | "error">("idle");
   const [user, setUser] = useState<any>(null);
@@ -794,6 +797,8 @@ function CartCheckoutContent() {
       if (requiresInstallation || !productItemsKey) {
         setUpsRates([]);
         setSelectedRateCode(null);
+        setShippingCarrier(null);
+        setShippingWarning(null);
         setShippingQuoteState("idle");
         return;
       }
@@ -801,6 +806,9 @@ function CartCheckoutContent() {
       if (!/^\d{5}(-\d{4})?$/.test(shippingZip) || shippingState.length !== 2) {
         setUpsRates([]);
         setSelectedRateCode(null);
+        setShippingSource("fallback");
+        setShippingCarrier(null);
+        setShippingWarning(null);
         setShippingQuoteState("idle");
         return;
       }
@@ -831,6 +839,7 @@ function CartCheckoutContent() {
           const rates = Array.isArray(data.rates) ? data.rates : [];
           setUpsRates(rates);
           setShippingSource(data.source === "ups" ? "ups" : "fallback");
+          setShippingCarrier(data.carrier === "ups" ? "ups" : data.carrier === "table" ? "table" : null);
           setShippingWarning(typeof data.warning === "string" ? data.warning : null);
           setSelectedRateCode(previous =>
             rates.some((rate: { code: string }) => rate.code === previous)
@@ -841,6 +850,9 @@ function CartCheckoutContent() {
         } catch {
           if (!cancelled) {
             setUpsRates([]);
+            setSelectedRateCode(null);
+            setShippingCarrier(null);
+            setShippingWarning("Live shipping rates are unavailable right now — standard shipping has been applied.");
             setShippingQuoteState("error");
           }
         }
@@ -1480,7 +1492,13 @@ function CartCheckoutContent() {
                     >
                       <Truck className={`h-5 w-5 mb-2 ${!requiresInstallation ? "text-primary" : "text-foreground/40"}`} />
                       <span className="block text-xs font-black uppercase tracking-widest">Ship to my address</span>
-                      <span className="mt-1 block text-[9px] font-bold uppercase tracking-wider text-foreground/45">UPS rate calculated from your address</span>
+                      <span className="mt-1 block text-[9px] font-bold uppercase tracking-wider text-foreground/45">
+                        {shippingCarrier === "ups"
+                          ? "UPS rate calculated from your address"
+                          : shippingCarrier === "table"
+                            ? "Shipping calculated from our rate table"
+                            : "Shipping calculated from your address"}
+                      </span>
                     </button>
                     <button
                       type="button"
@@ -1821,8 +1839,23 @@ function CartCheckoutContent() {
                         </div>
                       ) : getProductsSubtotal() > 0 ? (
                         <div className="space-y-2">
-                          <div className="flex justify-between text-[10px] font-black uppercase tracking-widest text-foreground/40">
-                            <span>Shipping Method</span>
+                          <div className="flex items-center justify-between text-[10px] font-black uppercase tracking-widest text-foreground/40">
+                            <span className="flex items-center gap-2">
+                              Shipping Method
+                              {/* The quote names its carrier; never let the page imply UPS
+                                  when the in-house rate table priced this order. */}
+                              {shippingCarrier && (
+                                <span
+                                  className={`rounded border px-1.5 py-0.5 text-[8px] tracking-wider ${
+                                    shippingCarrier === "ups"
+                                      ? "border-primary/40 text-primary/80"
+                                      : "border-amber-400/40 text-amber-300/80"
+                                  }`}
+                                >
+                                  {shippingCarrier === "ups" ? "UPS" : "In-house rate table"}
+                                </span>
+                              )}
+                            </span>
                             {shippingQuoteState === "loading" && <Loader2 className="h-3 w-3 animate-spin" />}
                           </div>
                           {upsRates.length > 0 ? (
@@ -1857,12 +1890,22 @@ function CartCheckoutContent() {
                           )}
                           <div className="flex justify-between text-[8px] font-bold uppercase tracking-widest text-foreground/30 px-1 italic">
                             <span>
-                              {shippingSource === "ups" ? "Live UPS rates" : "Estimated shipping"} · {addressType} address
+                              {shippingCarrier === "ups"
+                                ? "Live UPS rates"
+                                : shippingCarrier === "table"
+                                  ? "In-house rate table — UPS not configured"
+                                  : "Estimated shipping"} · {addressType} address
                               {(selectedAddress?.state || newAddress.state) && ` in ${selectedAddress?.state || newAddress.state}`}
                             </span>
                           </div>
                           {shippingWarning && (
-                            <p className="text-[8px] font-bold uppercase tracking-widest text-amber-400/80 px-1">{shippingWarning}</p>
+                            <p
+                              role="status"
+                              className="flex items-start gap-2 rounded-lg border border-amber-400/30 bg-amber-400/10 px-2 py-1.5 text-[9px] font-bold uppercase tracking-widest text-amber-300"
+                            >
+                              <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />
+                              <span>{shippingWarning}</span>
+                            </p>
                           )}
                         </div>
                       ) : null}
