@@ -3,6 +3,9 @@ import { createClient } from "@supabase/supabase-js";
 import { requireOperator } from "@/lib/admin-auth";
 import { stripe } from "@/lib/stripe";
 import { attachBookingRelations } from "@/lib/booking-relations";
+import { isUpsConfigured } from "@/lib/ups";
+import { isEmailConfigured } from "@/lib/email";
+import { isSmsConfigured } from "@/lib/sms";
 
 export const dynamic = "force-dynamic";
 
@@ -82,6 +85,23 @@ export async function GET(request: NextRequest) {
     }),
     timed("stripe-webhook", "Stripe webhook secret", async () => {
       if (!process.env.STRIPE_WEBHOOK_SECRET) throw new Error("STRIPE_WEBHOOK_SECRET is not set");
+      return "configured";
+    }),
+    // Notification and carrier channels are optional at boot, but the shop has to
+    // be able to see which ones are silently off instead of guessing.
+    timed("email", "Email delivery (Resend)", async () => {
+      if (!isEmailConfigured()) throw new Error("RESEND_API_KEY is not set — no booking or reset emails are sent");
+      return process.env.RESEND_FROM_EMAIL ? `from ${process.env.RESEND_FROM_EMAIL}` : "configured";
+    }),
+    timed("sms", "SMS delivery (Surge)", async () => {
+      if (!isSmsConfigured()) throw new Error("SURGE_API_KEY is not set — no confirmation, reminder or on-the-way texts");
+      return "configured";
+    }),
+    timed("ups", "UPS rating", async () => {
+      if (!isUpsConfigured())
+        throw new Error(
+          "UPS_CLIENT_ID, UPS_CLIENT_SECRET, UPS_ACCOUNT_NUMBER and the UPS_SHIPPER_* address are not all set — checkout uses the shipping_rates table"
+        );
       return "configured";
     }),
   ]);

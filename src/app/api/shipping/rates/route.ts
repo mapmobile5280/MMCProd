@@ -120,7 +120,11 @@ export async function POST(request: NextRequest) {
       packages.push({ weightLbs: DEFAULT_WEIGHT_LBS });
     }
 
-    let warning: string | undefined;
+    // Checkout shows this text next to the shipping options, so a customer is
+    // never told they are looking at live carrier rates when they are not.
+    let warning: string | undefined = isUpsConfigured()
+      ? undefined
+      : 'Live carrier rates are not available — standard shipping has been applied.';
 
     if (isUpsConfigured()) {
       const cacheKey = `${zip}|${state}|${residential ? 'res' : 'com'}|${packages
@@ -129,7 +133,7 @@ export async function POST(request: NextRequest) {
 
       const cached = rateCache.get(cacheKey);
       if (cached && cached.expiresAt > Date.now()) {
-        return NextResponse.json({ rates: cached.rates, source: 'ups' });
+        return NextResponse.json({ rates: cached.rates, source: 'ups', carrier: 'ups', upsConfigured: true });
       }
 
       try {
@@ -145,7 +149,7 @@ export async function POST(request: NextRequest) {
         });
 
         rateCache.set(cacheKey, { expiresAt: Date.now() + RATE_CACHE_TTL_MS, rates });
-        return NextResponse.json({ rates, source: 'ups' });
+        return NextResponse.json({ rates, source: 'ups', carrier: 'ups', upsConfigured: true });
       } catch (error) {
         console.error('UPS rate lookup failed:', error);
         warning = 'Live UPS rates are unavailable right now — standard shipping has been applied.';
@@ -153,7 +157,13 @@ export async function POST(request: NextRequest) {
     }
 
     const rate = await fallbackRate({ totalWeight, residential, state });
-    return NextResponse.json({ rates: [rate], source: 'fallback', warning });
+    return NextResponse.json({
+      rates: [rate],
+      source: 'fallback',
+      carrier: 'table',
+      upsConfigured: isUpsConfigured(),
+      warning,
+    });
   } catch (error) {
     console.error('Shipping rate error:', error);
     return NextResponse.json({ error: 'Failed to quote shipping' }, { status: 500 });
