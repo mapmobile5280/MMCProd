@@ -22,7 +22,10 @@ interface ActionContext {
 
 const digits = (value: string | undefined, fallback = "") => (value ?? "").replace(/[^\d]/g, "") || fallback;
 const num = (value: string | undefined, fallback = 0) => {
-  const parsed = Number((value ?? "").replace(/[^0-9.\-]/g, ""));
+  // An empty field means "use the default", not "zero": a blank unit price on
+  // a POS line has to fall back to retail rather than post a free item.
+  if (value == null || value.trim() === "") return fallback;
+  const parsed = Number(value.replace(/[^0-9.\-]/g, ""));
   return Number.isFinite(parsed) ? parsed : fallback;
 };
 
@@ -247,7 +250,7 @@ async function poCreate({ session, fields }: ActionContext): Promise<ErpActionRe
 
 async function receivePo({ session, fields }: ActionContext): Promise<ErpActionResult> {
   const poNumber = (fields.po_number ?? "").trim().toUpperCase();
-  const qty = Math.max(1, Math.round(num(fields.qty, 0)));
+  const entered = fields.qty?.trim() ? Math.round(num(fields.qty)) : 0;
   if (!poNumber) return { tone: "error", text: "CPF0001 - PO number is required." };
 
   const { data: po } = await supabaseAdmin
@@ -258,7 +261,8 @@ async function receivePo({ session, fields }: ActionContext): Promise<ErpActionR
 
   if (!po) return { tone: "error", text: `CPF4101 - Purchase order ${poNumber} not found.` };
 
-  const receivedQty = qty || Number(po.qty ?? 0);
+  // A blank quantity receives the outstanding PO quantity.
+  const receivedQty = entered > 0 ? entered : Number(po.qty ?? 0);
   const batchNumber = stamp("RB");
   const productCode = String(po.product_code ?? "");
 
