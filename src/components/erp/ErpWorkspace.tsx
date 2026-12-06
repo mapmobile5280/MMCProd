@@ -177,6 +177,40 @@ function ScreenHeader({
   );
 }
 
+function ModuleTabs({ modules, activeId }: { modules: ErpModuleCard[]; activeId: string }) {
+  if (!modules.length) return null;
+
+  return (
+    <div className="overflow-x-auto rounded-2xl border border-white/10 bg-white/[0.02] p-1.5">
+      <div role="tablist" aria-label="ERP modules" className="flex min-w-max items-center gap-1">
+        {modules.map((module) => {
+          const active = module.id === activeId;
+          const Icon = MODULE_ICONS[module.id] ?? Boxes;
+          return (
+            <Link
+              key={module.id}
+              href={`/admin/erp/${module.id}`}
+              role="tab"
+              aria-selected={active}
+              title={module.title}
+              className={cn(
+                "flex shrink-0 items-center gap-2 rounded-xl px-3 py-2 text-[10px] font-black uppercase tracking-widest transition-all",
+                active
+                  ? "bg-primary text-white shadow-[0_0_18px_rgba(0,102,255,0.25)]"
+                  : "text-foreground/50 hover:bg-white/5 hover:text-white"
+              )}
+            >
+              <Icon className={cn("h-3.5 w-3.5 shrink-0", active ? "text-white" : "text-primary/70")} />
+              <span className="tabular-nums">{module.id}.</span>
+              <span className="whitespace-nowrap">{module.title}</span>
+            </Link>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 function Breadcrumbs({ items }: { items: { id: string; title: string }[] }) {
   return (
     <nav className="flex flex-wrap items-center gap-1.5 text-[10px] font-black uppercase tracking-widest text-foreground/40">
@@ -239,9 +273,13 @@ export default function ErpWorkspace({ mode, identity, modules, view, items, bre
     }
   };
 
+  const activeModuleId = (breadcrumb?.[0]?.id ?? "").split(".")[0];
+  const moduleTabs = <ModuleTabs modules={modules} activeId={activeModuleId} />;
+
   if (mode === "dashboard") {
     return (
       <div className="space-y-8">
+        {moduleTabs}
         <ScreenHeader
           identity={identity}
           title="Retail ERP"
@@ -340,6 +378,7 @@ export default function ErpWorkspace({ mode, identity, modules, view, items, bre
     return (
       <div className="space-y-8">
         <Breadcrumbs items={breadcrumb ?? []} />
+        {moduleTabs}
         <ScreenHeader
           identity={identity}
           title={view.title}
@@ -382,6 +421,7 @@ export default function ErpWorkspace({ mode, identity, modules, view, items, bre
     return (
       <div className="space-y-8">
         <Breadcrumbs items={breadcrumb ?? []} />
+        {moduleTabs}
         <Card className="border-red-500/30 bg-red-500/5">
           <CardContent className="space-y-3 p-8">
             <Badge className="border-none bg-red-500/15 text-[10px] font-black uppercase tracking-widest text-red-300">
@@ -406,6 +446,7 @@ export default function ErpWorkspace({ mode, identity, modules, view, items, bre
   return (
     <div className="space-y-6">
       <Breadcrumbs items={breadcrumb ?? []} />
+      {moduleTabs}
 
       <div className="flex flex-col gap-4 xl:flex-row xl:items-end xl:justify-between">
         <div className="min-w-0">
