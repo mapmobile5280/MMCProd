@@ -41,7 +41,41 @@ function canonicalRedirect(request: NextRequest): NextResponse | null {
   return NextResponse.redirect(new URL(`${pathname}${search}`, origin), 308);
 }
 
+/**
+ * Dedicated ERP hostnames (pos.*, erp.*) land straight in the console area
+ * without the marketing site. ERP_HOSTS overrides the label list, so a real
+ * deployment can add its own subdomain without touching code.
+ */
+function erpHostRewrite(request: NextRequest): NextResponse | null {
+  const labels = (process.env.ERP_HOSTS ?? "pos,erp")
+    .split(",")
+    .map((label) => label.trim().toLowerCase())
+    .filter(Boolean);
+  if (!labels.length) return null;
+
+  const host = (request.headers.get("host") ?? "").split(":")[0].toLowerCase();
+  const label = host.split(".")[0];
+  if (!labels.includes(label)) return null;
+
+  const { pathname } = request.nextUrl;
+  if (
+    pathname.startsWith("/api/") ||
+    pathname.startsWith("/_next/") ||
+    pathname.startsWith("/admin/erp") ||
+    pathname.startsWith("/login")
+  ) {
+    return NextResponse.next();
+  }
+
+  const rewritten = request.nextUrl.clone();
+  rewritten.pathname = `/admin/erp${pathname === "/" ? "" : pathname}`;
+  return NextResponse.rewrite(rewritten);
+}
+
 export function proxy(request: NextRequest) {
+  const erp = erpHostRewrite(request);
+  if (erp) return erp;
+
   const moved = canonicalRedirect(request);
   if (moved) return moved;
 

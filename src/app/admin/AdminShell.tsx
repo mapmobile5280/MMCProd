@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import {
   LayoutDashboard,
@@ -21,6 +21,7 @@ import {
   Menu,
   X,
   Globe,
+  Boxes,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -40,6 +41,7 @@ const navigation = [
     { name: 'Promo Codes', href: '/admin/promos', icon: TicketPercent },
     { name: 'Messages', href: '/admin/messages', icon: MessageSquare },
     { name: 'Site', href: '/admin/site', icon: Globe },
+    { name: 'Retail ERP', href: '/admin/erp', icon: Boxes },
   ];
 
 /**
@@ -59,6 +61,7 @@ export default function AdminShell({
 }) {
   const pathname = usePathname();
   const router = useRouter();
+  const deniedSection = useSearchParams().get("denied");
   const [open, setOpen] = useState(false);
 
   // Each role sees the sections it works in; the server gate in layout.tsx has
@@ -193,6 +196,14 @@ export default function AdminShell({
         </header>
 
           <div className="p-4 sm:p-6 lg:p-8 2xl:p-10 4xl:p-12">
+            {deniedSection ? (
+              <div
+                role="alert"
+                className="mb-6 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-xs font-bold text-red-300"
+              >
+                Your role cannot open {deniedSection}. Ask an administrator if you need access.
+              </div>
+            ) : null}
             <ErrorBoundary>
               {children}
             </ErrorBoundary>

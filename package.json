@@ -11,6 +11,7 @@
     "seed": "node scripts/apply-seed.mjs",
     "seed:demo": "node scripts/seed-demo-bookings.mjs",
     "seed:profiles": "node scripts/seed-test-profiles.mjs",
+    "seed:erp": "node scripts/seed-erp.mjs",
     "verify:rls": "node scripts/verify-rls.mjs",
     "images": "node scripts/fetch-product-images.mjs",
     "rate-limit:apply": "node scripts/apply-rate-limit.mjs",

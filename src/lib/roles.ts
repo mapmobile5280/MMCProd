@@ -81,20 +81,22 @@ export function roleHome(role?: string | null): string {
 /**
  * Console sections each role may open. `null` means the whole console.
  *
- * This filters the sidebar; the server-side gate in app/admin/layout.tsx is what
- * decides whether a request gets the console at all.
+ * This filters the sidebar, and every section layout calls
+ * requireConsoleSection with the same answer, so the filter is enforced on the
+ * server too: a typed /admin/site URL is refused, not just hidden.
  */
 export const CONSOLE_SECTIONS: Record<StaffRole, string[] | null> = {
   admin: null,
   manager: null,
   executive: null,
-  hr: ["/admin/staff", "/admin/audits", "/admin/messages"],
+  hr: ["/admin/staff", "/admin/audits", "/admin/messages", "/admin/erp"],
   salesperson: [
     "/admin/products",
     "/admin/customers",
     "/admin/appointments",
     "/admin/promos",
     "/admin/messages",
+    "/admin/erp",
   ],
   technician: [],
 };

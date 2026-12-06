@@ -67,6 +67,7 @@ import {
 } from "@/lib/roles";
 import { cn } from "@/lib/utils";
 import { useDiagnostics } from "@/hooks/use-diagnostics";
+import ErpCredentialDialog from "@/components/admin/ErpCredentialDialog";
 
 export default function AdminStaffPage() {
   const { reportError } = useDiagnostics();
@@ -569,6 +570,7 @@ export default function AdminStaffPage() {
                     <th className="p-6 text-[10px] font-black uppercase tracking-widest text-foreground/40">Role</th>
                     <th className="p-6 text-[10px] font-black uppercase tracking-widest text-foreground/40">Joined</th>
                     <th className="p-6 text-[10px] font-black uppercase tracking-widest text-foreground/40">Status</th>
+                    <th className="p-6 text-[10px] font-black uppercase tracking-widest text-foreground/40">ERP</th>
                     <th className="p-6 text-[10px] font-black uppercase tracking-widest text-foreground/40 text-right">Actions</th>
                   </tr>
                 </thead>
@@ -576,12 +578,12 @@ export default function AdminStaffPage() {
                   {loading ? (
                     Array(5).fill(0).map((_, i) => (
                       <tr key={i} className="animate-pulse">
-                        <td colSpan={6} className="p-8 bg-white/[0.01]"></td>
+                        <td colSpan={7} className="p-8 bg-white/[0.01]"></td>
                       </tr>
                     ))
                   ) : filteredUsers.length === 0 ? (
                     <tr>
-                      <td colSpan={6} className="p-12 text-center text-foreground/40 font-bold uppercase tracking-widest text-sm">
+                      <td colSpan={7} className="p-12 text-center text-foreground/40 font-bold uppercase tracking-widest text-sm">
                         No staff members found
                       </td>
                     </tr>
@@ -639,6 +641,9 @@ export default function AdminStaffPage() {
                             {user.role === 'suspended' ? "Suspended" : "Active"}
                           </span>
                         </div>
+                      </td>
+                      <td className="p-6">
+                        <ErpCredentialDialog user={user} />
                       </td>
                       <td className="p-6 text-right">
                         <DropdownMenu>
