@@ -5,6 +5,7 @@ import { sound } from "@/lib/sound/engine";
 import React, { useState, useEffect, Suspense, useCallback, useRef } from "react";
 import Cookies from "js-cookie";
 import { useCart } from "@/context/CartContext";
+import { selectShippingRate, type ShippingRateRowLike } from "@/lib/shipping-rate-match";
 import { GoogleAuthButton } from "@/components/auth/GoogleAuthButton";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -471,7 +472,9 @@ function CartCheckoutContent() {
     setVehicleSuggestions([]);
     toast.success(`Vehicle set to ${suggestion.year} ${suggestion.make} ${suggestion.model}`);
   };
-  const [shippingRates, setShippingRates] = useState<any>(null);
+  // Every active shipping_rates row; the one that covers the address is picked
+  // with the same rule the API uses.
+  const [shippingRateRows, setShippingRateRows] = useState<ShippingRateRowLike[]>([]);
   const [upsRates, setUpsRates] = useState<Array<{ code: string; name: string; amount: number; transitDays?: number | null }>>([]);
   const [selectedRateCode, setSelectedRateCode] = useState<string | null>(null);
   const [shippingSource, setShippingSource] = useState<"ups" | "fallback">("fallback");
@@ -694,8 +697,8 @@ function CartCheckoutContent() {
   useEffect(() => {
     async function init() {
       await loadUserData();
-      const { data: ratesData } = await supabase.from("shipping_rates").select("*").eq("active", true).limit(1).maybeSingle();
-      setShippingRates(ratesData);
+      const { data: ratesData } = await supabase.from("shipping_rates").select("*").eq("active", true);
+      setShippingRateRows((ratesData as ShippingRateRowLike[] | null) ?? []);
     }
     init();
   }, []);
@@ -767,23 +770,29 @@ function CartCheckoutContent() {
       // Products are delivered by the technician for any scheduled installation.
       if (requiresInstallation) return 0;
       if (selectedShippingRate) return selectedShippingRate.amount;
-      if (!shippingRates) return 0;
       const productsOnly = cart.filter(item => !item.isService);
       if (productsOnly.length === 0) return 0;
+
+      // Only a row that covers this address may price it; a Denver-metro row
+      // must not quote an order shipping to Chicago.
+      const match = selectShippingRate(shippingRateRows, { state: shippingState, zip: shippingZip });
+      if (!match) return 0;
+      const rateRow = match.row;
+
       const totalWeight = productsOnly.reduce((sum, item) => sum + (Number(item.weight_lbs || 2.5) * item.quantity), 0);
 
-      // Mirrors /api/shipping/rates: every number comes from the shipping_rates
-      // row, and a blank cell waives that charge rather than falling back to a
-      // price embedded in this file.
+      // Mirrors /api/shipping/rates: every number comes from the matched
+      // shipping_rates row, and a blank cell waives that charge rather than
+      // falling back to a price embedded in this file.
       const charge = (value: unknown) => {
         const parsed = Number(value);
         return Number.isFinite(parsed) ? parsed : 0;
       };
 
-      let fee = charge(shippingRates.base_fee);
-      if (addressType === "residential") fee += charge(shippingRates.residential_surcharge);
-      fee += totalWeight * charge(shippingRates.per_lb_rate);
-      if (shippingState === "CO") fee += charge(shippingRates.co_retail_delivery_fee);
+      let fee = charge(rateRow.base_fee);
+      if (addressType === "residential") fee += charge(rateRow.residential_surcharge);
+      fee += totalWeight * charge(rateRow.per_lb_rate);
+      if (shippingState === "CO") fee += charge(rateRow.co_retail_delivery_fee);
       return fee;
     };
 
@@ -1026,7 +1035,7 @@ function CartCheckoutContent() {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [cartTaxKey, shippingZip, shippingState, addressType, selectedRateCode, requiresInstallation, shippingRates?.id, upsRates]);
+  }, [cartTaxKey, shippingZip, shippingState, addressType, selectedRateCode, requiresInstallation, shippingRateRows, upsRates]);
 
   const productsAndInstallTotal =
     getProductsSubtotal() + getInstallPackagesSubtotal() + calculateShippingFee() + taxQuote.taxAmount;

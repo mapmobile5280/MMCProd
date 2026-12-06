@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { getUpsRates, isUpsConfigured, type UpsRate } from '@/lib/ups';
+import { selectShippingRate, type ShippingRateRowLike } from '@/lib/shipping-rate-match';
 
 export const runtime = 'nodejs';
 
@@ -29,14 +30,6 @@ function isUuid(value: string) {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
 }
 
-type ShippingRateRow = {
-  name?: string | null;
-  base_fee?: number | null;
-  per_lb_rate?: number | null;
-  residential_surcharge?: number | null;
-  co_retail_delivery_fee?: number | null;
-};
-
 /** Null/blank cells are waived charges, not an invitation to invent a price. */
 function money(value: unknown): number {
   const parsed = Number(value);
@@ -44,26 +37,31 @@ function money(value: unknown): number {
 }
 
 /**
- * Quotes from the shop's own shipping_rates row. Every number comes from the
- * table, so editing a rate in the admin UI changes the quote — there are no
- * prices baked into this file.
+ * Quotes from the shipping_rates row that covers this address. Every number
+ * comes from the table, so editing a rate in the admin UI changes the quote —
+ * there are no prices baked into this file, and a Denver-metro row can no longer
+ * price a Chicago order.
  */
 async function fallbackRate(options: {
   totalWeight: number;
   residential: boolean;
   state: string;
+  zip: string;
 }): Promise<UpsRate> {
   const { data, error } = await supabase
     .from('shipping_rates')
-    .select('name, base_fee, per_lb_rate, residential_surcharge, co_retail_delivery_fee')
-    .eq('active', true)
-    .limit(1)
-    .maybeSingle();
+    .select('name, base_fee, per_lb_rate, residential_surcharge, co_retail_delivery_fee, states, zip_prefixes, is_default, priority')
+    .eq('active', true);
 
   if (error) throw new Error(`shipping_rates lookup failed: ${error.message}`);
-  if (!data) throw new Error('no active row in shipping_rates');
 
-  const row = data as ShippingRateRow;
+  const match = selectShippingRate(data as ShippingRateRowLike[] | null, {
+    state: options.state,
+    zip: options.zip,
+  });
+  if (!match) throw new Error(`no active shipping_rates row covers ${options.state} ${options.zip}`);
+
+  const row = match.row;
 
   const fee =
     money(row.base_fee) +
@@ -73,7 +71,7 @@ async function fallbackRate(options: {
 
   return {
     code: 'standard',
-    name: row.name?.trim() || 'Standard Shipping',
+    name: String(row.name ?? '').trim() || 'Standard Shipping',
     amount: round2(Math.max(0, fee)),
     currency: 'USD',
     transitDays: null,
@@ -181,7 +179,7 @@ export async function POST(request: NextRequest) {
 
     let rate: UpsRate;
     try {
-      rate = await fallbackRate({ totalWeight, residential, state });
+      rate = await fallbackRate({ totalWeight, residential, state, zip });
     } catch (error) {
       console.error('Shipping rate table quote failed:', error);
       return NextResponse.json({
@@ -189,7 +187,7 @@ export async function POST(request: NextRequest) {
         source: 'fallback',
         carrier: null,
         upsConfigured: isUpsConfigured(),
-        warning: 'Shipping could not be priced right now — please try again or contact us.',
+        warning: 'We could not price delivery to this address — please check the ZIP code or contact us.',
       });
     }
 
