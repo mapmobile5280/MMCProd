@@ -9,6 +9,7 @@ import { CARD_ON_FILE_POLICY_VERSION } from '@/lib/restocking-policy';
 import { guardPaymentRequest } from '@/lib/payment-guard';
 import { reserveBookingPromo, resolvePromo } from '@/lib/promo';
 import { incompleteProfileResponse } from '@/lib/require-profile';
+import { quoteShippingFee, type ShippingQuote, type ShippingRateRowLike } from '@/lib/shipping-rate-match';
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -17,7 +18,6 @@ const supabase = createClient(
 
 const MIN_CHARGE_CENTS = 50;
 const CHECKOUT_TTL_MS = 30 * 60 * 1000;
-const MAX_SHIPPING_FEE = 500;
 
 type CartLineInput = {
   id: string;
@@ -90,14 +90,45 @@ async function getRequestUser(request: NextRequest) {
   return data.user;
 }
 
+const DEFAULT_WEIGHT_LBS = 2.5;
+const MAX_PACKAGE_WEIGHT_LBS = 50;
+
+/**
+ * The rate row covering this address, priced with the shop's own formula.
+ * Returns null when no active row covers the address — the caller must refuse
+ * the order rather than shipping it for free.
+ */
+async function tableShippingQuote(input: {
+  state?: string | null;
+  zip?: string | null;
+  weightLbs: number;
+  residential: boolean;
+}) {
+  const { data, error } = await supabase
+    .from('shipping_rates')
+    .select('name, base_fee, per_lb_rate, residential_surcharge, co_retail_delivery_fee, states, zip_prefixes, is_default, priority')
+    .eq('active', true);
+
+  if (error) throw new Error(`shipping_rates lookup failed: ${error.message}`);
+
+  return quoteShippingFee(
+    data as ShippingRateRowLike[] | null,
+    { state: input.state, zip: input.zip },
+    { weightLbs: input.weightLbs, residential: input.residential }
+  );
+}
+
 async function priceCart(cartItems: CartLineInput[]) {
   const productIds = Array.from(new Set(cartItems.filter((i) => !i.isService).map((i) => i.id)));
   const serviceIds = Array.from(new Set(cartItems.filter((i) => i.isService).map((i) => i.id)));
 
   const [productsRes, servicesRes] = await Promise.all([
     productIds.length
-      ? supabase.from('products').select('id, name, price').in('id', productIds)
-      : Promise.resolve({ data: [] as { id: string; name: string; price: number }[], error: null }),
+      ? supabase.from('products').select('id, name, price, weight_lbs').in('id', productIds)
+      : Promise.resolve({
+          data: [] as { id: string; name: string; price: number; weight_lbs: number | null }[],
+          error: null,
+        }),
     serviceIds.length
       ? supabase.from('services').select('id, name, base_price').in('id', serviceIds)
       : Promise.resolve({ data: [] as { id: string; name: string; base_price: number }[], error: null }),
@@ -113,6 +144,9 @@ async function priceCart(cartItems: CartLineInput[]) {
   const summary: string[] = [];
   let subtotal = 0;
   let productSubtotal = 0;
+  // Billable shipping weight, computed exactly the way /api/shipping/rates
+  // does, so both quote the same parcel.
+  let shippingWeightLbs = 0;
 
   for (const line of cartItems) {
     const quantity = Math.max(1, Math.floor(Number(line.quantity) || 1));
@@ -134,12 +168,23 @@ async function priceCart(cartItems: CartLineInput[]) {
       const price = Number(product.price || 0);
       subtotal += price * quantity;
       productSubtotal += price * quantity;
+
+      const unitWeight = Number(product.weight_lbs) > 0
+        ? Number(product.weight_lbs)
+        : DEFAULT_WEIGHT_LBS;
+      shippingWeightLbs += Math.min(MAX_PACKAGE_WEIGHT_LBS, unitWeight) * quantity;
       bookingItems.push({ product_id: product.id, quantity, price });
       summary.push(`${product.name} x${quantity}`);
     }
   }
 
-  return { subtotal: round2(subtotal), productSubtotal: round2(productSubtotal), bookingItems, summary };
+  return {
+    subtotal: round2(subtotal),
+    productSubtotal: round2(productSubtotal),
+    bookingItems,
+    summary,
+    shippingWeightLbs: round2(shippingWeightLbs),
+  };
 }
 
 async function failAndCleanup(bookingId: string, message: string, status = 500) {
@@ -242,7 +287,6 @@ export async function POST(request: NextRequest) {
       bookingId,
       arrivalFeeOnly,
       cartItems,
-      shippingFee,
       install,
       payOnArrival,
       paymentPlan,
@@ -253,6 +297,7 @@ export async function POST(request: NextRequest) {
       bookingId?: string;
       arrivalFeeOnly?: boolean;
       cartItems?: CartLineInput[];
+      /** Deliberately ignored: shipping is priced from the rate table below. */
       shippingFee?: number;
       install?: InstallDetails;
       payOnArrival?: boolean;
@@ -563,9 +608,48 @@ export async function POST(request: NextRequest) {
         promoDiscount = promoResult.discount;
       }
 
-      const shipping = scheduledTime
-        ? 0
-        : round2(Math.min(MAX_SHIPPING_FEE, Math.max(0, Number(shippingFee) || 0)));
+      // Shipping is priced here, from the rate table and the delivery address.
+      // The shippingFee the browser sent is ignored, so a tampered request
+      // cannot buy shipping for $0, and an address no active row covers is
+      // refused instead of being counted as free delivery.
+      let shipping = 0;
+      if (!scheduledTime && priced.productSubtotal > 0) {
+        let quote: ShippingQuote | null;
+        try {
+          quote = await tableShippingQuote({
+            state: details.shippingAddress?.state,
+            zip: details.shippingAddress?.zip_code || details.shippingAddress?.zip,
+            weightLbs: priced.shippingWeightLbs || DEFAULT_WEIGHT_LBS,
+            residential: details.addressType !== 'business',
+          });
+        } catch (error) {
+          console.error('Shipping quote failed:', error);
+          return NextResponse.json(
+            { error: 'Delivery could not be priced right now — please try again.' },
+            { status: 503 }
+          );
+        }
+
+        if (!quote) {
+          return NextResponse.json(
+            {
+              code: 'SHIPPING_UNAVAILABLE',
+              error: 'We do not deliver to this address yet — choose another address or contact us.',
+            },
+            { status: 422 }
+          );
+        }
+
+        shipping = quote.amount;
+        // One line per checkout so the shop can see which row priced an order.
+        console.info('Shipping priced from rate table', {
+          row: quote.name,
+          amount: quote.amount,
+          weightLbs: priced.shippingWeightLbs,
+          state: details.shippingAddress?.state,
+          zip: details.shippingAddress?.zip_code || details.shippingAddress?.zip,
+        });
+      }
 
       // The discount is spread across product lines before tax, so sales tax is
       // charged on what the customer actually pays. Service lines keep their
