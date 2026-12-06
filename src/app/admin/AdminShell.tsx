@@ -133,7 +133,9 @@ export default function AdminShell({
 
         <nav className="flex-1 overflow-y-auto overscroll-contain px-4 pb-4 space-y-1">
           {visibleNavigation.map((item) => {
-            const isActive = item.href === activeItem?.href;
+            // On an ERP page the module below is the active one, so Dashboard
+            // must not stay lit just because /admin is a prefix of the route.
+            const isActive = !activeErp && item.href === activeItem?.href;
             return (
               <Link
                 key={item.name}
