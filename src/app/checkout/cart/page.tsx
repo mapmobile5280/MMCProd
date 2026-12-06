@@ -694,7 +694,7 @@ function CartCheckoutContent() {
   useEffect(() => {
     async function init() {
       await loadUserData();
-      const { data: ratesData } = await supabase.from("shipping_rates").select("*").eq("active", true).limit(1).single();
+      const { data: ratesData } = await supabase.from("shipping_rates").select("*").eq("active", true).limit(1).maybeSingle();
       setShippingRates(ratesData);
     }
     init();
@@ -771,14 +771,19 @@ function CartCheckoutContent() {
       const productsOnly = cart.filter(item => !item.isService);
       if (productsOnly.length === 0) return 0;
       const totalWeight = productsOnly.reduce((sum, item) => sum + (Number(item.weight_lbs || 2.5) * item.quantity), 0);
-      let fee = Number(shippingRates.base_fee || 15);
-      
-      // Residential surcharge only applies to residential addresses
-      if (addressType === "residential") {
-        fee += Number(shippingRates.residential_surcharge || 6.5);
-      }
-      
-      fee += totalWeight * Number(shippingRates.per_lb_rate || 0.85);
+
+      // Mirrors /api/shipping/rates: every number comes from the shipping_rates
+      // row, and a blank cell waives that charge rather than falling back to a
+      // price embedded in this file.
+      const charge = (value: unknown) => {
+        const parsed = Number(value);
+        return Number.isFinite(parsed) ? parsed : 0;
+      };
+
+      let fee = charge(shippingRates.base_fee);
+      if (addressType === "residential") fee += charge(shippingRates.residential_surcharge);
+      fee += totalWeight * charge(shippingRates.per_lb_rate);
+      if (shippingState === "CO") fee += charge(shippingRates.co_retail_delivery_fee);
       return fee;
     };
 

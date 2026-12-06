@@ -29,28 +29,51 @@ function isUuid(value: string) {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
 }
 
+type ShippingRateRow = {
+  name?: string | null;
+  base_fee?: number | null;
+  per_lb_rate?: number | null;
+  residential_surcharge?: number | null;
+  co_retail_delivery_fee?: number | null;
+};
+
+/** Null/blank cells are waived charges, not an invitation to invent a price. */
+function money(value: unknown): number {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+/**
+ * Quotes from the shop's own shipping_rates row. Every number comes from the
+ * table, so editing a rate in the admin UI changes the quote — there are no
+ * prices baked into this file.
+ */
 async function fallbackRate(options: {
   totalWeight: number;
   residential: boolean;
   state: string;
 }): Promise<UpsRate> {
-  const { data: rates } = await supabase
+  const { data, error } = await supabase
     .from('shipping_rates')
-    .select('*')
+    .select('name, base_fee, per_lb_rate, residential_surcharge, co_retail_delivery_fee')
     .eq('active', true)
     .limit(1)
     .maybeSingle();
 
-  const row = (rates || {}) as Record<string, number | null>;
+  if (error) throw new Error(`shipping_rates lookup failed: ${error.message}`);
+  if (!data) throw new Error('no active row in shipping_rates');
 
-  let fee = Number(row.base_fee ?? 15);
-  if (options.residential) fee += Number(row.residential_surcharge ?? 6.5);
-  fee += options.totalWeight * Number(row.per_lb_rate ?? 0.85);
-  if (options.state === 'CO') fee += Number(row.co_retail_delivery_fee ?? 0.28);
+  const row = data as ShippingRateRow;
+
+  const fee =
+    money(row.base_fee) +
+    options.totalWeight * money(row.per_lb_rate) +
+    (options.residential ? money(row.residential_surcharge) : 0) +
+    (options.state === 'CO' ? money(row.co_retail_delivery_fee) : 0);
 
   return {
     code: 'standard',
-    name: 'Standard Shipping',
+    name: row.name?.trim() || 'Standard Shipping',
     amount: round2(Math.max(0, fee)),
     currency: 'USD',
     transitDays: null,
@@ -156,7 +179,20 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    const rate = await fallbackRate({ totalWeight, residential, state });
+    let rate: UpsRate;
+    try {
+      rate = await fallbackRate({ totalWeight, residential, state });
+    } catch (error) {
+      console.error('Shipping rate table quote failed:', error);
+      return NextResponse.json({
+        rates: [],
+        source: 'fallback',
+        carrier: null,
+        upsConfigured: isUpsConfigured(),
+        warning: 'Shipping could not be priced right now — please try again or contact us.',
+      });
+    }
+
     return NextResponse.json({
       rates: [rate],
       source: 'fallback',
