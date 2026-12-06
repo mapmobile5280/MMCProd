@@ -1,12 +1,12 @@
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
-import { drizzle } from "drizzle-orm/d1";
+import { drizzle as drizzleD1 } from "drizzle-orm/d1";
 import { getCloudflareContext } from "@opennextjs/cloudflare";
-import * as schema from "./auth-schema-sqlite";
+import * as sqliteSchema from "./auth-schema-sqlite";
 import { Resend } from "resend";
 
 /** D1's HTTP binding, which is what a Worker can hold between requests. */
-type AuthDatabase = Parameters<typeof drizzle>[0] & {
+type AuthDatabase = Parameters<typeof drizzleD1>[0] & {
   prepare(sql: string): { run(): Promise<unknown> };
 };
 
@@ -84,6 +84,72 @@ const AUTH_SCHEMA_STATEMENTS = AUTH_SCHEMA_SQL.split(";")
   .map((statement) => statement.trim())
   .filter(Boolean);
 
+/**
+ * The same tables in Postgres, for hosts that have no D1 binding (Vercel).
+ *
+ * Every statement is idempotent and matches the columns already present in
+ * Supabase, so a cold start on a fresh database builds the schema and an
+ * existing one is left untouched.
+ */
+const AUTH_PG_SCHEMA_SQL = `
+CREATE TABLE IF NOT EXISTS "user" (
+  "id" TEXT PRIMARY KEY,
+  "name" TEXT NOT NULL,
+  "email" TEXT NOT NULL,
+  "emailVerified" BOOLEAN NOT NULL,
+  "image" TEXT,
+  "createdAt" TIMESTAMP NOT NULL,
+  "updatedAt" TIMESTAMP NOT NULL,
+  "role" TEXT DEFAULT 'customer',
+  "firstName" TEXT,
+  "lastName" TEXT,
+  "phone" TEXT,
+  "stripeCustomerId" TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS "user_email_key" ON "user" ("email");
+CREATE TABLE IF NOT EXISTS "session" (
+  "id" TEXT PRIMARY KEY,
+  "expiresAt" TIMESTAMP NOT NULL,
+  "token" TEXT NOT NULL,
+  "createdAt" TIMESTAMP NOT NULL,
+  "updatedAt" TIMESTAMP NOT NULL,
+  "ipAddress" TEXT,
+  "userAgent" TEXT,
+  "userId" TEXT NOT NULL REFERENCES "user"("id") ON DELETE CASCADE
+);
+CREATE UNIQUE INDEX IF NOT EXISTS "session_token_key" ON "session" ("token");
+CREATE INDEX IF NOT EXISTS "session_userId_idx" ON "session" ("userId");
+CREATE TABLE IF NOT EXISTS "account" (
+  "id" TEXT PRIMARY KEY,
+  "accountId" TEXT NOT NULL,
+  "providerId" TEXT NOT NULL,
+  "userId" TEXT NOT NULL REFERENCES "user"("id") ON DELETE CASCADE,
+  "accessToken" TEXT,
+  "refreshToken" TEXT,
+  "idToken" TEXT,
+  "accessTokenExpiresAt" TIMESTAMP,
+  "refreshTokenExpiresAt" TIMESTAMP,
+  "scope" TEXT,
+  "password" TEXT,
+  "createdAt" TIMESTAMP NOT NULL,
+  "updatedAt" TIMESTAMP NOT NULL
+);
+CREATE INDEX IF NOT EXISTS "account_userId_idx" ON "account" ("userId");
+CREATE TABLE IF NOT EXISTS "verification" (
+  "id" TEXT PRIMARY KEY,
+  "identifier" TEXT NOT NULL,
+  "value" TEXT NOT NULL,
+  "expiresAt" TIMESTAMP NOT NULL,
+  "createdAt" TIMESTAMP,
+  "updatedAt" TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS "verification_identifier_idx" ON "verification" ("identifier");
+`;
+
+const AUTH_PG_SCHEMA_STATEMENTS = AUTH_PG_SCHEMA_SQL.split(";")
+  .map((statement) => statement.trim())
+  .filter(Boolean);
+
 const resend = process.env.RESEND_API_KEY ? new Resend(process.env.RESEND_API_KEY) : null;
 
 /**
@@ -105,12 +171,53 @@ const googleProvider =
       }
     : undefined;
 
-function createAuth(database: AuthDatabase) {
+/** Whatever adapter better-auth was handed: D1's SQLite or Postgres. */
+type AuthAdapter = Parameters<typeof betterAuth>[0]["database"];
+
+function d1Adapter(database: AuthDatabase): AuthAdapter {
+  return drizzleAdapter(drizzleD1(database, { schema: sqliteSchema }), {
+    provider: "sqlite",
+    schema: sqliteSchema,
+  });
+}
+
+let postgresAdapterPromise: Promise<AuthAdapter> | null = null;
+
+/**
+ * better-auth on the Supabase Postgres database.
+ *
+ * Imported lazily so the Cloudflare build never pulls a TCP driver into the
+ * Worker bundle: D1 wins there and this branch is never reached.
+ */
+function postgresAdapter(): Promise<AuthAdapter> {
+  postgresAdapterPromise ??= (async () => {
+    const url = process.env.DATABASE_URL;
+    if (!url) {
+      throw new Error(
+        "The auth database is unavailable: no Cloudflare D1 binding (DB) and no DATABASE_URL",
+      );
+    }
+    const [{ default: postgres }, { drizzle: drizzlePg }, pgSchema] =
+      await Promise.all([
+        import("postgres"),
+        import("drizzle-orm/postgres-js"),
+        import("./auth-schema-pg"),
+      ]);
+    const client = postgres(url, { prepare: false, max: 1, ssl: "require" });
+    for (const statement of AUTH_PG_SCHEMA_STATEMENTS) {
+      await client.unsafe(statement);
+    }
+    return drizzleAdapter(drizzlePg(client, { schema: pgSchema }), {
+      provider: "pg",
+      schema: pgSchema,
+    });
+  })();
+  return postgresAdapterPromise;
+}
+
+function createAuth(database: AuthAdapter) {
   return betterAuth({
-    database: drizzleAdapter(drizzle(database, { schema }), {
-        provider: "sqlite",
-        schema,
-    }),
+    database,
     session: {
         expiresIn: 3600, // 1 hour
         updateAge: 600, // Update session every 10 minutes of activity
@@ -232,19 +339,38 @@ function createAuth(database: AuthDatabase) {
 let authInstance: ReturnType<typeof createAuth> | null = null;
 
 /**
- * The auth instance for this isolate, built against the D1 binding.
+ * The database this runtime can actually reach.
+ *
+ * Cloudflare (Workers, and `next dev` through Wrangler) exposes the D1 binding,
+ * so `user`/`session`/`account`/`verification` live there. A Vercel Node
+ * deployment has no such binding — `getCloudflareContext` throws — and uses the
+ * Postgres database in DATABASE_URL instead.
+ */
+async function resolveAuthAdapter(): Promise<AuthAdapter> {
+  try {
+    const { env } = await getCloudflareContext({ async: true });
+    const database = (env as unknown as { DB?: AuthDatabase }).DB;
+    if (database) {
+      for (const statement of AUTH_SCHEMA_STATEMENTS) {
+        await database.prepare(statement).run();
+      }
+      return d1Adapter(database);
+    }
+  } catch {
+    // No Cloudflare context on this host; fall through to Postgres.
+  }
+  return postgresAdapter();
+}
+
+/**
+ * The auth instance for this isolate, built against whichever database the
+ * host provides.
  *
  * Built on demand rather than at module scope because the binding is only
  * available inside a request, and cached because creating it is not free.
  */
 export async function getAuth() {
   if (authInstance) return authInstance;
-  const { env } = await getCloudflareContext({ async: true });
-  const database = (env as unknown as { DB?: AuthDatabase }).DB;
-  if (!database) throw new Error("The auth database binding (DB) is missing");
-  for (const statement of AUTH_SCHEMA_STATEMENTS) {
-    await database.prepare(statement).run();
-  }
-  authInstance = createAuth(database);
+  authInstance = createAuth(await resolveAuthAdapter());
   return authInstance;
 }
