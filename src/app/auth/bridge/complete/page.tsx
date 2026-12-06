@@ -6,6 +6,7 @@ import Link from "next/link";
 import { supabase } from "@/lib/supabase";
 import { safeNextPath } from "@/lib/redirect";
 import { profileNeedsOnboarding } from "@/lib/profile-requirements";
+import { isStaffRole, roleHome } from "@/lib/roles";
 import { Car, Loader2, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
@@ -63,11 +64,14 @@ function FinishSignIn() {
       const target = safeNextPath(next);
       // Google only hands over a name and an email, so a customer who has not
       // given us a phone and a birthday yet finishes the account first.
+      const role = payload?.profile?.role as string | undefined;
       const needsDetails = profileNeedsOnboarding(payload?.profile);
+      // Staff never land in the customer console, whatever ?next= said.
+      const destination = isStaffRole(role) ? roleHome(role) : target;
       window.location.replace(
-        needsDetails && !target.startsWith("/welcome")
-          ? `/welcome?next=${encodeURIComponent(target)}`
-          : target
+        !isStaffRole(role) && needsDetails && !destination.startsWith("/welcome")
+          ? `/welcome?next=${encodeURIComponent(destination)}`
+          : destination
       );
     })();
 
