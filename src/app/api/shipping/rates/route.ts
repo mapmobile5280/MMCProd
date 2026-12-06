@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { getUpsRates, isUpsConfigured, type UpsRate } from '@/lib/ups';
-import { selectShippingRate, type ShippingRateRowLike } from '@/lib/shipping-rate-match';
+import { quoteShippingFee, type ShippingQuote, type ShippingRateRowLike } from '@/lib/shipping-rate-match';
 
 export const runtime = 'nodejs';
 
@@ -18,10 +18,6 @@ const RATE_CACHE_TTL_MS = 10 * 60 * 1000;
 
 type ItemInput = { id: string; quantity?: number };
 
-function round2(value: number) {
-  return Math.round(value * 100) / 100;
-}
-
 function isUsZip(zip: string) {
   return /^\d{5}(-\d{4})?$/.test(zip);
 }
@@ -30,24 +26,18 @@ function isUuid(value: string) {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
 }
 
-/** Null/blank cells are waived charges, not an invitation to invent a price. */
-function money(value: unknown): number {
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? parsed : 0;
-}
-
 /**
- * Quotes from the shipping_rates row that covers this address. Every number
- * comes from the table, so editing a rate in the admin UI changes the quote —
- * there are no prices baked into this file, and a Denver-metro row can no longer
- * price a Chicago order.
+ * Quotes from the shipping_rates row that covers this address, using the same
+ * fee formula the cart runs. Throws when the table itself is unreadable, and
+ * returns null when no active row covers the address — the caller must refuse
+ * to price the order rather than shipping it for nothing.
  */
-async function fallbackRate(options: {
+async function tableRate(options: {
   totalWeight: number;
   residential: boolean;
   state: string;
   zip: string;
-}): Promise<UpsRate> {
+}): Promise<ShippingQuote | null> {
   const { data, error } = await supabase
     .from('shipping_rates')
     .select('name, base_fee, per_lb_rate, residential_surcharge, co_retail_delivery_fee, states, zip_prefixes, is_default, priority')
@@ -55,27 +45,10 @@ async function fallbackRate(options: {
 
   if (error) throw new Error(`shipping_rates lookup failed: ${error.message}`);
 
-  const match = selectShippingRate(data as ShippingRateRowLike[] | null, {
-    state: options.state,
-    zip: options.zip,
+  return quoteShippingFee(data as ShippingRateRowLike[] | null, { state: options.state, zip: options.zip }, {
+    weightLbs: options.totalWeight,
+    residential: options.residential,
   });
-  if (!match) throw new Error(`no active shipping_rates row covers ${options.state} ${options.zip}`);
-
-  const row = match.row;
-
-  const fee =
-    money(row.base_fee) +
-    options.totalWeight * money(row.per_lb_rate) +
-    (options.residential ? money(row.residential_surcharge) : 0) +
-    (options.state === 'CO' ? money(row.co_retail_delivery_fee) : 0);
-
-  return {
-    code: 'standard',
-    name: String(row.name ?? '').trim() || 'Standard Shipping',
-    amount: round2(Math.max(0, fee)),
-    currency: 'USD',
-    transitDays: null,
-  };
 }
 
 export async function POST(request: NextRequest) {
@@ -177,19 +150,49 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    let rate: UpsRate;
+    let quote: ShippingQuote | null;
     try {
-      rate = await fallbackRate({ totalWeight, residential, state, zip });
+      quote = await tableRate({ totalWeight, residential, state, zip });
     } catch (error) {
       console.error('Shipping rate table quote failed:', error);
-      return NextResponse.json({
-        rates: [],
-        source: 'fallback',
-        carrier: null,
-        upsConfigured: isUpsConfigured(),
-        warning: 'We could not price delivery to this address — please check the ZIP code or contact us.',
-      });
+      return NextResponse.json(
+        {
+          rates: [],
+          source: 'fallback',
+          carrier: null,
+          upsConfigured: isUpsConfigured(),
+          code: 'SHIPPING_UNAVAILABLE',
+          error: 'Delivery could not be priced right now — please try again or contact us.',
+          warning: 'Delivery could not be priced right now — please try again or contact us.',
+        },
+        { status: 503 }
+      );
     }
+
+    // No rate row covers this address. Refusing is the point: silently quoting
+    // $0 would ship the order for free.
+    if (!quote) {
+      return NextResponse.json(
+        {
+          rates: [],
+          source: 'fallback',
+          carrier: null,
+          upsConfigured: isUpsConfigured(),
+          code: 'SHIPPING_UNAVAILABLE',
+          error: 'We do not deliver to this address yet.',
+          warning: 'We do not deliver to this address yet — choose another address or contact us.',
+        },
+        { status: 422 }
+      );
+    }
+
+    const rate: UpsRate = {
+      code: 'standard',
+      name: quote.name,
+      amount: quote.amount,
+      currency: 'USD',
+      transitDays: null,
+    };
 
     return NextResponse.json({
       rates: [rate],

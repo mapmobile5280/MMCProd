@@ -37,6 +37,67 @@ export interface ShippingRateMatch {
   specificity: number;
 }
 
+/** A blank/null cell waives that charge; it never invents a price. */
+export function money(value: unknown): number {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+export function roundMoney(value: number): number {
+  return Math.round(value * 100) / 100;
+}
+
+export interface ShippingFeeInput {
+  weightLbs: number;
+  residential: boolean;
+  state: string;
+}
+
+/**
+ * What a matched row charges for one shipment. This is the only place the fee
+ * formula exists, so the API and the cart cannot drift apart.
+ */
+export function computeShippingFee(row: ShippingRateRowLike, input: ShippingFeeInput): number {
+  const state = String(input.state ?? '').trim().toUpperCase();
+  const fee =
+    money(row.base_fee) +
+    input.weightLbs * money(row.per_lb_rate) +
+    (input.residential ? money(row.residential_surcharge) : 0) +
+    (state === 'CO' ? money(row.co_retail_delivery_fee) : 0);
+
+  return roundMoney(Math.max(0, fee));
+}
+
+export interface ShippingQuote {
+  row: ShippingRateRowLike;
+  name: string;
+  amount: number;
+}
+
+/**
+ * Selects the covering row and prices the shipment. Returns null when no active
+ * row covers the address — callers must refuse to price the order rather than
+ * shipping it for nothing.
+ */
+export function quoteShippingFee(
+  rows: ShippingRateRowLike[] | null | undefined,
+  address: { state?: string | null; zip?: string | null },
+  input: { weightLbs: number; residential: boolean }
+): ShippingQuote | null {
+  const match = selectShippingRate(rows, address);
+  if (!match) return null;
+
+  return {
+    row: match.row,
+    name: String(match.row.name ?? '').trim() || 'Standard Shipping',
+    amount: computeShippingFee(match.row, {
+      weightLbs: input.weightLbs,
+      residential: input.residential,
+      state: String(address.state ?? ''),
+    }),
+  };
+}
+
 export function selectShippingRate(
   rows: ShippingRateRowLike[] | null | undefined,
   address: { state?: string | null; zip?: string | null }

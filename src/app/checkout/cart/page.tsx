@@ -5,7 +5,7 @@ import { sound } from "@/lib/sound/engine";
 import React, { useState, useEffect, Suspense, useCallback, useRef } from "react";
 import Cookies from "js-cookie";
 import { useCart } from "@/context/CartContext";
-import { selectShippingRate, type ShippingRateRowLike } from "@/lib/shipping-rate-match";
+import { quoteShippingFee, type ShippingRateRowLike } from "@/lib/shipping-rate-match";
 import { GoogleAuthButton } from "@/components/auth/GoogleAuthButton";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -482,6 +482,9 @@ function CartCheckoutContent() {
   // shipping_rates row quoted it because UPS is not configured.
   const [shippingCarrier, setShippingCarrier] = useState<"ups" | "table" | null>(null);
   const [shippingWarning, setShippingWarning] = useState<string | null>(null);
+  // True when no rate row covers the address. Checkout must refuse to price the
+  // order rather than treating it as free shipping.
+  const [shippingUnavailable, setShippingUnavailable] = useState(false);
   const [shippingQuoteState, setShippingQuoteState] = useState<"idle" | "loading" | "done" | "error">("idle");
   const [user, setUser] = useState<any>(null);
 
@@ -773,27 +776,19 @@ function CartCheckoutContent() {
       const productsOnly = cart.filter(item => !item.isService);
       if (productsOnly.length === 0) return 0;
 
-      // Only a row that covers this address may price it; a Denver-metro row
-      // must not quote an order shipping to Chicago.
-      const match = selectShippingRate(shippingRateRows, { state: shippingState, zip: shippingZip });
-      if (!match) return 0;
-      const rateRow = match.row;
-
       const totalWeight = productsOnly.reduce((sum, item) => sum + (Number(item.weight_lbs || 2.5) * item.quantity), 0);
 
-      // Mirrors /api/shipping/rates: every number comes from the matched
-      // shipping_rates row, and a blank cell waives that charge rather than
-      // falling back to a price embedded in this file.
-      const charge = (value: unknown) => {
-        const parsed = Number(value);
-        return Number.isFinite(parsed) ? parsed : 0;
-      };
+      // Same selection and same formula as /api/shipping/rates — both live in
+      // lib/shipping-rate-match so the two can never quote different prices.
+      const quote = quoteShippingFee(
+        shippingRateRows,
+        { state: shippingState, zip: shippingZip },
+        { weightLbs: totalWeight, residential: addressType === "residential" }
+      );
 
-      let fee = charge(rateRow.base_fee);
-      if (addressType === "residential") fee += charge(rateRow.residential_surcharge);
-      fee += totalWeight * charge(rateRow.per_lb_rate);
-      if (shippingState === "CO") fee += charge(rateRow.co_retail_delivery_fee);
-      return fee;
+      // Uncovered address: the order is not shippable, so it has no fee.
+      if (!quote) return 0;
+      return quote.amount;
     };
 
     const getShippingBaseFee = () => calculateShippingFee();
@@ -813,6 +808,7 @@ function CartCheckoutContent() {
         setSelectedRateCode(null);
         setShippingCarrier(null);
         setShippingWarning(null);
+        setShippingUnavailable(false);
         setShippingQuoteState("idle");
         return;
       }
@@ -823,6 +819,7 @@ function CartCheckoutContent() {
         setShippingSource("fallback");
         setShippingCarrier(null);
         setShippingWarning(null);
+        setShippingUnavailable(false);
         setShippingQuoteState("idle");
         return;
       }
@@ -855,6 +852,7 @@ function CartCheckoutContent() {
           setShippingSource(data.source === "ups" ? "ups" : "fallback");
           setShippingCarrier(data.carrier === "ups" ? "ups" : data.carrier === "table" ? "table" : null);
           setShippingWarning(typeof data.warning === "string" ? data.warning : null);
+          setShippingUnavailable(data.code === "SHIPPING_UNAVAILABLE");
           setSelectedRateCode(previous =>
             rates.some((rate: { code: string }) => rate.code === previous)
               ? previous
@@ -866,6 +864,7 @@ function CartCheckoutContent() {
             setUpsRates([]);
             setSelectedRateCode(null);
             setShippingCarrier(null);
+            setShippingUnavailable(false);
             setShippingWarning("Live shipping rates are unavailable right now — standard shipping has been applied.");
             setShippingQuoteState("error");
           }
@@ -1191,6 +1190,13 @@ function CartCheckoutContent() {
           ? taxQuote.error || "Tax could not be calculated. Check the delivery address."
           : "Tax is still being calculated. Please wait a moment and try again."
       );
+      return;
+    }
+
+    // No rate row covers this address, so there is no honest shipping price to
+    // charge. Refuse the order instead of sending it through at $0.00.
+    if (shippingUnavailable) {
+      toast.error("We don't deliver to this address yet — choose another address or contact us.");
       return;
     }
 
@@ -1896,6 +1902,11 @@ function CartCheckoutContent() {
                                 </button>
                               ))}
                             </div>
+                          ) : shippingUnavailable ? (
+                            <div className="flex justify-between text-[10px] font-black uppercase tracking-widest text-red-400">
+                              <span>Delivery unavailable</span>
+                              <span>—</span>
+                            </div>
                           ) : (
                             <div className="flex justify-between text-[10px] font-black uppercase tracking-widest text-foreground/40">
                               <span>{shippingQuoteState === "loading" ? "Calculating rates..." : "Standard Shipping"}</span>
@@ -2305,7 +2316,7 @@ function CartCheckoutContent() {
                       {requiresInstallation && !user && !accountPassword && <div className="p-4 rounded-xl bg-primary/10 border border-primary/20 flex items-start gap-3"><UserPlus className="h-5 w-5 text-primary shrink-0" /><p className="text-sm text-primary">Create a password above or sign in to proceed with installation booking.</p></div>}
                       {Object.keys(validationErrors).length > 0 && <div className="p-4 rounded-xl bg-red-500/10 border border-red-500/20 flex items-start gap-3"><AlertCircle className="h-5 w-5 text-red-400 shrink-0" /><p className="text-sm text-red-400">Please fix the validation errors above before proceeding.</p></div>}
 
-                      <Button onClick={() => startCheckout(paymentMethod)} className={`w-full text-white border-none h-16 text-lg font-black uppercase tracking-widest shadow-2xl rounded-xl ${paymentMethod === "arrival" ? "bg-amber-500 hover:bg-amber-600 shadow-amber-500/30" : "blue-gradient shadow-primary/30"}`} disabled={!agreedToTOS || isLoading || (requiresInstallation && !user && !accountPassword) || (paymentMethod === "partial" && !requiresInstallation && !user && !accountPassword) || (requiresInstallation && !cardOnFileConsent) || Object.keys(validationErrors).length > 0}>
+                      <Button onClick={() => startCheckout(paymentMethod)} className={`w-full text-white border-none h-16 text-lg font-black uppercase tracking-widest shadow-2xl rounded-xl ${paymentMethod === "arrival" ? "bg-amber-500 hover:bg-amber-600 shadow-amber-500/30" : "blue-gradient shadow-primary/30"}`} disabled={!agreedToTOS || isLoading || shippingUnavailable || (requiresInstallation && !user && !accountPassword) || (paymentMethod === "partial" && !requiresInstallation && !user && !accountPassword) || (requiresInstallation && !cardOnFileConsent) || Object.keys(validationErrors).length > 0}>
                         {isLoading ? (<Loader2 className="h-6 w-6 animate-spin" />) : paymentMethod === "arrival" ? (<><Clock className="mr-2 h-5 w-5" />Pay ${(depositPreview + ARRIVAL_FEE).toFixed(2)} to Reserve</>) : splitAcrossCards ? (<><CreditCard className="mr-2 h-5 w-5" />Pay ${dueToday.toFixed(2)} with {Math.max(cardInputs.length, 1)} Cards</>) : paymentMethod === "deposit" ? (<><CreditCard className="mr-2 h-5 w-5" />Pay ${depositPreview.toFixed(2)} to Schedule</>) : paymentMethod === "partial" ? (<><CreditCard className="mr-2 h-5 w-5" />Pay ${partialPreview.toFixed(2)} Now</>) : (<><CreditCard className="mr-2 h-5 w-5" />Pay ${totalWithShipping.toFixed(2)}</>)}
                       </Button>
                     </motion.div>
