@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ArrowRight,
   BarChart3,
@@ -40,6 +40,7 @@ import { toast } from "sonner";
 import { staffFetch } from "@/lib/staff-fetch";
 import { cn } from "@/lib/utils";
 import type { ErpView } from "@/lib/erp/screens";
+import { ERP_GO, ERP_NODES } from "@/lib/erp/menu";
 
 /**
  * Retail ERP inside Admin Tools. Same cards, badges, tables and buttons as the
@@ -204,6 +205,8 @@ export default function ErpWorkspace({ mode, identity, modules, view, items, bre
   const [message, setMessage] = useState(view?.message ?? null);
   const [busy, setBusy] = useState(false);
   const [search, setSearch] = useState("");
+  const [command, setCommand] = useState("");
+  const commandRef = useRef<HTMLInputElement>(null);
 
   // The route is the same component, so moving to another screen has to reset
   // the form and the banner or they would carry the previous screen's values.
@@ -212,6 +215,71 @@ export default function ErpWorkspace({ mode, identity, modules, view, items, bre
     setMessage(view?.message ?? null);
     setSearch("");
   }, [view]);
+
+  // "/" (or Ctrl/Cmd+K) jumps to the command line from anywhere on the page,
+  // the way the option line worked in the terminal.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      const typing =
+        !!target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable);
+      if ((event.key === "/" && !typing) || ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k")) {
+        event.preventDefault();
+        commandRef.current?.focus();
+        commandRef.current?.select();
+      }
+      if (event.key === "Escape" && document.activeElement === commandRef.current) {
+        commandRef.current?.blur();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  const runCommand = (event: React.FormEvent) => {
+    event.preventDefault();
+    const raw = command.trim().toUpperCase();
+    if (!raw) return;
+    if (raw === "MAIN") {
+      setCommand("");
+      router.push("/admin/erp");
+      return;
+    }
+    const node = ERP_GO.get(raw) ?? ERP_NODES.get(raw);
+    if (!node) {
+      toast.error(`No menu or screen "${command.trim()}". Try 1, 2.26, 90 or POS.`);
+      return;
+    }
+    setCommand("");
+    router.push(`/admin/erp/${node.id.replace(/\./g, "/")}`);
+  };
+
+  const commandBar = (
+    <form
+      onSubmit={runCommand}
+      className="flex items-center gap-3 rounded-2xl border border-white/10 bg-white/[0.02] px-4 py-2.5 focus-within:border-primary/40"
+    >
+      <kbd className="hidden rounded border border-white/10 bg-white/5 px-1.5 py-0.5 text-[10px] font-black text-foreground/40 sm:block">
+        /
+      </kbd>
+      <input
+        ref={commandRef}
+        value={command}
+        onChange={(event) => setCommand(event.target.value)}
+        placeholder="Type a menu number or GO name — 1, 2.26, 90, POS"
+        aria-label="ERP command line"
+        spellCheck={false}
+        className="min-w-0 flex-1 bg-transparent text-sm font-bold uppercase tracking-wide text-white placeholder:font-medium placeholder:normal-case placeholder:tracking-normal placeholder:text-foreground/30 focus:outline-none"
+      />
+      <span className="hidden text-[9px] font-black uppercase tracking-widest text-foreground/30 sm:block">
+        Enter to open
+      </span>
+    </form>
+  );
 
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -242,6 +310,7 @@ export default function ErpWorkspace({ mode, identity, modules, view, items, bre
   if (mode === "dashboard") {
     return (
       <div className="space-y-8">
+        {commandBar}
         <ScreenHeader
           identity={identity}
           title="Retail ERP"
@@ -340,6 +409,7 @@ export default function ErpWorkspace({ mode, identity, modules, view, items, bre
     return (
       <div className="space-y-8">
         <Breadcrumbs items={breadcrumb ?? []} />
+        {commandBar}
         <ScreenHeader
           identity={identity}
           title={view.title}
@@ -382,6 +452,7 @@ export default function ErpWorkspace({ mode, identity, modules, view, items, bre
     return (
       <div className="space-y-8">
         <Breadcrumbs items={breadcrumb ?? []} />
+        {commandBar}
         <Card className="border-red-500/30 bg-red-500/5">
           <CardContent className="space-y-3 p-8">
             <Badge className="border-none bg-red-500/15 text-[10px] font-black uppercase tracking-widest text-red-300">
@@ -406,6 +477,7 @@ export default function ErpWorkspace({ mode, identity, modules, view, items, bre
   return (
     <div className="space-y-6">
       <Breadcrumbs items={breadcrumb ?? []} />
+      {commandBar}
 
       <div className="flex flex-col gap-4 xl:flex-row xl:items-end xl:justify-between">
         <div className="min-w-0">

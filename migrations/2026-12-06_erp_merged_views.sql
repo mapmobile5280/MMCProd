@@ -50,7 +50,22 @@ select
   null::timestamptz as last_sold_at,
   p.created_at,
   'SITE'::text as source
-from public.products p;
+from public.products p
+-- One row per item: a site product whose model number already exists in the
+-- store item master (or whose name is identical) is the same product and is
+-- represented by the ERP row, which carries cost, stock and bin data.
+where not exists (
+  select 1
+  from public.erp_inventory i
+  where length(regexp_replace(lower(i.model_number), '[^a-z0-9]', '', 'g')) >= 4
+    and regexp_replace(lower(p.name), '[^a-z0-9]', '', 'g')
+        like '%' || regexp_replace(lower(i.model_number), '[^a-z0-9]', '', 'g') || '%'
+)
+  and not exists (
+    select 1
+    from public.erp_inventory i2
+    where lower(trim(i2.description)) = lower(trim(p.name))
+  );
 
 create or replace view public.erp_install_view as
 select

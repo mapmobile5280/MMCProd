@@ -132,30 +132,8 @@ export default function AdminShell({
         </div>
 
         <nav className="flex-1 overflow-y-auto overscroll-contain px-4 pb-4 space-y-1">
-          {visibleNavigation.map((item) => {
-            // On an ERP page the module below is the active one, so Dashboard
-            // must not stay lit just because /admin is a prefix of the route.
-            const isActive = !activeErp && item.href === activeItem?.href;
-            return (
-              <Link
-                key={item.name}
-                href={item.href}
-                className={cn(
-                  "flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-bold transition-all group",
-                  isActive 
-                    ? "bg-primary text-white shadow-[0_0_20px_rgba(0,102,255,0.2)]" 
-                    : "text-foreground/60 hover:text-white hover:bg-white/5"
-                )}
-              >
-                <item.icon className={cn("h-5 w-5 shrink-0", isActive ? "text-white" : "text-foreground/40 group-hover:text-primary")} />
-                {item.name}
-                {isActive && <ChevronRight className="ml-auto h-4 w-4 shrink-0" />}
-              </Link>
-            );
-          })}
-
           {erpItems.length > 0 ? (
-            <div className="pt-6">
+            <div className="pb-4">
               <p className="px-4 pb-2 text-[9px] font-black uppercase tracking-[0.25em] text-foreground/30">
                 Store Operations
               </p>
@@ -183,6 +161,29 @@ export default function AdminShell({
               </div>
             </div>
           ) : null}
+
+          {visibleNavigation.map((item) => {
+            // On an ERP page the module below is the active one, so Dashboard
+            // must not stay lit just because /admin is a prefix of the route.
+            const isActive = !activeErp && item.href === activeItem?.href;
+            return (
+              <Link
+                key={item.name}
+                href={item.href}
+                className={cn(
+                  "flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-bold transition-all group",
+                  isActive 
+                    ? "bg-primary text-white shadow-[0_0_20px_rgba(0,102,255,0.2)]" 
+                    : "text-foreground/60 hover:text-white hover:bg-white/5"
+                )}
+              >
+                <item.icon className={cn("h-5 w-5 shrink-0", isActive ? "text-white" : "text-foreground/40 group-hover:text-primary")} />
+                {item.name}
+                {isActive && <ChevronRight className="ml-auto h-4 w-4 shrink-0" />}
+              </Link>
+            );
+          })}
+
         </nav>
 
         <div className="p-4 mt-auto border-t border-white/5">

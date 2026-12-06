@@ -898,15 +898,19 @@ async function clockedIn(session: ErpSessionLike, view: ErpView): Promise<ErpVie
 }
 
 async function bayBoard(session: ErpSessionLike, view: ErpView): Promise<ErpView> {
-  const start = new Date();
-  start.setHours(0, 0, 0, 0);
+  // The board shows the current week, not only the current day: website
+  // bookings arrive on their own dates, and a today-only filter left the bay
+  // looking empty even with 600 installs on file.
+  const since = new Date();
+  since.setDate(since.getDate() - 7);
+  since.setHours(0, 0, 0, 0);
   const { data, error } = await supabaseAdmin
     .from("erp_install_view")
-    .select("work_order_number, vehicle_ymm, bay, technician, status, scheduled_at")
+    .select("work_order_number, vehicle_ymm, bay, technician, status, scheduled_at, source")
     .eq("store_code", session.store)
-    .gte("scheduled_at", start.toISOString())
-    .order("bay", { ascending: true })
-    .limit(24);
+    .gte("scheduled_at", since.toISOString())
+    .order("scheduled_at", { ascending: true })
+    .limit(30);
 
   if (error) return { ...view, columns: [], rows: [], message: { text: errorText(error), tone: "error" } };
 
@@ -916,13 +920,26 @@ async function bayBoard(session: ErpSessionLike, view: ErpView): Promise<ErpView
     col("vehicle_ymm", "Vehicle", 24),
     col("technician", "Technician", 16),
     col("status", "Status", 13),
+    col("source", "Src", 5),
   ];
 
   return {
     ...view,
     columns,
-    rows: (data ?? []).map((row) => formatRow(row as Record<string, unknown>, columns)),
-    message: (data ?? []).length ? undefined : { text: "No installs scheduled in the bays today.", tone: "info" },
+    rows: (data ?? []).map((row) => {
+      const record = row as Record<string, unknown>;
+      return formatRow(
+        {
+          ...record,
+          bay: record.bay ? String(record.bay) : "—",
+          source: record.source === "SITE" ? "BKG" : "ERP",
+        },
+        columns
+      );
+    }),
+    message: (data ?? []).length
+      ? undefined
+      : { text: "No installs or bookings scheduled in the last 7 days.", tone: "info" },
   };
 }
 
