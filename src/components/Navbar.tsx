@@ -5,7 +5,7 @@ import { usePathname } from "next/navigation";
 import { isConsoleRole } from "@/lib/roles";
 import { Button } from "@/components/ui/button";
 import { motion } from "framer-motion";
-import { Radio, Menu, X, User, ShoppingCart } from "lucide-react";
+import { Radio, Menu, X, ShoppingCart } from "lucide-react";
 import { useState, useEffect } from "react";
 import Image from "next/image";
 import { supabase } from "@/lib/supabase";
@@ -85,6 +85,15 @@ export function Navbar() {
       navLinks.push({ name: "Tech Hub", href: "/technician" });
     }
 
+    // The signed-in user is a plain nav link, not a name pill: the pill showed
+    // the seeded profile's name ("T TEST") on every page.
+    if (user) {
+      navLinks.push({
+        name: "Account",
+        href: isConsoleRole(role) ? "/admin" : role === "technician" ? "/technician" : "/dashboard",
+      });
+    }
+
 
   return (
     <nav className="fixed top-0 z-50 w-full border-b border-foreground/10 bg-background/80 backdrop-blur-lg">
@@ -129,33 +138,10 @@ export function Navbar() {
                   </div>
                   <CartDrawer />
                   <div className="hidden lg:flex items-center gap-4">
-                    {!loading && (
-                      user ? (
-                        <>
-                          {/* The Login button stays on the nav even when someone
-                              is signed in, so a shared counter browser can switch
-                              accounts without hunting for the page. */}
-                          <Button asChild variant="ghost" size="sm" className="font-bold text-foreground/60 hover:text-primary">
-                            <Link href="/login">Login</Link>
-                          </Button>
-                          <Button asChild variant="ghost" className="rounded-2xl border border-foreground/10 bg-foreground/5 hover:bg-foreground/10 h-10 px-4 gap-3 group">
-                            <Link href="/dashboard" title="Go to Dashboard">
-                              <div className="flex items-center gap-2">
-                                <div className="flex h-7 w-7 items-center justify-center rounded-lg blue-gradient text-[10px] font-black uppercase italic text-white shadow-lg shadow-primary/20 transition-transform group-hover:scale-110">
-                                  {user.profile?.first_name?.[0] || user.profile?.full_name?.[0] || user.email?.[0] || <User className="h-4 w-4" />}
-                                </div>
-                                <span className="max-w-[6.5rem] truncate text-[10px] font-black uppercase tracking-widest text-foreground/70 group-hover:text-primary transition-colors">
-                                  {user.profile?.first_name || user.profile?.full_name || 'My Account'}
-                                </span>
-                              </div>
-                            </Link>
-                          </Button>
-                        </>
-                      ) : (
-                        <Button asChild variant="ghost" size="sm" className="font-bold">
-                          <Link href="/login">Login</Link>
-                        </Button>
-                      )
+                    {!loading && !user && (
+                      <Button asChild variant="ghost" size="sm" className="font-bold">
+                        <Link href="/login">Login</Link>
+                      </Button>
                     )}
                     <Button asChild size="sm" className="blue-gradient text-white border-none font-bold px-4">
                       <Link href="/book">Book Now</Link>
@@ -203,24 +189,10 @@ export function Navbar() {
                       <ThemeToggle />
                     </div>
 
-                  {!loading && (
-                    user ? (
-                      <>
-                        <Button asChild variant="outline" className="w-full font-bold gap-2">
-                          <Link href="/dashboard" onClick={() => setIsOpen(false)}>
-                            <User className="h-4 w-4 text-primary" />
-                            {user.profile?.first_name || user.profile?.full_name || 'My Account'}
-                          </Link>
-                        </Button>
-                        <Button asChild variant="ghost" className="w-full font-bold text-foreground/60">
-                          <Link href="/login" onClick={() => setIsOpen(false)}>Login</Link>
-                        </Button>
-                      </>
-                    ) : (
-                      <Button asChild variant="outline" className="w-full font-bold">
-                        <Link href="/login" onClick={() => setIsOpen(false)}>Login</Link>
-                      </Button>
-                    )
+                  {!loading && !user && (
+                    <Button asChild variant="outline" className="w-full font-bold">
+                      <Link href="/login" onClick={() => setIsOpen(false)}>Login</Link>
+                    </Button>
                   )}
                   <Button asChild className="w-full blue-gradient text-white border-none font-bold">
                     <Link href="/book" onClick={() => setIsOpen(false)}>Book Now</Link>

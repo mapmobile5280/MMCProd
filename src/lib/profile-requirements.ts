@@ -142,7 +142,11 @@ export function ageFromBirthday(value: string, now: Date = new Date()): number |
 }
 
 export function birthdayProblem(value: string | null | undefined, now: Date = new Date()): string | null {
-  const birthday = (value || "").trim();
+  // profiles.birthday is timestamptz, so PostgREST returns
+  // "1990-05-15T00:00:00+00:00". Only the calendar date is meaningful here;
+  // without this the saved value re-failed validation forever.
+  const raw = (value || "").trim();
+  const birthday = /^\d{4}-\d{2}-\d{2}T/.test(raw) ? raw.slice(0, 10) : raw;
   if (!birthday) return "Enter your birthday.";
   const age = ageFromBirthday(birthday, now);
   if (age === null) return "Use a real date, for example 1990-04-23.";
