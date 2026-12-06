@@ -9,6 +9,7 @@ import { recordBookingPayment } from '@/lib/payment-settlement';
 import { redeemBookingPromo } from '@/lib/promo';
 import { saveCardOnFileFromPaymentIntent } from '@/lib/card-on-file';
 import { guardPaymentRequest } from '@/lib/payment-guard';
+import { incompleteProfileResponse } from '@/lib/require-profile';
 
 /**
  * The amount this checkout asked Stripe to capture, derived from the intent's
@@ -47,6 +48,15 @@ export async function POST(request: NextRequest) {
     const paymentIntent = await stripe.paymentIntents.retrieve(paymentIntentId);
     const { metadata } = paymentIntent;
     const metadataBookingId = metadata.booking_id;
+
+    // The payer comes from Stripe's own metadata, not from the request body, so
+    // this gate cannot be sidestepped by leaving a field out. A capture that is
+    // refused here is still recorded by the Stripe webhook, which is the
+    // settlement backstop for every intent.
+    if (metadata.user_id) {
+      const profileBlocked = await incompleteProfileResponse(metadata.user_id);
+      if (profileBlocked) return profileBlocked;
+    }
 
     // The card used for this installation payment is the card authorized for
     // the late-cancellation restocking fee. Make it the customer's default so

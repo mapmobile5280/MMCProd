@@ -43,6 +43,7 @@ function FinishAccount() {
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [sessionExpired, setSessionExpired] = useState(false);
   const [userId, setUserId] = useState<string | null>(null);
   const [email, setEmail] = useState("");
 
@@ -102,8 +103,24 @@ function FinishAccount() {
     };
   }, [router, next]);
 
+  // The one place that knows how to get back here after signing in again.
+  const signInAgain = () => {
+    router.replace(`/login?next=${encodeURIComponent(`/welcome?next=${next}`)}`);
+  };
+
+  /**
+   * A stale Supabase session cannot be told apart from a successful save by
+   * supabase-js: the request reaches Postgres as an anonymous update, RLS
+   * matches no row, and no error comes back. Every save therefore proves the
+   * session is still live and that the row was actually written, and says so
+   * instead of quietly returning when it was not.
+   */
   const handleSave = async () => {
-    if (!userId) return;
+    if (!userId) {
+      setSessionExpired(true);
+      toast.error("Your session expired. Sign in again to save your details.");
+      return;
+    }
 
     const found: Record<string, string> = {};
     const nameIssue = fullNameProblem(fullName);
@@ -146,11 +163,23 @@ function FinishAccount() {
     }
 
     setSaving(true);
+    setSessionExpired(false);
     try {
+      const {
+        data: { user: currentUser },
+        error: sessionError,
+      } = await supabase.auth.getUser();
+
+      if (sessionError || !currentUser) {
+        setSessionExpired(true);
+        toast.error("Your session expired. Sign in again and your details will save.");
+        return;
+      }
+
       const cleanName = fullName.trim().replace(/\s+/g, " ");
       const parts = cleanName.split(" ");
 
-      const { error: profileError } = await supabase
+      const { data: savedProfile, error: profileError } = await supabase
         .from("profiles")
         .update({
           full_name: cleanName,
@@ -159,9 +188,19 @@ function FinishAccount() {
           phone_number: phoneDigits(phone),
           birthday,
         })
-        .eq("id", userId);
+        .eq("id", userId)
+        .select("id")
+        .maybeSingle();
 
       if (profileError) throw profileError;
+
+      // No error but no row: RLS matched nothing, which means the session died
+      // between the check above and this write.
+      if (!savedProfile) {
+        setSessionExpired(true);
+        toast.error("Your sign-in expired, so nothing was saved. Sign in again to finish.");
+        return;
+      }
 
       if (addressTouched) {
         const { error } = await supabase.from("addresses").insert({
@@ -215,6 +254,24 @@ function FinishAccount() {
       </div>
 
       <div className="glass-card space-y-8 rounded-3xl border border-white/10 p-6 sm:p-8">
+        {sessionExpired && (
+          <div
+            role="alert"
+            className="flex flex-col gap-3 rounded-xl border border-red-500/40 bg-red-500/10 p-4 sm:flex-row sm:items-center"
+          >
+            <p className="text-xs font-bold text-red-200">
+              Your sign-in has expired, so your details were not saved. Sign in again to finish —
+              everything you typed is still here.
+            </p>
+            <Button
+              onClick={signInAgain}
+              className="blue-gradient h-10 shrink-0 border-none px-5 text-[10px] font-black uppercase tracking-widest sm:ml-auto"
+            >
+              Sign in again
+            </Button>
+          </div>
+        )}
+
         <div className="space-y-2">
           {fieldLabel("Email (from Google)")}
           <div className="flex h-12 items-center gap-3 rounded-md border border-white/10 bg-white/[0.03] px-3">
@@ -406,13 +463,22 @@ function FinishAccount() {
         </div>
 
         <div className="flex flex-col gap-3 border-t border-white/10 pt-6 sm:flex-row sm:items-center">
-          <Button
-            onClick={handleSave}
-            disabled={saving}
-            className="blue-gradient h-12 border-none px-8 text-xs font-black uppercase tracking-widest"
-          >
-            {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : "Save and continue"}
-          </Button>
+          {sessionExpired ? (
+            <Button
+              onClick={signInAgain}
+              className="blue-gradient h-12 border-none px-8 text-xs font-black uppercase tracking-widest"
+            >
+              Sign in again
+            </Button>
+          ) : (
+            <Button
+              onClick={handleSave}
+              disabled={saving}
+              className="blue-gradient h-12 border-none px-8 text-xs font-black uppercase tracking-widest"
+            >
+              {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : "Save and continue"}
+            </Button>
+          )}
           <p className="text-[10px] font-bold uppercase tracking-widest text-foreground/40">
             You can change any of this later in{" "}
             <Link href="/dashboard/profile" className="text-primary hover:underline">

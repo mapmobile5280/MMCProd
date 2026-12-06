@@ -7,6 +7,7 @@ import { callerKey, isSameOrigin } from '@/lib/request-guard';
 import { checkRateLimit } from '@/lib/rate-limit';
 import { isFreshBooking, isLegacyBooking, verifyBookingToken } from '@/lib/booking-access';
 import { getServerUser } from '@/lib/supabase-server';
+import { incompleteProfileResponse } from '@/lib/require-profile';
 
 const WINDOW_MS = 60_000;
 const MAX_PER_WINDOW = 20;
@@ -89,6 +90,14 @@ export async function POST(request: NextRequest) {
         { error: 'This payment link is missing its access token.' },
         { status: 403 }
       );
+    }
+
+    // The booking owner still owes account details: no payments until they are
+    // saved. Checked from the booking rather than the request, so a signed
+    // payment link cannot dodge the gate. Guests (no owner) have no profile.
+    if (booking.user_id) {
+      const profileBlocked = await incompleteProfileResponse(String(booking.user_id));
+      if (profileBlocked) return profileBlocked;
     }
 
     const { data: ledger, error: ledgerError } = await supabase
