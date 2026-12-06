@@ -1,4 +1,5 @@
 import type { NextConfig } from "next";
+import { existsSync } from "node:fs";
 import { initOpenNextCloudflareForDev } from "@opennextjs/cloudflare";
 
 // Freebuff previews run the site inside a cross-origin iframe, so the frame
@@ -104,7 +105,13 @@ const nextConfig: NextConfig = {
 
 // `next dev` has no Worker, so this supplies the D1 binding that better-auth
 // needs (see src/lib/auth.ts) from the local Wrangler config.
-initOpenNextCloudflareForDev({ configPath: "./freebuff.wrangler.jsonc" });
+//
+// That Wrangler config is a Freebuff Sites artifact and .vercelignore keeps it
+// out of Vercel builds, so only initialise when it is actually present;
+// otherwise the call throws a ParseError and fails the whole build.
+if (existsSync("./freebuff.wrangler.jsonc")) {
+  initOpenNextCloudflareForDev({ configPath: "./freebuff.wrangler.jsonc" });
+}
 
 export default nextConfig;
 // Orchids restart: 1769509511377
