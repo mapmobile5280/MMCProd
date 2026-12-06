@@ -25,6 +25,10 @@ function isUsZip(zip: string) {
   return /^\d{5}(-\d{4})?$/.test(zip);
 }
 
+function isUuid(value: string) {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
+}
+
 async function fallbackRate(options: {
   totalWeight: number;
   residential: boolean;
@@ -75,11 +79,20 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ rates: [], source: 'fallback' });
     }
 
-    const productIds = Array.from(new Set(items.map((item) => item.id).filter(Boolean)));
-    const { data: products, error: productsError } = await supabase
-      .from('products')
-      .select('id, weight_lbs')
-      .in('id', productIds);
+    // A stale cart can carry an id that is not a uuid. PostgREST rejects the
+    // whole `in` filter for one bad value, so those lines are priced at the
+    // default weight instead of taking the shipping quote down with them.
+    const productIds = Array.from(
+      new Set(
+        items
+          .map((item) => item.id)
+          .filter((id): id is string => typeof id === 'string' && isUuid(id))
+      )
+    );
+
+    const { data: products, error: productsError } = productIds.length
+      ? await supabase.from('products').select('id, weight_lbs').in('id', productIds)
+      : { data: [] as { id: string; weight_lbs: number | null }[], error: null };
 
     if (productsError) {
       console.error('Shipping rates: product lookup failed', productsError);
