@@ -1024,6 +1024,7 @@ export async function buildScreen(options: BuildScreenOptions): Promise<{ view: 
     title: node.title,
     mode,
     instructions: "Records on file for this screen.",
+    columns: def.columns,
     fields: def.form,
     action: def.action,
     submitLabel: def.submitLabel,
