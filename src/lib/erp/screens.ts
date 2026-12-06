@@ -1,5 +1,6 @@
 import { supabaseAdmin } from "@/lib/supabase-admin";
-import { canOpenErpSection, canSeeCost, type ErpRole } from "./rbac";
+import { canOpenErpSection, canSeeCost, defaultErpRole, type ErpRole } from "./rbac";
+import { STAFF_ROLES } from "@/lib/roles";
 import { erpNode, sortedChildren, type ErpMenuNode, type ErpNode } from "./menu";
 
 /**
@@ -647,20 +648,54 @@ async function credentialsScreen(view: ErpView): Promise<ErpView> {
     col("commission_tier", "Comm %", 7, "right"),
     col("erp_active", "Active", 7),
   ];
-  const { data, error } = await supabaseAdmin
-    .from("erp_user_credentials")
-    .select("*, profile:profiles(full_name, email, role)")
-    .order("employee_number", { ascending: true })
-    .limit(40);
+  // Every staff profile is listed, not only the ones that already have a
+  // credential row: staff created from the console still have to appear here
+  // so a PIN can be issued against their name.
+  const [staffResult, credResult] = await Promise.all([
+    supabaseAdmin
+      .from("profiles")
+      .select("id, full_name, email, role")
+      .in("role", STAFF_ROLES)
+      .order("full_name", { ascending: true })
+      .limit(100),
+    supabaseAdmin
+      .from("erp_user_credentials")
+      .select("*")
+      .order("employee_number", { ascending: true })
+      .limit(100),
+  ]);
 
+  const error = staffResult.error ?? credResult.error;
   if (error) return { ...view, columns, rows: [], message: { text: errorText(error), tone: "error" } };
 
-  const rows = (data ?? []).map((row) => {
-    const record = row as Record<string, unknown> & { profile?: { full_name?: string } | null };
-    return formatRow({ ...record, full_name: record.profile?.full_name ?? "" }, columns);
+  const credentials = new Map<string, Record<string, unknown>>();
+  for (const credential of credResult.data ?? []) {
+    credentials.set(String(credential.user_id ?? ""), credential as Record<string, unknown>);
+  }
+
+  const rows = (staffResult.data ?? []).map((profile) => {
+    const credential = credentials.get(String(profile.id));
+    return formatRow(
+      {
+        employee_number: credential?.employee_number ?? "—",
+        full_name: profile.full_name ?? profile.email ?? "",
+        store_code: credential?.store_code ?? "—",
+        erp_role: credential?.erp_role ?? defaultErpRole(profile.role) ?? "—",
+        commission_tier: credential?.commission_tier ?? 0,
+        erp_active: credential ? (credential.erp_active ? "YES" : "NO") : "NO PIN",
+      },
+      columns
+    );
   });
 
-  return { ...view, columns, rows, message: rows.length ? undefined : { text: "No terminal credentials yet. Enter a staff email above.", tone: "info" } };
+  return {
+    ...view,
+    columns,
+    rows,
+    message: rows.length
+      ? { text: "Staff without a PIN row show NO PIN; enter their email above to issue one.", tone: "info" }
+      : { text: "No staff profiles yet.", tone: "info" },
+  };
 }
 
 async function dailySales(session: ErpSessionLike, view: ErpView, title: string): Promise<ErpView> {
