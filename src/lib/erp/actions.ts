@@ -55,7 +55,36 @@ export async function logErpAudit(input: {
   }
 }
 
+/** Website catalog rows are addressed as SITE-<product id> by erp_catalog_view. */
+const SITE_PREFIX = "SITE-";
+
 async function findInventory(productCode: string) {
+  if (productCode.startsWith(SITE_PREFIX)) {
+    const { data } = await supabaseAdmin
+      .from("products")
+      .select("id, name, price, stock_quantity")
+      .eq("id", productCode.slice(SITE_PREFIX.length))
+      .maybeSingle();
+    if (!data) return null;
+    return {
+      id: data.id,
+      product_code: productCode,
+      description: data.name ?? productCode,
+      cost: 0,
+      retail_price: data.price,
+      map_price: data.price,
+      stock_by_store: { DEN: { on_hand: Number(data.stock_quantity ?? 0) } },
+      source: "SITE",
+    } as Record<string, unknown> & {
+      product_code: string;
+      description?: string;
+      cost?: number;
+      retail_price?: number;
+      map_price?: number;
+      stock_by_store?: Record<string, { on_hand?: number; committed?: number; on_order?: number }>;
+    };
+  }
+
   const { data } = await supabaseAdmin
     .from("erp_inventory")
     .select("*")
@@ -78,6 +107,17 @@ async function adjustStock(
   store: string,
   delta: { on_hand?: number; committed?: number; on_order?: number }
 ) {
+  if (productCode.startsWith(SITE_PREFIX)) {
+    const id = productCode.slice(SITE_PREFIX.length);
+    const { data } = await supabaseAdmin.from("products").select("stock_quantity").eq("id", id).maybeSingle();
+    const next = Math.max(0, Number(data?.stock_quantity ?? 0) + (delta.on_hand ?? 0));
+    await supabaseAdmin
+      .from("products")
+      .update({ stock_quantity: next, updated_at: new Date().toISOString() })
+      .eq("id", id);
+    return { id, product_code: productCode, stock_by_store: { [store]: { on_hand: next } } };
+  }
+
   const item = await findInventory(productCode);
   if (!item) return null;
 
@@ -359,6 +399,22 @@ async function priceUpdate({ session, fields }: ActionContext): Promise<ErpActio
   const retail = fields.retail_price ? num(fields.retail_price) : null;
   const map = fields.map_price ? num(fields.map_price) : null;
   if (retail === null && map === null) return { tone: "error", text: "CPF0001 - Enter a retail or MAP price." };
+
+  if (productCode.startsWith(SITE_PREFIX)) {
+    if (retail === null) return { tone: "error", text: "CPF0001 - Enter a retail price for a website catalog item." };
+    const { error } = await supabaseAdmin
+      .from("products")
+      .update({ price: retail, updated_at: new Date().toISOString() })
+      .eq("id", productCode.slice(SITE_PREFIX.length));
+    if (error) return { tone: "error", text: `CPF9898 - ${error.message}` };
+    await logErpAudit({
+      session,
+      action: "PRICE_UPDATE",
+      screen: "8.2",
+      detail: `${productCode} website retail=${retail}`,
+    });
+    return { tone: "success", text: `${productCode} website catalog price set to $${retail.toFixed(2)}.` };
+  }
 
   const updates: Record<string, unknown> = { updated_at: new Date().toISOString() };
   if (retail !== null) updates.retail_price = retail;

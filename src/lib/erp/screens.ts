@@ -104,7 +104,7 @@ const stockAt = (row: Record<string, unknown>, store: string) => {
 
 export const SCREEN_DEFS: Record<string, ScreenDef> = {
   "1.1": {
-    table: "erp_sales",
+    table: "erp_sales_view",
     columns: [
       col("invoice_number", "Invoice", 16),
       col("customer_name", "Customer", 24),
@@ -154,7 +154,7 @@ export const SCREEN_DEFS: Record<string, ScreenDef> = {
     columns: [col("metric", "Metric", 34), col("value", "Value", 20, "right")],
   },
   "2.2": {
-    table: "erp_sales",
+    table: "erp_sales_view",
     columns: [
       col("invoice_number", "Invoice", 16),
       col("customer_name", "Customer", 24),
@@ -181,13 +181,13 @@ export const SCREEN_DEFS: Record<string, ScreenDef> = {
     limit: 30,
   },
   "2.5": {
-    table: "erp_sales",
+    table: "erp_sales_view",
     columns: [col("tender", "Tender", 16), col("store_code", "Store", 8), col("total", "Total", 12, "right")],
     order: { column: "created_at", ascending: false },
     limit: 30,
   },
   "2.6": {
-    table: "erp_sales",
+    table: "erp_sales_view",
     columns: [col("vehicle_ymm", "Vehicle", 24), col("invoice_number", "Invoice", 16), col("total", "Total", 12, "right")],
     order: { column: "created_at", ascending: false },
     limit: 30,
@@ -204,7 +204,7 @@ export const SCREEN_DEFS: Record<string, ScreenDef> = {
     limit: 30,
   },
   "2.8": {
-    table: "erp_sales",
+    table: "erp_sales_view",
     columns: [
       col("store_code", "Store", 8),
       col("invoice_number", "Invoice", 16),
@@ -225,7 +225,7 @@ export const SCREEN_DEFS: Record<string, ScreenDef> = {
     limit: 40,
   },
   "2.26.2": {
-    table: "erp_sales",
+    table: "erp_sales_view",
     columns: [
       col("employee_number", "Emp#", 8),
       col("invoice_number", "Invoice", 16),
@@ -247,7 +247,7 @@ export const SCREEN_DEFS: Record<string, ScreenDef> = {
     limit: 25,
   },
   "2.26.4": {
-    table: "erp_work_orders",
+    table: "erp_install_view",
     columns: [
       col("technician", "Installer", 18),
       col("vehicle_ymm", "Vehicle", 22),
@@ -258,7 +258,7 @@ export const SCREEN_DEFS: Record<string, ScreenDef> = {
     limit: 25,
   },
   "2.26.5": {
-    table: "erp_sales",
+    table: "erp_sales_view",
     columns: [col("employee_number", "Emp#", 8), col("status", "Status", 14), col("total", "Total", 12, "right")],
     order: { column: "created_at", ascending: false },
     limit: 30,
@@ -269,12 +269,12 @@ export const SCREEN_DEFS: Record<string, ScreenDef> = {
     search: ["product_code", "description", "model_number", "vendor_code"],
   },
   "3.2": {
-    table: "erp_inventory",
+    table: "erp_catalog_view",
     columns: [col("product_code", "Product", 12), col("description", "Description", 34), col("on_hand", "On Hand", 8, "right")],
     limit: 25,
   },
   "3.3": {
-    table: "erp_inventory",
+    table: "erp_catalog_view",
     columns: [
       col("product_code", "Product", 12),
       col("description", "Harness / Dash Kit", 38),
@@ -295,44 +295,44 @@ export const SCREEN_DEFS: Record<string, ScreenDef> = {
     submitLabel: "Post receiving batch (RB)",
   },
   "3.5": { table: "erp_purchase_orders", columns: [col("po_number", "PO", 14), col("vendor_code", "Vendor", 8), col("status", "Status", 12), col("total", "Total", 12, "right")], limit: 25 },
-  "3.6": { table: "erp_inventory", columns: [col("product_code", "Product", 12), col("description", "Description", 38), col("restock_sold_qty", "Sold", 8, "right")], limit: 25 },
-  "3.7": { table: "erp_inventory", columns: [col("product_code", "Product", 12), col("description", "Description", 34), col("cost", "Cost", 10, "right")], limit: 25 },
+  "3.6": { table: "erp_catalog_view", columns: [col("product_code", "Product", 12), col("description", "Description", 38), col("restock_sold_qty", "Sold", 8, "right")], limit: 25 },
+  "3.7": { table: "erp_catalog_view", columns: [col("product_code", "Product", 12), col("description", "Description", 34), col("cost", "Cost", 10, "right")], limit: 25 },
   "3.8": { table: "erp_product_codes", columns: [col("code", "Code", 10), col("description", "Assembly", 34), col("auto_discount_pct", "Disc %", 8, "right")], limit: 25 },
   "3.9": { table: "erp_sale_items", columns: [col("serial_number", "Serial", 18), col("product_code", "Product", 12), col("description", "Description", 30)], limit: 25 },
   "3.10.1": { table: "erp_vendors", columns: [col("code", "Code", 8), col("name", "Vendor", 28), col("costing_method", "Costing", 10), col("terms", "Terms", 12)], limit: 30 },
   "3.10.2": { table: "erp_product_codes", columns: [col("code", "Code", 8), col("description", "Description", 28), col("taxable", "Tax", 6), col("auto_discount_pct", "Disc %", 8, "right"), col("auto_markup_pct", "Markup %", 9, "right")], limit: 30 },
   "3.10.3": { table: "erp_sections", columns: [col("code", "Section", 10), col("description", "Description", 30), col("store_code", "Store", 8), col("bin_location", "Bin", 12)], limit: 30 },
-  "3.11": { table: "erp_inventory", columns: [col("product_code", "Product", 12), col("description", "Description", 34), col("condition", "Condition", 12), col("retail_price", "Retail", 10, "right")], limit: 25 },
+  "3.11": { table: "erp_catalog_view", columns: [col("product_code", "Product", 12), col("description", "Description", 34), col("condition", "Condition", 12), col("retail_price", "Retail", 10, "right")], limit: 25 },
   "3.12": { table: "erp_receiving_batches", columns: [col("batch_number", "Batch", 14), col("po_number", "PO", 14), col("qty_received", "Qty", 6, "right"), col("created_at", "When", 20)], order: { column: "created_at", ascending: false }, limit: 25 },
   "4.1": { custom: "customers", search: ["name", "phone", "email"] },
   "4.2": {
-    table: "erp_sales",
+    table: "erp_sales_view",
     columns: [col("invoice_number", "Invoice", 16), col("customer_name", "Customer", 24), col("total", "Total", 12, "right"), col("status", "Status", 12)],
     order: { column: "created_at", ascending: false },
     limit: 25,
   },
-  "4.3": { table: "erp_work_orders", columns: [col("vehicle_ymm", "Vehicle", 24), col("work_order_number", "WO", 12), col("status", "Status", 12), col("technician", "Tech", 16)], limit: 25 },
+  "4.3": { table: "erp_install_view", columns: [col("vehicle_ymm", "Vehicle", 24), col("work_order_number", "WO", 12), col("status", "Status", 12), col("technician", "Tech", 16)], limit: 25 },
   "4.4": { table: "erp_sale_items", columns: [col("serial_number", "Serial", 18), col("product_code", "Product", 12), col("warranty_months", "Warranty", 10, "right")], limit: 25 },
-  "4.5": { table: "erp_work_orders", columns: [col("vehicle_ymm", "Vehicle", 22), col("tech_notes", "Notes", 40)], limit: 25 },
+  "4.5": { table: "erp_install_view", columns: [col("vehicle_ymm", "Vehicle", 22), col("tech_notes", "Notes", 40)], limit: 25 },
   "4.6": { table: "erp_vendors", columns: [col("code", "Code", 8), col("name", "Vendor", 26), col("rep_name", "Rep", 18), col("phone", "Phone", 16)], limit: 30 },
   "4.7": { table: "erp_vendors", columns: [col("code", "Code", 8), col("name", "Distributor", 28), col("stock_feed", "Feed", 14), col("last_polled_at", "Polled", 18)], limit: 25 },
-  "4.8": { table: "erp_customers", columns: [col("name", "Name", 24), col("phone", "Phone", 16), col("email", "Email", 26)], limit: 25 },
+  "4.8": { table: "erp_customer_view", columns: [col("name", "Name", 24), col("phone", "Phone", 16), col("email", "Email", 26)], limit: 25 },
   "5.1": { custom: "daily-sales", columns: [col("metric", "Metric", 34), col("value", "Value", 20, "right")] },
-  "5.2": { table: "erp_sales", columns: [col("tender", "Batch Tender", 18), col("store_code", "Store", 8), col("total", "Settled", 12, "right")], limit: 25 },
-  "5.3": { table: "erp_inventory", columns: [col("vendor_code", "Vendor", 8), col("product_code", "Product", 12), col("cost", "Cost", 10, "right"), col("retail_price", "Retail", 10, "right"), col("cyr_sales", "CYR", 10, "right")], limit: 30 },
-  "5.4": { table: "erp_inventory", columns: [col("product_code", "Product", 12), col("description", "Description", 30), col("cost", "Cost", 10, "right"), col("map_price", "MAP", 10, "right"), col("retail_price", "Retail", 10, "right")], limit: 25 },
+  "5.2": { table: "erp_sales_view", columns: [col("tender", "Batch Tender", 18), col("store_code", "Store", 8), col("total", "Settled", 12, "right")], limit: 25 },
+  "5.3": { table: "erp_catalog_view", columns: [col("vendor_code", "Vendor", 8), col("product_code", "Product", 12), col("cost", "Cost", 10, "right"), col("retail_price", "Retail", 10, "right"), col("cyr_sales", "CYR", 10, "right")], limit: 30 },
+  "5.4": { table: "erp_catalog_view", columns: [col("product_code", "Product", 12), col("description", "Description", 30), col("cost", "Cost", 10, "right"), col("map_price", "MAP", 10, "right"), col("retail_price", "Retail", 10, "right")], limit: 25 },
   "5.5": { custom: "restock" },
-  "5.6": { table: "erp_inventory", columns: [col("product_code", "Product", 12), col("description", "Description", 34), col("restock_sold_qty", "Sold", 8, "right"), col("last_sold_at", "Last Sold", 18)], limit: 30 },
+  "5.6": { table: "erp_catalog_view", columns: [col("product_code", "Product", 12), col("description", "Description", 34), col("restock_sold_qty", "Sold", 8, "right"), col("last_sold_at", "Last Sold", 18)], limit: 30 },
   "5.7": { table: "erp_receiving_batches", columns: [col("batch_number", "Batch", 14), col("qty_received", "Counted", 8, "right"), col("variance", "Variance", 10, "right")], limit: 25 },
   "5.8": { custom: "daily-sales", columns: [col("metric", "Metric", 34), col("value", "Value", 20, "right")] },
-  "5.9": { table: "erp_sales", columns: [col("store_code", "Store", 8), col("tax", "Tax", 12, "right"), col("total", "Sales", 12, "right")], limit: 25 },
-  "5.10": { table: "erp_sales", columns: [col("employee_number", "Emp#", 8), col("gross_profit", "GP", 12, "right")], limit: 30 },
-  "6.1": { table: "erp_inventory", columns: [col("product_code", "SKU", 12), col("description", "Description", 36), col("retail_price", "Price", 10, "right")], limit: 25 },
-  "6.2": { table: "erp_inventory", columns: [col("product_code", "SKU", 12), col("bin_location", "Bin", 12), col("description", "Description", 34)], limit: 25 },
+  "5.9": { table: "erp_sales_view", columns: [col("store_code", "Store", 8), col("tax", "Tax", 12, "right"), col("total", "Sales", 12, "right")], limit: 25 },
+  "5.10": { table: "erp_sales_view", columns: [col("employee_number", "Emp#", 8), col("gross_profit", "GP", 12, "right")], limit: 30 },
+  "6.1": { table: "erp_catalog_view", columns: [col("product_code", "SKU", 12), col("description", "Description", 36), col("retail_price", "Price", 10, "right")], limit: 25 },
+  "6.2": { table: "erp_catalog_view", columns: [col("product_code", "SKU", 12), col("bin_location", "Bin", 12), col("description", "Description", 34)], limit: 25 },
   "6.3": { table: "erp_special_orders", columns: [col("spec_number", "Spec#", 14), col("customer_name", "Customer", 24), col("status", "Status", 12)], limit: 25 },
-  "6.4": { table: "erp_work_orders", columns: [col("work_order_number", "WO", 12), col("vehicle_ymm", "Vehicle", 24), col("bay", "Bay", 8)], limit: 25 },
-  "6.5": { table: "erp_work_orders", columns: [col("work_order_number", "WO", 12), col("parts_status", "Parts", 14), col("bay", "Bay", 8)], limit: 25 },
-  "6.6": { table: "erp_inventory", columns: [col("product_code", "SKU", 12), col("description", "Description", 34), col("condition", "Condition", 14)], limit: 25 },
+  "6.4": { table: "erp_install_view", columns: [col("work_order_number", "WO", 12), col("vehicle_ymm", "Vehicle", 24), col("bay", "Bay", 8)], limit: 25 },
+  "6.5": { table: "erp_install_view", columns: [col("work_order_number", "WO", 12), col("parts_status", "Parts", 14), col("bay", "Bay", 8)], limit: 25 },
+  "6.6": { table: "erp_catalog_view", columns: [col("product_code", "SKU", 12), col("description", "Description", 34), col("condition", "Condition", 14)], limit: 25 },
   "7.1": {
     custom: "punch",
     form: [
@@ -377,8 +377,8 @@ export const SCREEN_DEFS: Record<string, ScreenDef> = {
   "8.9": { lines: ["STORE 01 DENVER    M-F 09:00-19:00  SAT 09:00-18:00  SUN 10:00-17:00", "STORE 02 LAKEWOOD  M-F 09:00-19:00  SAT 09:00-18:00  SUN CLOSED", "STORE 03 AURORA    M-F 09:00-19:00  SAT 09:00-18:00  SUN 10:00-17:00", "STORE 04 WESTMINSTER M-F 09:00-19:00 SAT 09:00-18:00 SUN CLOSED"] },
   "8.10": { lines: ["Default store          : DEN", "Default printer        : RECEIPT", "Screen density         : 24 x 80", "Session timeout        : 8 hours", "Record mode on entry   : VIEW", "Command history depth  : 50"] },
   "9.1": { custom: "bay-board" },
-  "9.2": { table: "erp_work_orders", columns: [col("work_order_number", "WO", 12), col("vehicle_ymm", "Vehicle", 24), col("check_in_notes", "Check-In Notes", 36)], limit: 20 },
-  "9.3": { table: "erp_work_orders", columns: [col("work_order_number", "WO", 12), col("labor_hours", "Hours", 8, "right"), col("labor_rate", "Rate", 8, "right"), col("estimated_total", "Estimate", 10, "right")], limit: 20 },
+  "9.2": { table: "erp_install_view", columns: [col("work_order_number", "WO", 12), col("vehicle_ymm", "Vehicle", 24), col("check_in_notes", "Check-In Notes", 36)], limit: 20 },
+  "9.3": { table: "erp_install_view", columns: [col("work_order_number", "WO", 12), col("labor_hours", "Hours", 8, "right"), col("labor_rate", "Rate", 8, "right"), col("estimated_total", "Estimate", 10, "right")], limit: 20 },
   "9.4": {
     custom: "work-orders",
     form: [
@@ -389,11 +389,11 @@ export const SCREEN_DEFS: Record<string, ScreenDef> = {
     action: "workorder.update",
     submitLabel: "Update work order",
   },
-  "9.5": { table: "erp_work_orders", columns: [col("technician", "Technician", 18), col("bay", "Bay", 6), col("certification", "MECP", 12)], limit: 20 },
-  "9.6": { table: "erp_work_orders", columns: [col("work_order_number", "WO", 12), col("fabrication_notes", "Fabrication", 46)], limit: 20 },
-  "9.7": { table: "erp_work_orders", columns: [col("work_order_number", "WO", 12), col("qc_status", "QC", 12), col("customer_signature", "Sign-Off", 20)], limit: 20 },
-  "9.8": { table: "erp_work_orders", columns: [col("bay", "Bay", 6), col("billed_hours", "Billed", 8, "right"), col("turnaround_hours", "Turnaround", 10, "right")], limit: 20 },
-  "9.9": { table: "erp_work_orders", columns: [col("work_order_number", "WO", 12), col("rework_reason", "Rework", 30), col("status", "Status", 12)], limit: 20 },
+  "9.5": { table: "erp_install_view", columns: [col("technician", "Technician", 18), col("bay", "Bay", 6), col("certification", "MECP", 12)], limit: 20 },
+  "9.6": { table: "erp_install_view", columns: [col("work_order_number", "WO", 12), col("fabrication_notes", "Fabrication", 46)], limit: 20 },
+  "9.7": { table: "erp_install_view", columns: [col("work_order_number", "WO", 12), col("qc_status", "QC", 12), col("customer_signature", "Sign-Off", 20)], limit: 20 },
+  "9.8": { table: "erp_install_view", columns: [col("bay", "Bay", 6), col("billed_hours", "Billed", 8, "right"), col("turnaround_hours", "Turnaround", 10, "right")], limit: 20 },
+  "9.9": { table: "erp_install_view", columns: [col("work_order_number", "WO", 12), col("rework_reason", "Rework", 30), col("status", "Status", 12)], limit: 20 },
   "9.10": { table: "erp_product_codes", columns: [col("code", "Code", 8), col("description", "Consumable", 32)], limit: 20 },
   "10.1": { table: "erp_fleet_accounts", columns: [col("account_number", "Account", 12), col("name", "Fleet / Dealer", 26), col("terms", "Terms", 10), col("credit_limit", "Limit", 12, "right")], limit: 25 },
   "10.2": { table: "erp_fleet_accounts", columns: [col("account_number", "Account", 12), col("name", "Account", 26), col("balance", "Balance", 12, "right"), col("current_bucket", "Current", 12, "right")], limit: 25 },
@@ -435,13 +435,13 @@ export const SCREEN_DEFS: Record<string, ScreenDef> = {
   "13.3": { table: "erp_sale_items", columns: [col("product_code", "Spiff Item", 12), col("description", "Description", 34), col("line_total", "Sales", 12, "right")], limit: 25 },
   "13.4": { table: "erp_user_credentials", columns: [col("full_name", "Rep", 22), col("erp_role", "Role", 16), col("commission_tier", "Tier %", 8, "right")], limit: 25 },
   "13.5": { table: "erp_fleet_accounts", columns: [col("account_number", "Account", 12), col("name", "Account", 26), col("discount_tier", "Tier", 10)], limit: 25 },
-  "13.6": { table: "erp_inventory", columns: [col("product_code", "SKU", 12), col("description", "Description", 32), col("map_price", "MAP", 10, "right")], limit: 25 },
-  "13.7": { table: "erp_inventory", columns: [col("product_code", "SKU", 12), col("description", "Description", 32), col("condition", "Condition", 12)], limit: 25 },
+  "13.6": { table: "erp_catalog_view", columns: [col("product_code", "SKU", 12), col("description", "Description", 32), col("map_price", "MAP", 10, "right")], limit: 25 },
+  "13.7": { table: "erp_catalog_view", columns: [col("product_code", "SKU", 12), col("description", "Description", 32), col("condition", "Condition", 12)], limit: 25 },
   "14.1": { table: "erp_time_logs", columns: [col("employee_number", "Emp#", 8), col("clock_in", "Shift Start", 20), col("clock_out", "Shift End", 20)], limit: 25 },
   "14.2": { custom: "daily-sales", columns: [col("metric", "Metric", 34), col("value", "Value", 20, "right")] },
   "14.3": { table: "erp_time_logs", columns: [col("employee_number", "Emp#", 8), col("hours", "Hours", 8, "right"), col("overtime_hours", "OT", 8, "right")], limit: 25 },
-  "14.4": { table: "erp_sales", columns: [col("employee_number", "Emp#", 8), col("gross_profit", "GP", 12, "right")], limit: 30 },
-  "14.5": { table: "erp_work_orders", columns: [col("technician", "Installer", 18), col("billed_hours", "Flagged", 9, "right"), col("flat_rate_bonus", "Bonus", 10, "right")], limit: 25 },
+  "14.4": { table: "erp_sales_view", columns: [col("employee_number", "Emp#", 8), col("gross_profit", "GP", 12, "right")], limit: 30 },
+  "14.5": { table: "erp_install_view", columns: [col("technician", "Installer", 18), col("billed_hours", "Flagged", 9, "right"), col("flat_rate_bonus", "Bonus", 10, "right")], limit: 25 },
   "14.6": { lines: ["PAY PERIOD      : 2026-11-23 through 2026-12-06", "STATUS          : OPEN", "", "Run 14.3 to review hours before locking.", "Locking writes the period to erp_gl_entries and blocks edits."] },
   "15.1": { custom: "daily-sales", columns: [col("metric", "Metric", 34), col("value", "Value", 20, "right")] },
   "15.2": {
@@ -485,8 +485,8 @@ export const SCREEN_DEFS: Record<string, ScreenDef> = {
   "18.1": { table: "erp_fleet_accounts", columns: [col("account_number", "Account", 12), col("name", "Client", 26), col("account_type", "Type", 12), col("terms", "Terms", 10)], limit: 25 },
   "18.2": { table: "erp_fleet_accounts", columns: [col("account_number", "Account", 12), col("name", "Client", 26), col("vehicle_count", "Vehicles", 9, "right")], limit: 25 },
   "18.3": { table: "erp_fleet_accounts", columns: [col("account_number", "Account", 12), col("name", "Client", 26), col("po_required", "PO Req", 8), col("discount_tier", "Tier", 10)], limit: 25 },
-  "18.4": { table: "erp_work_orders", columns: [col("work_order_number", "WO", 12), col("fleet_account", "Fleet", 18), col("status", "Status", 12), col("estimated_total", "Total", 10, "right")], limit: 25 },
-  "18.5": { table: "erp_work_orders", columns: [col("work_order_number", "WO", 12), col("mobile_dispatch", "Dispatch", 16), col("scheduled_at", "Scheduled", 18)], limit: 25 },
+  "18.4": { table: "erp_install_view", columns: [col("work_order_number", "WO", 12), col("fleet_account", "Fleet", 18), col("status", "Status", 12), col("estimated_total", "Total", 10, "right")], limit: 25 },
+  "18.5": { table: "erp_install_view", columns: [col("work_order_number", "WO", 12), col("mobile_dispatch", "Dispatch", 16), col("scheduled_at", "Scheduled", 18)], limit: 25 },
   "19.1": { table: "erp_sections", columns: [col("store_code", "Store", 8), col("description", "Section", 24), col("last_sync_at", "Last Sync", 18)], limit: 25 },
   "19.2": { table: "erp_purchase_orders", columns: [col("po_number", "PO", 14), col("transmit_status", "EDI", 12), col("vendor_code", "Vendor", 8)], limit: 25 },
   "19.3": { table: "erp_special_orders", columns: [col("spec_number", "Spec#", 14), col("origin", "Origin", 10), col("customer_name", "Customer", 22), col("status", "Status", 12)], limit: 25 },
@@ -592,7 +592,7 @@ async function inventoryScreen(session: ErpSessionLike, q: string, view: ErpView
     col("map_price", "MAP", 8, "right"),
   ];
 
-  let query = supabaseAdmin.from("erp_inventory").select("*").limit(25);
+  let query = supabaseAdmin.from("erp_catalog_view").select("*").order("product_code", { ascending: true }).limit(50);
   if (q) query = query.or(["product_code", "description", "model_number", "vendor_code"].map((f) => `${f}.ilike.%${q.replace(/[%_,]/g, "")}%`).join(","));
   const { data, error } = await query;
   if (error) return { ...view, columns, rows: [], message: { text: errorText(error), tone: "error" } };
@@ -626,7 +626,7 @@ async function customersScreen(q: string, view: ErpView): Promise<ErpView> {
     col("email", "Email", 26),
     col("vehicle_ymm", "Vehicle", 20),
   ];
-  let query = supabaseAdmin.from("erp_customers").select("*").limit(25);
+  let query = supabaseAdmin.from("erp_customer_view").select("*").limit(25);
   if (q) query = query.or(["name", "phone", "email"].map((f) => `${f}.ilike.%${q.replace(/[%_,]/g, "")}%`).join(","));
   const { data, error } = await query;
   if (error) return { ...view, columns, rows: [], message: { text: errorText(error), tone: "error" } };
@@ -667,7 +667,7 @@ async function dailySales(session: ErpSessionLike, view: ErpView, title: string)
   const start = new Date();
   start.setHours(0, 0, 0, 0);
   const { data, error } = await supabaseAdmin
-    .from("erp_sales")
+    .from("erp_sales_view")
     .select("total, tax, gross_profit, tender, status")
     .eq("store_code", session.store)
     .gte("created_at", start.toISOString());
@@ -708,7 +708,7 @@ async function mockNumbers(session: ErpSessionLike, view: ErpView): Promise<ErpV
   const dayOfMonth = now.getDate();
 
   let query = supabaseAdmin
-    .from("erp_sales")
+    .from("erp_sales_view")
     .select("employee_number, total, gross_profit, status")
     .gte("created_at", monthStart.toISOString());
 
@@ -771,7 +771,7 @@ async function mockNumbers(session: ErpSessionLike, view: ErpView): Promise<ErpV
 async function restock(session: ErpSessionLike, view: ErpView): Promise<ErpView> {
   const weeks = 4;
   const { data, error } = await supabaseAdmin
-    .from("erp_inventory")
+    .from("erp_catalog_view")
     .select("product_code, description, vendor_code, stock_by_store, rolling_sales, cost")
     .limit(40);
 
@@ -901,7 +901,7 @@ async function bayBoard(session: ErpSessionLike, view: ErpView): Promise<ErpView
   const start = new Date();
   start.setHours(0, 0, 0, 0);
   const { data, error } = await supabaseAdmin
-    .from("erp_work_orders")
+    .from("erp_install_view")
     .select("work_order_number, vehicle_ymm, bay, technician, status, scheduled_at")
     .eq("store_code", session.store)
     .gte("scheduled_at", start.toISOString())
@@ -928,7 +928,7 @@ async function bayBoard(session: ErpSessionLike, view: ErpView): Promise<ErpView
 
 async function workOrders(session: ErpSessionLike, view: ErpView): Promise<ErpView> {
   const { data, error } = await supabaseAdmin
-    .from("erp_work_orders")
+    .from("erp_install_view")
     .select("work_order_number, vehicle_ymm, bay, technician, status, labor_hours, estimated_total")
     .eq("store_code", session.store)
     .order("created_at", { ascending: false })

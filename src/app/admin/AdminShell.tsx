@@ -21,7 +21,6 @@ import {
   Menu,
   X,
   Globe,
-  Boxes,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -41,7 +40,6 @@ const navigation = [
     { name: 'Promo Codes', href: '/admin/promos', icon: TicketPercent },
     { name: 'Messages', href: '/admin/messages', icon: MessageSquare },
     { name: 'Site', href: '/admin/site', icon: Globe },
-    { name: 'Retail ERP', href: '/admin/erp', icon: Boxes },
   ];
 
 /**
@@ -55,9 +53,11 @@ const navigation = [
 export default function AdminShell({
   children,
   role,
+  erpModules,
 }: {
   children: React.ReactNode;
   role: StaffRole;
+  erpModules: { id: string; title: string }[];
 }) {
   const pathname = usePathname();
   const router = useRouter();
@@ -71,6 +71,18 @@ export default function AdminShell({
   // /admin matches every console page as a prefix, so the longest match wins:
   // otherwise every page would call itself "Dashboard" and highlight it.
   const activeItem = visibleNavigation
+    .filter((item) => pathname === item.href || pathname.startsWith(item.href + "/"))
+    .sort((a, b) => b.href.length - a.href.length)[0];
+
+  // ERP modules are ordinary console pages: they sit in this sidebar instead of
+  // behind a separate Retail ERP tab, so moving between store operations and
+  // installations/products is one click either way.
+  const erpItems = erpModules.map((module) => ({
+    name: module.title,
+    href: `/admin/erp/${module.id}`,
+    id: module.id,
+  }));
+  const activeErp = erpItems
     .filter((item) => pathname === item.href || pathname.startsWith(item.href + "/"))
     .sort((a, b) => b.href.length - a.href.length)[0];
 
@@ -139,6 +151,36 @@ export default function AdminShell({
               </Link>
             );
           })}
+
+          {erpItems.length > 0 ? (
+            <div className="pt-6">
+              <p className="px-4 pb-2 text-[9px] font-black uppercase tracking-[0.25em] text-foreground/30">
+                Store Operations
+              </p>
+              <div className="space-y-0.5">
+                {erpItems.map((item) => {
+                  const isActive = item.id === activeErp?.id;
+                  return (
+                    <Link
+                      key={item.id}
+                      href={item.href}
+                      className={cn(
+                        "flex items-center gap-2 rounded-lg px-4 py-2 text-[12px] font-bold transition-all",
+                        isActive
+                          ? "bg-primary/15 text-primary"
+                          : "text-foreground/55 hover:bg-white/5 hover:text-white"
+                      )}
+                    >
+                      <span className="w-6 shrink-0 text-[10px] font-black tabular-nums text-foreground/35">
+                        {item.id}
+                      </span>
+                      <span className="truncate">{item.name}</span>
+                    </Link>
+                  );
+                })}
+              </div>
+            </div>
+          ) : null}
         </nav>
 
         <div className="p-4 mt-auto border-t border-white/5">
@@ -166,7 +208,7 @@ export default function AdminShell({
                 <Menu className="h-5 w-5" />
               </Button>
               <h1 className="truncate text-xs font-bold uppercase tracking-widest text-foreground/60 sm:text-sm">
-                {activeItem?.name || 'Admin'}
+                {activeErp?.name || activeItem?.name || 'Admin'}
               </h1>
 
               <div className="hidden md:flex bg-white/5 border border-white/10 p-1 rounded-xl items-center gap-1">
