@@ -37,6 +37,7 @@ import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
+import { staffFetch } from "@/lib/staff-fetch";
 import { cn } from "@/lib/utils";
 import type { ErpView } from "@/lib/erp/screens";
 
@@ -217,7 +218,7 @@ export default function ErpWorkspace({ mode, identity, modules, view, items, bre
     if (!view?.action || busy) return;
     setBusy(true);
     try {
-      const response = await fetch("/api/erp/action", {
+      const response = await staffFetch("/api/erp/action", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action: view.action, screen: view.id, fields }),
