@@ -77,10 +77,10 @@ export function Navbar() {
     { name: "Contact", href: "/contact" },
   ];
 
-    // Office roles open the staff console; technicians go to their own hub.
+    // Office roles open the admin console; technicians go to their own hub.
     const role = user?.profile?.role;
     if (isConsoleRole(role)) {
-      navLinks.push({ name: "Staff", href: "/admin" });
+      navLinks.push({ name: "Admin", href: "/admin" });
     } else if (role === "technician") {
       navLinks.push({ name: "Tech Hub", href: "/technician" });
     }
@@ -131,18 +131,26 @@ export function Navbar() {
                   <div className="hidden lg:flex items-center gap-4">
                     {!loading && (
                       user ? (
-                        <Button asChild variant="ghost" className="rounded-2xl border border-foreground/10 bg-foreground/5 hover:bg-foreground/10 h-10 px-4 gap-3 group">
-                          <Link href="/dashboard" title="Go to Dashboard">
-                            <div className="flex items-center gap-2">
-                              <div className="flex h-7 w-7 items-center justify-center rounded-lg blue-gradient text-[10px] font-black uppercase italic text-white shadow-lg shadow-primary/20 transition-transform group-hover:scale-110">
-                                {user.profile?.first_name?.[0] || user.profile?.full_name?.[0] || user.email?.[0] || <User className="h-4 w-4" />}
+                        <>
+                          {/* The Login button stays on the nav even when someone
+                              is signed in, so a shared counter browser can switch
+                              accounts without hunting for the page. */}
+                          <Button asChild variant="ghost" size="sm" className="font-bold text-foreground/60 hover:text-primary">
+                            <Link href="/login">Login</Link>
+                          </Button>
+                          <Button asChild variant="ghost" className="rounded-2xl border border-foreground/10 bg-foreground/5 hover:bg-foreground/10 h-10 px-4 gap-3 group">
+                            <Link href="/dashboard" title="Go to Dashboard">
+                              <div className="flex items-center gap-2">
+                                <div className="flex h-7 w-7 items-center justify-center rounded-lg blue-gradient text-[10px] font-black uppercase italic text-white shadow-lg shadow-primary/20 transition-transform group-hover:scale-110">
+                                  {user.profile?.first_name?.[0] || user.profile?.full_name?.[0] || user.email?.[0] || <User className="h-4 w-4" />}
+                                </div>
+                                <span className="max-w-[6.5rem] truncate text-[10px] font-black uppercase tracking-widest text-foreground/70 group-hover:text-primary transition-colors">
+                                  {user.profile?.first_name || user.profile?.full_name || 'My Account'}
+                                </span>
                               </div>
-                              <span className="max-w-[6.5rem] truncate text-[10px] font-black uppercase tracking-widest text-foreground/70 group-hover:text-primary transition-colors">
-                                {user.profile?.first_name || user.profile?.full_name || 'My Account'}
-                              </span>
-                            </div>
-                          </Link>
-                        </Button>
+                            </Link>
+                          </Button>
+                        </>
                       ) : (
                         <Button asChild variant="ghost" size="sm" className="font-bold">
                           <Link href="/login">Login</Link>
@@ -197,12 +205,17 @@ export function Navbar() {
 
                   {!loading && (
                     user ? (
-                      <Button asChild variant="outline" className="w-full font-bold gap-2">
-                        <Link href="/dashboard" onClick={() => setIsOpen(false)}>
-                          <User className="h-4 w-4 text-primary" />
-                          {user.profile?.first_name || user.profile?.full_name || 'My Account'}
-                        </Link>
-                      </Button>
+                      <>
+                        <Button asChild variant="outline" className="w-full font-bold gap-2">
+                          <Link href="/dashboard" onClick={() => setIsOpen(false)}>
+                            <User className="h-4 w-4 text-primary" />
+                            {user.profile?.first_name || user.profile?.full_name || 'My Account'}
+                          </Link>
+                        </Button>
+                        <Button asChild variant="ghost" className="w-full font-bold text-foreground/60">
+                          <Link href="/login" onClick={() => setIsOpen(false)}>Login</Link>
+                        </Button>
+                      </>
                     ) : (
                       <Button asChild variant="outline" className="w-full font-bold">
                         <Link href="/login" onClick={() => setIsOpen(false)}>Login</Link>

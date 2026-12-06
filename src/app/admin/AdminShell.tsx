@@ -183,7 +183,7 @@ export default function AdminShell({
                   className="rounded-lg px-3 py-1.5 h-auto text-[9px] font-black uppercase tracking-widest bg-primary text-white shadow-lg shadow-primary/20 hover:bg-primary lg:px-4"
                 >
                   <ShieldCheck className="h-3 w-3 mr-2" />
-                  Staff Console
+                  Admin Console
                 </Button>
               </div>
             </div>
