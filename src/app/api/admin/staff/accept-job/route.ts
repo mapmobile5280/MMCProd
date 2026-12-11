@@ -6,6 +6,8 @@ import { logAudit } from "@/lib/audit-logger";
 // One distance function for the whole app, so the range check, the error the
 // technician reads and the tracking map all measure the same way.
 import { distanceMiles as getDistance } from "@/lib/tech-tracking";
+import { planRoute } from "@/lib/tech-routing";
+import type { RoutePlan } from "@/lib/route-plan";
 // What decides whether a technician may claim a job, in one block, so the check
 // and the sentence they read can never disagree.
 const ACCEPT_RANGE_MILES = 15; // how far from the customer a claim may be made
@@ -189,6 +191,48 @@ export async function POST(req: Request) {
       );
     }
 
+    // The route to the customer is drawn the moment the job is claimed, from
+    // the technician's own last position, and stored on the job. It is the
+    // preferred line the crew is expected to follow, so the customer map can
+    // show it before the drive starts and keep it while they move along it.
+    // A job claimed weeks ahead keeps the plan: it is refreshed on the drive.
+    const { data: claimFix } = await supabaseAdmin
+      .from("tech_locations")
+      .select("latitude, longitude")
+      .eq("tech_id", techId)
+      .maybeSingle();
+
+    const fromLat = Number.isFinite(Number(techLat))
+      ? Number(techLat)
+      : Number(claimFix?.latitude);
+    const fromLon = Number.isFinite(Number(techLon))
+      ? Number(techLon)
+      : Number(claimFix?.longitude);
+    const toLat = booking.latitude === null ? NaN : Number(booking.latitude);
+    const toLon = booking.longitude === null ? NaN : Number(booking.longitude);
+
+    let claimedRoute: RoutePlan | null = null;
+    if (
+      [fromLat, fromLon, toLat, toLon].every((value) => Number.isFinite(value)) &&
+      Math.abs(fromLat) <= 90 &&
+      Math.abs(fromLon) <= 180
+    ) {
+      claimedRoute = await planRoute(fromLat, fromLon, toLat, toLon);
+    }
+
+    if (claimedRoute) {
+      await supabaseAdmin
+        .from("bookings")
+        .update({
+          metadata: {
+            ...(updatedBooking.metadata || {}),
+            route_plan: claimedRoute,
+            route_planned_at: claimedRoute.plannedAt,
+          },
+        })
+        .eq("id", bookingId);
+    }
+
     // Status changes happen when the technician actually heads out or arrives,
     // not when the job is claimed weeks in advance.
 
@@ -214,6 +258,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ 
       success: true, 
       booking: updatedBooking,
+      routePlan: claimedRoute,
       // Accepting is a claim, not a departure: the drive starts on the job's
       // own day through /en-route, so this message must not announce one.
       message: updateData.opt_in_at

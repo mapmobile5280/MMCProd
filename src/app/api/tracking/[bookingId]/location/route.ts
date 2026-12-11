@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { requireStaff } from "@/lib/api-auth";
 import { fixAgeSeconds, fixIsStale } from "@/lib/tech-tracking";
+import { readRoutePlan, snapToRoute } from "@/lib/route-plan";
 import { isDemoBooking } from "@/lib/seeded-jobs";
 
 const supabase = createClient(
@@ -49,7 +50,7 @@ export async function GET(
   try {
     const { data: booking } = await supabase
       .from("bookings")
-      .select("id, user_id, assigned_tech_id, metadata")
+      .select("id, user_id, assigned_tech_id, metadata, latitude, longitude")
       .eq("id", bookingId)
       .maybeSingle();
 
@@ -83,11 +84,22 @@ export async function GET(
       return NextResponse.json({ fix: null }, { headers: { "Cache-Control": "no-store" } });
     }
 
+    // The car is shown on the line it was given to drive, so the fast loop snaps
+    // exactly like the full payload does. Without this the marker and the ETA
+    // would disagree: one on the road, the other at a raw fix beside it.
+    const plan = readRoutePlan((booking.metadata || {}).route_plan);
+    const snapped = plan
+      ? snapToRoute(plan.geometry, {
+          latitude: Number(location.latitude),
+          longitude: Number(location.longitude),
+        })
+      : null;
+
     return NextResponse.json(
       {
         fix: {
-          latitude: Number(location.latitude),
-          longitude: Number(location.longitude),
+          latitude: snapped?.latitude ?? Number(location.latitude),
+          longitude: snapped?.longitude ?? Number(location.longitude),
           heading: location.heading === null ? null : Number(location.heading),
           updatedAt: location.updated_at,
           ageSeconds: fixAgeSeconds(location.updated_at) ?? 0,

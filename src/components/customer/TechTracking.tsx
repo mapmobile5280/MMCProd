@@ -22,7 +22,9 @@ import { supabase } from "@/lib/supabase";
 import { staffFetch } from "@/lib/staff-fetch";
 import { LIVE_FIX_POLL_MS, useLiveFix } from "@/lib/use-live-fix";
 import { slideMarker } from "@/lib/map-slide";
-import { routeProgress } from "@/lib/route-plan";
+import { routeProgress, snapToRoute } from "@/lib/route-plan";
+import { TechProfileSheet } from "@/components/customer/TechProfileSheet";
+import { DevGeoJoystick } from "@/components/customer/DevGeoJoystick";
 import {
   ARRIVAL_RADIUS_MILES,
   CARD_POLL_MS,
@@ -34,6 +36,7 @@ import {
   formatFixAge,
   phaseLabel,
   secondsUntil,
+  travelEstimate,
   type TrackingPayload,
 } from "@/lib/tech-tracking";
 
@@ -379,7 +382,11 @@ export function TrackingScreen({
   // The countdown is anchored to the newest GPS fix, not to the payload: the
   // payload can be two minutes old on the card, and an ETA that ignores a car
   // which has just moved half a mile is the thing customers notice.
-  const liveFix = useLiveFix(data.bookingId, Boolean(MAPBOX_TOKEN), livePath);
+  // The joystick (dev only) moves the car through the same table the phone
+  // writes to; bumping this counter makes the map read the new fix at once.
+  const [fixRefresh, setFixRefresh] = useState(0);
+  const [profileOpen, setProfileOpen] = useState(false);
+  const liveFix = useLiveFix(data.bookingId, Boolean(MAPBOX_TOKEN), livePath, fixRefresh);
   const { arrived, distanceLeft, countdown, countdownLabel, trafficAware, approximate, stale } =
     useLiveTracking(data, liveFix);
   const mapCadenceSeconds = Math.max(1, Math.round(LIVE_FIX_POLL_MS / 1_000));
@@ -480,13 +487,37 @@ export function TrackingScreen({
         </p>
       </div>
 
+      <DevGeoJoystick
+        bookingId={data.bookingId}
+        latitude={(liveFix ?? data.fix)?.latitude ?? null}
+        longitude={(liveFix ?? data.fix)?.longitude ?? null}
+        onMoved={() => setFixRefresh((value) => value + 1)}
+      />
+
+      {profileOpen && (
+        <TechProfileSheet
+          data={data}
+          label={label}
+          etaText={statusText}
+          distanceText={arrived ? "0.0 mi" : distanceLeft !== null ? distanceText : null}
+          bookingId={data.bookingId}
+          messagesEnabled={!standalone}
+          onClose={() => setProfileOpen(false)}
+        />
+      )}
+
       {/* Bottom sheet */}
       <div className="absolute inset-x-0 bottom-0 max-h-[76dvh] overflow-y-auto rounded-t-[2rem] border-t border-white/10 bg-[#0a141a] pb-[calc(0.75rem+env(safe-area-inset-bottom))] backdrop-blur-xl">
         <div className="mx-auto mt-2 h-1 w-10 rounded-full bg-white/20" />
 
         {/* Who is coming, and how to reach them */}
         <div className="flex items-center justify-between gap-3 px-5 pt-3">
-          <div className="flex min-w-0 items-center gap-3">
+          <button
+            type="button"
+            onClick={() => setProfileOpen(true)}
+            aria-label={`Open profile for ${data.tech?.name || "your technician"}`}
+            className="flex min-w-0 items-center gap-3 rounded-full text-left transition-opacity hover:opacity-80"
+          >
             <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-primary/20 text-sm font-black uppercase text-primary">
               {data.tech?.initials || <Car className="h-5 w-5" />}
             </div>
@@ -502,10 +533,11 @@ export function TrackingScreen({
                 <p className="truncate text-[10px] font-black uppercase tracking-widest text-primary">
                   {statusText}
                   {countdown !== null && !arrived ? ` · ${distanceText}` : ""}
+                  <span className="text-white/40"> · View profile</span>
                 </p>
               )}
             </div>
-          </div>
+          </button>
 
           <div className="flex shrink-0 items-center gap-2">
             {data.contact.call && (
@@ -664,8 +696,20 @@ function useLiveTracking(data: TrackingResponse, liveFix: ReturnType<typeof useL
         )
       : null;
   const arrived = liveMiles !== null ? liveMiles <= ARRIVAL_RADIUS_MILES : data.arrived;
+  // A car that is briefly off the drawn line (a detour, a bad fix) has no route
+  // progress, and the payload's arrival time would then be minutes old. The
+  // straight-line estimate keeps the countdown honest until it rejoins.
+  const straightEstimate =
+    !liveEstimate && liveMiles !== null
+      ? travelEstimate({
+          arrived,
+          remainingSeconds: null,
+          remainingMiles: null,
+          straightMiles: liveMiles,
+        })
+      : null;
   const countdown = useArrivalCountdown(
-    arrived ? data.arrivalAt : liveEstimate?.arrivalAt ?? data.arrivalAt
+    arrived ? data.arrivalAt : liveEstimate?.arrivalAt ?? straightEstimate?.arrivalAt ?? data.arrivalAt
   );
   const { trafficAware, approximate } = routeFlags(data.route?.source);
   // "~" only on a real count: "~Arriving now" would read as a bug.
@@ -711,6 +755,15 @@ function LiveTrackMap({
   const cameraRef = useRef<"trip" | "follow" | null>(null);
   const [ready, setReady] = useState(false);
   const [mapError, setMapError] = useState<string | null>(null);
+  // The crew is told to follow the frozen line, so the car is drawn on it. A
+  // raw fix would hop off the road at every corner; a clear detour keeps its
+  // real position because the line is then no longer where the car is.
+  const snappedFix = useMemo(() => {
+    const geometry = data.route?.geometry;
+    const raw = liveFix ?? data.fix;
+    if (!geometry || !raw) return null;
+    return snapToRoute(geometry, raw);
+  }, [data.route, data.fix, liveFix]);
 
   useEffect(() => {
     if (!containerRef.current) return;
@@ -823,7 +876,10 @@ function LiveTrackMap({
     if (!map || !ready) return;
     const brand = brandColor();
     const { destination } = data;
-    const fix = liveFix ?? data.fix;
+    const baseFix = liveFix ?? data.fix;
+    const fix = snappedFix && baseFix
+      ? { ...baseFix, latitude: snappedFix.latitude, longitude: snappedFix.longitude }
+      : baseFix;
     const hasDest = destination.latitude !== null && destination.longitude !== null;
 
     if (hasDest) {
@@ -956,7 +1012,7 @@ function LiveTrackMap({
         }
       }
     }
-  }, [data, ready, liveFix]);
+  }, [data, ready, liveFix, snappedFix]);
 
   return (
     <div className="absolute inset-0">

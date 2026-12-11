@@ -27,7 +27,9 @@ export const LIVE_FIX_POLL_MS = 4_000;
 export function useLiveFix(
   bookingId: string | null | undefined,
   enabled: boolean,
-  path?: string
+  path?: string,
+  /** Bumped by the dev joystick so a moved car is read back at once. */
+  refreshToken = 0
 ): LiveFix {
   const [fix, setFix] = useState<LiveFix>(null);
   const mounted = useRef(true);
@@ -61,7 +63,7 @@ export function useLiveFix(
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [bookingId, enabled, path]);
+  }, [bookingId, enabled, path, refreshToken]);
 
   return fix;
 }

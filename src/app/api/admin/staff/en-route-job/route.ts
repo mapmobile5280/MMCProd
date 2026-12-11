@@ -4,6 +4,8 @@ import { supabaseAdmin } from "@/lib/supabase-admin";
 import { logAudit } from "@/lib/audit-logger";
 import { canGoEnRoute } from "@/lib/job-window";
 import { planRoute } from "@/lib/tech-routing";
+import { readRoutePlan } from "@/lib/route-plan";
+import { distanceMiles } from "@/lib/tech-tracking";
 
 /**
  * "On my way" — the moment a claimed job becomes an active drive.
@@ -97,12 +99,27 @@ export async function POST(req: Request) {
     const toLat = booking.latitude === null ? NaN : Number(booking.latitude);
     const toLon = booking.longitude === null ? NaN : Number(booking.longitude);
 
-    const routePlan =
-      [fromLat, fromLon, toLat, toLon].every((value) => Number.isFinite(value)) &&
+    const validStart =
+      Number.isFinite(fromLat) &&
+      Number.isFinite(fromLon) &&
       Math.abs(fromLat) <= 90 &&
-      Math.abs(fromLon) <= 180
-        ? await planRoute(fromLat, fromLon, toLat, toLon)
-        : null;
+      Math.abs(fromLon) <= 180;
+
+    // The preferred route is the one drawn when the job was claimed. Reuse it so
+    // the line does not change under the customer on the first ping; a plan that
+    // starts somewhere else (the tech drove home since) is re-drawn from here.
+    const claimed = readRoutePlan(booking.metadata?.route_plan);
+    const claimedStillFits =
+      claimed &&
+      validStart &&
+      distanceMiles(claimed.from.latitude, claimed.from.longitude, fromLat, fromLon) < 1.5;
+
+    const routePlan =
+      claimedStillFits && claimed
+        ? claimed
+        : validStart && Number.isFinite(toLat) && Number.isFinite(toLon)
+          ? await planRoute(fromLat, fromLon, toLat, toLon)
+          : null;
 
     const { data: updated, error: updateError } = await supabaseAdmin
       .from("bookings")

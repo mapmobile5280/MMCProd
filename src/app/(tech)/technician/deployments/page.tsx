@@ -7,6 +7,8 @@ import {
   storeTechSession,
 } from "@/lib/tech-session-client";
 import { useTechLocationBeacon } from "@/lib/use-tech-location-beacon";
+import { useGeoPermission } from "@/lib/use-geo-permission";
+import { LocationPermissionCard } from "@/components/technician/LocationPermissionCard";
 import { ARRIVAL_BUTTON_RADIUS_MILES, ARRIVAL_RADIUS_MILES, distanceMiles } from "@/lib/tech-tracking";
 import { TechLiveMapModal } from "@/components/technician/TechLiveMapModal";
 import { NewJobDialog } from "@/components/technician/NewJobDialog";
@@ -118,6 +120,13 @@ export default function DeploymentsHub() {
   const [showLiveMap, setShowLiveMap] = useState(false);
   const [showNewJob, setShowNewJob] = useState(false);
   const [startingRoute, setStartingRoute] = useState(false);
+  // Customer chat: live while driving, read-only once on site.
+  const [messagesOpen, setMessagesOpen] = useState(false);
+  const [messages, setMessages] = useState<Array<{ id: string; sender_role: string; sender_name: string | null; body: string; created_at: string }>>([]);
+  const [messagesArchived, setMessagesArchived] = useState(false);
+  const [messagesLoading, setMessagesLoading] = useState(false);
+  const [messageDraft, setMessageDraft] = useState("");
+  const [sendingMessage, setSendingMessage] = useState(false);
   // The route dispatch handed over at "on my way": distance and drive time, so
   // the crew can see what the customer's map is tracking.
   const [givenRoute, setGivenRoute] = useState<{ distanceMiles: number; durationSeconds: number } | null>(null);
@@ -159,6 +168,9 @@ export default function DeploymentsHub() {
   // moment the tech is on site or the job ends, so the beacon only runs when
   // the customer actually has something to watch.
   useTechLocationBeacon(activeJob?.id ?? null, Boolean(activeJob) && activePhase === "en_route");
+  // The customer's map has no other source of movement, so the device's own
+  // permission is part of the job, not a browser detail.
+  const geo = useGeoPermission(Boolean(activeJob) && activePhase === "en_route");
   const activeAddress =
     activeJob?.service_address ||
     [activeJob?.address?.street, activeJob?.address?.city, activeJob?.address?.state]
@@ -225,6 +237,18 @@ export default function DeploymentsHub() {
       setFeedError(null);
       setTechProfile(feed.profile ?? null);
       setMyDeployments((feed.mine || []) as Booking[]);
+
+      // A claimed job already carries its route; show it before "on my way".
+      const planned = ((feed.mine || []) as Booking[]).find(
+        (job) => job.metadata?.route_plan?.distanceMiles
+      );
+      if (planned?.metadata?.route_plan) {
+        const plan = planned.metadata.route_plan as { distanceMiles: number; durationSeconds: number };
+        setGivenRoute({
+          distanceMiles: Number(plan.distanceMiles) || 0,
+          durationSeconds: Number(plan.durationSeconds) || 0,
+        });
+      }
 
       const nextAvailable: Booking[] = feed.available || [];
 
@@ -356,6 +380,42 @@ export default function DeploymentsHub() {
     }
   };
 
+  const loadMessages = async (bookingId: string) => {
+    setMessagesLoading(true);
+    try {
+      const res = await staffFetch(`/api/bookings/${bookingId}/messages`, { cache: "no-store" });
+      const body = await res.json().catch(() => ({}));
+      if (res.ok) {
+        setMessages(Array.isArray(body.messages) ? body.messages : []);
+        setMessagesArchived(Boolean(body.archived));
+      }
+    } finally {
+      setMessagesLoading(false);
+    }
+  };
+
+  const sendMessage = async (bookingId: string) => {
+    const body = messageDraft.trim();
+    if (!body || sendingMessage) return;
+    setSendingMessage(true);
+    try {
+      const res = await staffFetch(`/api/bookings/${bookingId}/messages`, {
+        method: "POST",
+        body: JSON.stringify({ body }),
+      });
+      const payload = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        if (payload?.archived) setMessagesArchived(true);
+        toast.error(payload?.error || "Could not send the message");
+        return;
+      }
+      setMessages((current) => [...current, payload.message]);
+      setMessageDraft("");
+    } finally {
+      setSendingMessage(false);
+    }
+  };
+
   const handleLogout = async () => {
     await endTechSession();
     await supabase.auth.signOut().catch(() => undefined);
@@ -407,6 +467,16 @@ export default function DeploymentsHub() {
         return;
       }
       
+      // Accepting draws the route to the customer straight away, so the crew can
+      // see the drive they will follow before they set off.
+      const plan = data?.routePlan;
+      if (plan?.distanceMiles) {
+        setGivenRoute({
+          distanceMiles: Number(plan.distanceMiles) || 0,
+          durationSeconds: Number(plan.durationSeconds) || 0,
+        });
+      }
+
       toast.success(data.message || "Job assigned to you");
       setIncomingJob(null);
       setShowDashboard(true);
@@ -788,6 +858,29 @@ export default function DeploymentsHub() {
       </header>
 
       <main className="max-w-7xl mx-auto p-4 md:p-8 space-y-12">
+        {activeJob && activePhase === "en_route" &&
+        (geo.state === "denied" || geo.state === "insecure" || geo.state === "unsupported") ? (
+          <div className="flex flex-col gap-3 rounded-2xl border border-red-500/30 bg-red-500/10 p-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-start gap-3">
+              <Crosshair className="mt-0.5 h-5 w-5 shrink-0 text-red-400" />
+              <div>
+                <p className="text-[10px] font-black uppercase tracking-widest text-red-300">
+                  Location is off
+                </p>
+                <p className="text-[11px] font-bold text-white/60">
+                  The customer cannot see you move. Allow location on this device to share the
+                  drive.
+                </p>
+              </div>
+            </div>
+            <Button
+              onClick={() => void geo.request()}
+              className="h-11 shrink-0 rounded-xl border-none bg-red-500 text-[10px] font-black uppercase tracking-widest text-white hover:bg-red-400"
+            >
+              Allow location
+            </Button>
+          </div>
+        ) : null}
         {feedError && (
           <div
             role="alert"
@@ -901,6 +994,75 @@ export default function DeploymentsHub() {
       {showLiveMap && activeJob && (
         <TechLiveMapModal bookingId={activeJob.id} onClose={() => setShowLiveMap(false)} />
       )}
+
+      {/* Customer messages: live while driving, archived on arrival. */}
+      <Dialog
+        open={messagesOpen}
+        onOpenChange={(open) => setMessagesOpen(open)}
+      >
+        <DialogContent className="bg-[#0a0a0a] border-white/10 text-white rounded-[2rem] max-w-lg p-0 overflow-hidden">
+          <div className="border-b border-white/10 px-6 py-4">
+            <DialogTitle className="text-lg font-black uppercase italic tracking-tighter">
+              Customer <span className="text-primary">Messages</span>
+            </DialogTitle>
+            <DialogDescription className="text-[9px] font-black uppercase tracking-widest text-foreground/40">
+              {messagesArchived ? "Arrived — chat archived" : "Open until you arrive"}
+            </DialogDescription>
+          </div>
+          <div className="max-h-72 space-y-2 overflow-y-auto px-6 py-4">
+            {messagesLoading ? (
+              <p className="flex items-center gap-2 text-[10px] font-black uppercase tracking-widest text-white/40">
+                <Loader2 className="h-3 w-3 animate-spin" /> Loading
+              </p>
+            ) : messages.length === 0 ? (
+              <p className="text-[11px] text-white/40">No messages yet.</p>
+            ) : (
+              messages.map((message) => (
+                <div
+                  key={message.id}
+                  className={`max-w-[85%] rounded-2xl px-3 py-2 text-[12px] ${
+                    message.sender_role === "tech"
+                      ? "ml-auto bg-primary text-primary-foreground"
+                      : "bg-white/10 text-white/85"
+                  }`}
+                >
+                  <p className="text-[8px] font-black uppercase tracking-widest opacity-60">
+                    {message.sender_role === "tech" ? "You" : message.sender_name || "Customer"}
+                  </p>
+                  <p className="mt-0.5 whitespace-pre-wrap">{message.body}</p>
+                </div>
+              ))
+            )}
+          </div>
+          {!messagesArchived && activeJob ? (
+            <form
+              className="flex items-center gap-2 border-t border-white/10 p-3"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void sendMessage(activeJob.id);
+              }}
+            >
+              <Input
+                value={messageDraft}
+                onChange={(event) => setMessageDraft(event.target.value)}
+                placeholder="Reply to the customer"
+                className="h-11 flex-1 rounded-xl border-white/10 bg-white/5"
+              />
+              <Button
+                type="submit"
+                disabled={sendingMessage || !messageDraft.trim()}
+                className="h-11 blue-gradient text-white px-5 rounded-xl font-black uppercase text-[10px]"
+              >
+                {sendingMessage ? <Loader2 className="h-4 w-4 animate-spin" /> : "Send"}
+              </Button>
+            </form>
+          ) : (
+            <p className="border-t border-white/10 px-6 py-3 text-[9px] font-black uppercase tracking-widest text-white/30">
+              This chat is archived with the job.
+            </p>
+          )}
+        </DialogContent>
+      </Dialog>
 
       <NewJobDialog
         open={showNewJob}
@@ -1236,6 +1398,17 @@ export default function DeploymentsHub() {
                           <MapPin className="mr-2 h-4 w-4" />
                           Live Map
                         </Button>
+                        <Button
+                          onClick={() => {
+                            setMessagesOpen(true);
+                            void loadMessages(activeJob.id);
+                          }}
+                          variant="outline"
+                          className="w-full h-12 border-white/15 rounded-2xl font-black uppercase tracking-widest text-[10px]"
+                        >
+                          <Bell className="mr-2 h-4 w-4" />
+                          Customer messages
+                        </Button>
                         {activeJob.status === 'confirmed' && activePhase === 'accepted' ? (
                           <div className="space-y-3">
                             <div className="flex items-center gap-3 rounded-2xl border border-white/10 bg-white/[0.03] p-4">
@@ -1266,22 +1439,19 @@ export default function DeploymentsHub() {
                           </div>
                         ) : activeJob.status === 'confirmed' && activePhase !== 'arrived' ? (
                           <>
-                            <div className="flex items-center gap-3 rounded-2xl border border-amber-500/20 bg-amber-500/5 p-4">
-                              <Crosshair className={`h-5 w-5 text-amber-500 ${arriving ? 'animate-pulse' : ''}`} />
-                              <div className="flex-1">
-                                <p className="text-[9px] font-black uppercase tracking-widest text-amber-500">Geofence armed</p>
-                                <p className="text-[11px] font-bold text-white/60">
-                                  {arrivalDistance !== null
-                                    ? `${arrivalDistance.toFixed(2)} miles from the customer. Arrival unlocks inside ${ARRIVAL_BUTTON_RADIUS_MILES} miles.`
-                                    : 'Sharing your location while you drive to the customer.'}
-                                </p>
-                                {givenRoute ? (
-                                  <p className="text-[9px] font-black uppercase tracking-widest text-white/35">
-                                    Route set · {describePlan(givenRoute)}
-                                  </p>
-                                ) : null}
-                              </div>
-                            </div>
+                            <LocationPermissionCard
+                              state={geo.state}
+                              platform={geo.platform}
+                              request={geo.request}
+                              distanceMiles={arrivalDistance}
+                              arrivalRadiusMiles={ARRIVAL_BUTTON_RADIUS_MILES}
+                              onGranted={() => void fetchDeployments()}
+                            />
+                            {givenRoute ? (
+                              <p className="text-center text-[9px] font-black uppercase tracking-widest text-white/35">
+                                Route set · {describePlan(givenRoute)}
+                              </p>
+                            ) : null}
                             <div className="grid grid-cols-2 gap-3">
                               <Button asChild variant="outline" className="h-14 border-white/10 rounded-2xl font-black uppercase tracking-widest text-[10px]">
                                 <a href={navigationUrl} target="_blank" rel="noreferrer">

@@ -88,10 +88,17 @@ export function Navbar() {
     // The signed-in user is a plain nav link, not a name pill: the pill showed
     // the seeded profile's name ("T TEST") on every page.
     if (user) {
-      navLinks.push({
-        name: "Account",
-        href: isConsoleRole(role) ? "/admin" : role === "technician" ? "/technician" : "/dashboard",
-      });
+      const accountHref = isConsoleRole(role)
+        ? "/admin"
+        : role === "technician"
+          ? "/technician"
+          : "/dashboard";
+      // Staff and technicians already reach that destination through Admin or
+      // Tech Hub. Adding Account beside it put two identically linked panels in
+      // the header and lit both on their own pages.
+      if (!navLinks.some((link) => link.href === accountHref)) {
+        navLinks.push({ name: "Account", href: accountHref });
+      }
     }
 
 

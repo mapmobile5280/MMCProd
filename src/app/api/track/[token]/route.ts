@@ -9,7 +9,7 @@ import {
   type TrackingPayload,
 } from "@/lib/tech-tracking";
 import { routeToAddress, routeViaOsrm } from "@/lib/tech-routing";
-import { planRemainingSeconds, readRoutePlan, routeProgress } from "@/lib/route-plan";
+import { planRemainingSeconds, readRoutePlan, routeProgress, snapToRoute } from "@/lib/route-plan";
 import { bookingByTrackingToken } from "@/lib/tracking-token";
 import { isDemoBooking } from "@/lib/seeded-jobs";
 
@@ -98,7 +98,7 @@ export async function GET(
     if (booking.assigned_tech_id) {
       const { data: techProfile } = await supabase
         .from("profiles")
-        .select("id, full_name, map_id, phone_number")
+        .select("id, full_name, map_id, phone_number, tech_fun_fact")
         .eq("id", booking.assigned_tech_id)
         .maybeSingle();
 
@@ -109,6 +109,7 @@ export async function GET(
           name,
           mapId: techProfile.map_id ?? null,
           phone: techProfile.phone_number ?? null,
+          funFact: techProfile.tech_fun_fact ?? null,
           initials: name
             .split(/\s+/)
             .slice(0, 2)
@@ -146,6 +147,17 @@ export async function GET(
     const metadata = booking.metadata || {};
     const phase: string | null = metadata.job_phase || null;
 
+    // The car is drawn on the line it was told to follow, not at a raw fix that
+    // can sit off the road: snap onto the frozen plan, keep the real position
+    // only when the crew is clearly somewhere else.
+    const plan = readRoutePlan(metadata.route_plan);
+    if (plan && fix) {
+      const snapped = snapToRoute(plan.geometry, fix);
+      if (snapped) {
+        fix = { ...fix, latitude: snapped.latitude, longitude: snapped.longitude };
+      }
+    }
+
     const hasBoth = fix !== null && destination.latitude !== null && destination.longitude !== null;
     const miles = hasBoth
       ? Math.round(distanceMiles(fix!.latitude, fix!.longitude, destination.latitude!, destination.longitude!) * 100) / 100
@@ -156,7 +168,6 @@ export async function GET(
     // Read-only: whoever holds this link can watch the drive, but cannot make
     // the app buy a route or write to the job. Re-pricing belongs to the
     // technician's authenticated position ping.
-    const plan = readRoutePlan(metadata.route_plan);
     const routed = plan
       ? {
           durationSeconds: plan.durationSeconds,

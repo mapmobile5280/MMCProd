@@ -118,6 +118,68 @@ export function projectOnRoute(
   return { miles: bestMiles, offsetMiles: best, index: bestIndex };
 }
 
+/**
+ * The point on the line the technician is actually at.
+ *
+ * A GPS fix rarely sits on the road centreline, and a car that is drawn at its
+ * raw fix hops sideways off the drawn route at every corner and parking lot.
+ * The crew is told to follow the line, so the marker is placed on the nearest
+ * point of that line — unless the fix is clearly somewhere else (a detour, a
+ * wrong turn), where the raw position is the only truthful answer.
+ */
+export function snapToRoute(
+  geometry: [number, number][] | null | undefined,
+  fix: { latitude: number; longitude: number } | null | undefined,
+  maxOffsetMiles = 0.3
+): { latitude: number; longitude: number; offsetMiles: number } | null {
+  if (!geometry || geometry.length < 2 || !fix) return null;
+  const point: [number, number] = [fix.longitude, fix.latitude];
+
+  let best = Number.POSITIVE_INFINITY;
+  let bestPoint: [number, number] | null = null;
+  for (let i = 1; i < geometry.length; i += 1) {
+    const a = geometry[i - 1];
+    const b = geometry[i];
+    const t = projectOnSegment(a, b, point);
+    const projected: [number, number] = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+    const off = segmentMiles(projected, point);
+    if (off < best) {
+      best = off;
+      bestPoint = projected;
+    }
+  }
+
+  if (!bestPoint || best > maxOffsetMiles) return null;
+  return { latitude: bestPoint[1], longitude: bestPoint[0], offsetMiles: best };
+}
+
+/**
+ * A point a number of miles along the line — used to move the dev joystick's car
+ * forward along the route it is meant to follow.
+ */
+export function pointAtMiles(
+  geometry: [number, number][] | null | undefined,
+  miles: number
+): { latitude: number; longitude: number } | null {
+  if (!geometry || geometry.length < 2) return null;
+  const cumulative = cumulativeMiles(geometry);
+  const total = cumulative[cumulative.length - 1];
+  if (!(total > 0)) return null;
+  const target = Math.min(total, Math.max(0, miles));
+
+  for (let i = 1; i < geometry.length; i += 1) {
+    if (cumulative[i] >= target) {
+      const span = cumulative[i] - cumulative[i - 1] || 1;
+      const t = (target - cumulative[i - 1]) / span;
+      const a = geometry[i - 1];
+      const b = geometry[i];
+      return { latitude: a[1] + (b[1] - a[1]) * t, longitude: a[0] + (b[0] - a[0]) * t };
+    }
+  }
+  const last = geometry[geometry.length - 1];
+  return { latitude: last[1], longitude: last[0] };
+}
+
 /** Length of a polyline in miles. */
 export function routeMiles(geometry: [number, number][] | null | undefined): number {
   if (!geometry || geometry.length < 2) return 0;

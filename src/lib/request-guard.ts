@@ -86,7 +86,14 @@ export function isSameOrigin(request: Request): boolean {
   if (origin) {
     if (origin === "null") return false;
     const originHost = normaliseHost(origin);
-    return originHost === requestHost || (siteHost !== null && originHost === siteHost);
+    if (originHost === requestHost) return true;
+    if (siteHost !== null && originHost === siteHost) return true;
+    // A proxy can rewrite both Host and x-forwarded-host to its internal
+    // address (cloud previews do), leaving no host to compare with. The browser
+    // still labels the request itself, and only a same-origin fetch carries
+    // this value, so it is a safe second signal — not a replacement for the
+    // host check above.
+    return request.headers.get("sec-fetch-site") === "same-origin";
   }
 
   const fetchSite = request.headers.get("sec-fetch-site");

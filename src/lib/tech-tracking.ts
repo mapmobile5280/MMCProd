@@ -222,6 +222,8 @@ export type TrackingTech = {
   mapId: string | null;
   phone: string | null;
   initials: string;
+  /** One personal line about the crew member, shown on the customer's map. */
+  funFact: string | null;
 };
 
 export type TrackingFix = {

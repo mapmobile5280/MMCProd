@@ -11,7 +11,7 @@ import {
   type TrackingPayload,
 } from "@/lib/tech-tracking";
 import { routeToAddress, routeViaOsrm } from "@/lib/tech-routing";
-import { planRemainingSeconds, readRoutePlan, routeProgress } from "@/lib/route-plan";
+import { planRemainingSeconds, readRoutePlan, routeProgress, snapToRoute } from "@/lib/route-plan";
 import { isDemoBooking } from "@/lib/seeded-jobs";
 
 const supabase = createClient(
@@ -89,7 +89,7 @@ export async function GET(
     const { data: booking, error } = await supabase
       .from("bookings")
       .select(
-        "id, user_id, status, payment_status, paid_amount, total_amount, metadata, assigned_tech_id, latitude, longitude, booking_date, scheduled_time, address_id, vehicle_id, vehicle_year, vehicle_make, vehicle_model, install_type"
+        "id, user_id, status, payment_status, paid_amount, total_amount, metadata, assigned_tech_id, latitude, longitude, booking_date, scheduled_time, address_id, vehicle_id, vehicle_year, vehicle_make, vehicle_model, install_type, tech_contact_phone"
       )
       .eq("id", bookingId)
       .maybeSingle();
@@ -150,7 +150,7 @@ export async function GET(
     if (booking.assigned_tech_id) {
       const { data: techProfile } = await supabase
         .from("profiles")
-        .select("id, full_name, map_id, phone_number")
+        .select("id, full_name, map_id, phone_number, tech_fun_fact")
         .eq("id", booking.assigned_tech_id)
         .maybeSingle();
 
@@ -161,6 +161,7 @@ export async function GET(
           name,
           mapId: techProfile.map_id ?? null,
           phone: techProfile.phone_number ?? null,
+          funFact: techProfile.tech_fun_fact ?? null,
           initials: name
             .split(/\s+/)
             .slice(0, 2)
@@ -198,6 +199,17 @@ export async function GET(
       label: addressLabel(address),
     };
 
+    // The crew is told to follow the route dispatch handed them, so the customer
+    // map shows them on that line: the fix is placed on the nearest point of the
+    // frozen plan. A fix clearly off the line (a detour) keeps its real position.
+    const plan = readRoutePlan(metadata.route_plan);
+    if (plan && fix) {
+      const snapped = snapToRoute(plan.geometry, fix);
+      if (snapped) {
+        fix = { ...fix, latitude: snapped.latitude, longitude: snapped.longitude };
+      }
+    }
+
     let miles: number | null = null;
     if (
       fix &&
@@ -215,10 +227,9 @@ export async function GET(
         ) / 100;
     }
 
-    // The route dispatch froze at "on my way" is the one on screen, so the
+    // The route frozen when the job was claimed is the one on screen, so the
     // signed-in customer sees the same line the crew is driving. A job with no
     // plan on file still gets a live route from the current fix.
-    const plan = readRoutePlan(metadata.route_plan);
     let routed: {
       durationSeconds: number;
       distanceMiles: number;
@@ -282,7 +293,9 @@ export async function GET(
       summary: eventSummary(row.action ?? null, row.metadata),
     }));
 
-    const phone = digitsOnly(tech?.phone ?? metadata.tech_phone ?? null);
+    // The crew member's own number wins; the callback number taken at booking
+    // is the fallback, so the customer always has a way to reach the van.
+    const phone = digitsOnly(tech?.phone ?? metadata.tech_phone ?? booking.tech_contact_phone ?? null);
 
     const payload: TrackingPayload = {
       bookingId: booking.id,

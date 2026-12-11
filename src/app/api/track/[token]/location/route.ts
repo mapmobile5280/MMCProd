@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { fixAgeSeconds, fixIsStale } from "@/lib/tech-tracking";
+import { readRoutePlan, snapToRoute } from "@/lib/route-plan";
 import { bookingByTrackingToken } from "@/lib/tracking-token";
 import { isDemoBooking } from "@/lib/seeded-jobs";
 
@@ -29,7 +30,7 @@ export async function GET(
   try {
     const { data: booking } = await supabase
       .from("bookings")
-      .select("id, assigned_tech_id, metadata")
+      .select("id, assigned_tech_id, metadata, latitude, longitude")
       .eq("id", match.id)
       .maybeSingle();
 
@@ -52,11 +53,21 @@ export async function GET(
       return NextResponse.json({ fix: null }, { headers: { "Cache-Control": "no-store" } });
     }
 
+    // Same snapping as the signed-in loop: a link holder watching the fast map
+    // must see the car on the road it was handed, not beside it.
+    const plan = readRoutePlan((booking.metadata || {}).route_plan);
+    const snapped = plan
+      ? snapToRoute(plan.geometry, {
+          latitude: Number(location.latitude),
+          longitude: Number(location.longitude),
+        })
+      : null;
+
     return NextResponse.json(
       {
         fix: {
-          latitude: Number(location.latitude),
-          longitude: Number(location.longitude),
+          latitude: snapped?.latitude ?? Number(location.latitude),
+          longitude: snapped?.longitude ?? Number(location.longitude),
           heading: location.heading === null ? null : Number(location.heading),
           updatedAt: location.updated_at,
           ageSeconds: fixAgeSeconds(location.updated_at) ?? 0,

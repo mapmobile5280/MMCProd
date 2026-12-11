@@ -49,16 +49,24 @@ export async function requireStaff(
       }
 
       const role = profile?.role ?? null;
-      if (profile?.staff_removed_at || !isStaffRole(role)) {
+      const isStaff = !profile?.staff_removed_at && isStaffRole(role);
+
+      if (isStaff) {
+        const roles = options.roles ?? STAFF_ROLES;
+        if (!roles.includes(role!)) {
+          return { response: NextResponse.json({ error: "Insufficient role" }, { status: 403 }) };
+        }
+        return { session: { userId: data.user.id, role: role! } };
+      }
+
+      // The browser may hold a customer's Supabase session while the technician
+      // hub session lives in its own cookie — a shared shop terminal is exactly
+      // that. A non-staff token is not a reason to reject the hub session, so
+      // fall through to it; without one, this is a plain customer caller.
+      const hasHubSession = Boolean(readTechCookie(req) ?? req.headers.get("x-tech-session"));
+      if (!hasHubSession) {
         return { response: NextResponse.json({ error: "Staff access required" }, { status: 403 }) };
       }
-
-      const roles = options.roles ?? STAFF_ROLES;
-      if (!roles.includes(role)) {
-        return { response: NextResponse.json({ error: "Insufficient role" }, { status: 403 }) };
-      }
-
-      return { session: { userId: data.user.id, role } };
     }
   }
 

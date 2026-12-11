@@ -11,7 +11,7 @@ import {
   type TechJobPayload,
 } from "@/lib/tech-tracking";
 import { routeToAddress, routeViaOsrm } from "@/lib/tech-routing";
-import { planRemainingSeconds, readRoutePlan, routeProgress } from "@/lib/route-plan";
+import { planRemainingSeconds, readRoutePlan, routeProgress, snapToRoute } from "@/lib/route-plan";
 
 /**
  * The job the technician is driving to, from their own point of view.
@@ -124,6 +124,16 @@ export async function GET(
       label: destinationLabel,
     };
 
+    // Same rule as the customer map: the crew is shown on the line they were
+    // given, so the fix is pulled onto the frozen plan when it is near it.
+    const plan = readRoutePlan(metadata.route_plan);
+    if (plan && fix) {
+      const snapped = snapToRoute(plan.geometry, fix);
+      if (snapped) {
+        fix = { ...fix, latitude: snapped.latitude, longitude: snapped.longitude };
+      }
+    }
+
     const hasDestination = destination.latitude !== null && destination.longitude !== null;
     const miles =
       fix && hasDestination
@@ -134,7 +144,6 @@ export async function GET(
 
     // The same frozen plan the customer is watching, so both screens agree on
     // the line, the distance left and the arrival time.
-    const plan = readRoutePlan(metadata.route_plan);
     const routed = plan
       ? {
           durationSeconds: plan.durationSeconds,
