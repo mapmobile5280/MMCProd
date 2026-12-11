@@ -25,6 +25,7 @@ import { SplitPaymentProgress } from "@/components/SplitPaymentProgress";
 import { useRouter, useSearchParams } from "next/navigation";
 import { getHarnessFitments, suggestVehicles, type VehicleSuggestion } from "@/lib/vehicle-suggester";
 import { CARD_ON_FILE_CONSENT_TEXT, CARD_ON_FILE_POLICY_VERSION, RESTOCKING_FEE } from "@/lib/restocking-policy";
+import { birthdayProblem } from "@/lib/profile-requirements";
 
 const stripePromise = getStripe();
 const FREE_INSTALL_SERVICE_ID = "95b90d6a-3d6c-4a33-af81-000da028dae7";
@@ -487,6 +488,9 @@ function CartCheckoutContent() {
   const [shippingUnavailable, setShippingUnavailable] = useState(false);
   const [shippingQuoteState, setShippingQuoteState] = useState<"idle" | "loading" | "done" | "error">("idle");
   const [user, setUser] = useState<any>(null);
+  // True once the stored session has been read, so nothing starts a payment
+  // while the cart still believes the customer is a guest.
+  const [sessionChecked, setSessionChecked] = useState(false);
 
   const [deploymentChoice, setDeploymentChoice] = useState<"shipping" | "install">("shipping");
   const rawInstallation = getInstallation();
@@ -593,12 +597,16 @@ function CartCheckoutContent() {
 
   const [guestEmail, setGuestEmail] = useState("");
   const [guestName, setGuestName] = useState("");
+  // Asked for with the account: the finish-account gate needs it, so collecting
+  // it here keeps the customer in the cart instead of sending them to /welcome.
+  const [accountBirthday, setAccountBirthday] = useState("");
   const [accountPassword, setAccountPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [creatingAccount, setCreatingAccount] = useState(false);
   const [hasLoadedCookies, setHasLoadedCookies] = useState(false);
 
-  // Load from cookies on mount
+  // Load the saved checkout on mount, so a reload, a detour to another page or
+  // a return the next day continues where the customer left off.
   useEffect(() => {
     const savedData = Cookies.get("checkout_form_data");
     if (savedData) {
@@ -613,14 +621,46 @@ function CartCheckoutContent() {
         if (parsed.newVehicle) setNewVehicle(parsed.newVehicle);
         if (parsed.addressType) setAddressType(parsed.addressType);
         if (parsed.businessAuthorized !== undefined) setBusinessAuthorized(parsed.businessAuthorized);
+        if (parsed.selectedDate) {
+          const saved = new Date(parsed.selectedDate);
+          if (!Number.isNaN(saved.getTime())) setSelectedDate(saved);
+        }
+        if (parsed.selectedTime) setSelectedTime(parsed.selectedTime);
+        const savedChoice = parsed.deploymentChoice === "install" ? "install" : parsed.deploymentChoice === "shipping" ? "shipping" : null;
+        if (savedChoice) setDeploymentChoice(savedChoice);
+        if (["now", "deposit", "arrival", "partial"].includes(parsed.paymentMethod)) {
+          // The down-payment plans only exist on an installation order.
+          setPaymentMethod(savedChoice === "install" || parsed.paymentMethod === "now" || parsed.paymentMethod === "partial"
+            ? parsed.paymentMethod
+            : "now");
+        }
+        if (parsed.cardOnFileConsent) setCardOnFileConsent(true);
+        if (parsed.splitAcrossCards) setSplitAcrossCards(true);
+        if (Array.isArray(parsed.cardInputs) && parsed.cardInputs.length > 0) {
+          setCardInputs(parsed.cardInputs.map((value: unknown) => String(value)));
+        }
+        if (parsed.partialAmountInput) setPartialAmountInput(String(parsed.partialAmountInput));
+        if (parsed.promoInput) setPromoInput(String(parsed.promoInput));
       } catch (e) {
         console.error("Failed to parse checkout cookies", e);
       }
     }
+
+    // The accepted terms and the card-on-file tick are kept for this tab only,
+    // so a short detour to "finish your account" does not throw them away.
+    try {
+      const draft = JSON.parse(sessionStorage.getItem("checkout_resume_draft") || "null");
+      if (draft) {
+        if (draft.agreedToTOS) setAgreedToTOS(true);
+        if (draft.cardOnFileConsent) setCardOnFileConsent(true);
+      }
+    } catch {}
+
     setHasLoadedCookies(true);
   }, []);
 
-  // Save to cookies on change
+  // Save the checkout to cookies on change: 7 days, so the customer does not
+  // type the same address, vehicle, schedule and plan again in the same flow.
   useEffect(() => {
     if (!hasLoadedCookies) return;
 
@@ -635,10 +675,70 @@ function CartCheckoutContent() {
       addressType,
       businessAuthorized,
       selectedAddressId: selectedAddress?.id,
-      selectedVehicleId: selectedVehicle?.id
+      selectedVehicleId: selectedVehicle?.id,
+      selectedDate: selectedDate ? selectedDate.toISOString() : null,
+      selectedTime,
+      deploymentChoice,
+      paymentMethod,
+      cardOnFileConsent,
+      splitAcrossCards,
+      cardInputs,
+      partialAmountInput,
+      promoInput,
     };
     Cookies.set("checkout_form_data", JSON.stringify(dataToSave), { expires: 7 });
-  }, [guestEmail, guestName, legalName, preferredName, techContactPhone, newAddress, newVehicle, addressType, businessAuthorized, selectedAddress, selectedVehicle, hasLoadedCookies]);
+  }, [guestEmail, guestName, legalName, preferredName, techContactPhone, newAddress, newVehicle, addressType, businessAuthorized, selectedAddress, selectedVehicle, selectedDate, selectedTime, deploymentChoice, paymentMethod, cardOnFileConsent, splitAcrossCards, cardInputs, partialAmountInput, promoInput, hasLoadedCookies]);
+
+  // Remember where on the page the customer was, and put them back there.
+  useEffect(() => {
+    if (!hasLoadedCookies) return;
+    let restored = false;
+    const restore = () => {
+      if (restored) return;
+      restored = true;
+      let y = 0;
+      try {
+        y = Number(sessionStorage.getItem("checkout_scroll_y") || "0");
+      } catch {}
+      if (y > 200) window.scrollTo({ top: y, behavior: "auto" });
+    };
+    const timer = setTimeout(restore, 700);
+    let frame = 0;
+    const onScroll = () => {
+      if (frame) return;
+      frame = requestAnimationFrame(() => {
+        frame = 0;
+        try {
+          sessionStorage.setItem("checkout_scroll_y", String(window.scrollY));
+        } catch {}
+      });
+    };
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener("scroll", onScroll);
+      if (frame) cancelAnimationFrame(frame);
+    };
+  }, [hasLoadedCookies]);
+
+  // The plan and the consents already given, kept for this tab only, so a short
+  // detour to finish the account does not throw them away.
+  useEffect(() => {
+    if (!hasLoadedCookies) return;
+    try {
+      sessionStorage.setItem(
+        "checkout_resume_draft",
+        JSON.stringify({
+          agreedToTOS,
+          paymentMethod,
+          cardOnFileConsent,
+          selectedDate: selectedDate ? selectedDate.toISOString() : null,
+          selectedTime,
+          deploymentChoice,
+        })
+      );
+    } catch {}
+  }, [hasLoadedCookies, agreedToTOS, paymentMethod, cardOnFileConsent, selectedDate, selectedTime, deploymentChoice]);
 
   const [showSignInModal, setShowSignInModal] = useState(false);
   const [validationErrors, setValidationErrors] = useState<ValidationErrors>({});
@@ -695,6 +795,7 @@ function CartCheckoutContent() {
         setGuestName(prev => prev || profileRes.data.full_name || "");
       }
     }
+    setSessionChecked(true);
   };
 
   useEffect(() => {
@@ -1061,8 +1162,12 @@ function CartCheckoutContent() {
   const handleCreateAccount = async () => {
     if (!guestEmail || !accountPassword || !guestName) { toast.error("Please fill in all account fields"); return false; }
     if (accountPassword.length < 6) { toast.error("Password must be at least 6 characters"); return false; }
-    if (requiresInstallation && techContactPhone.replace(/\D/g, "").length !== 10) {
-      toast.error("Enter the 10-digit phone number for the technician");
+    const birthdayIssue = birthdayProblem(accountBirthday);
+    if (birthdayIssue) { toast.error(birthdayIssue); return false; }
+    // The phone is part of a complete profile, so an account needs it even when
+    // nothing is installed.
+    if (techContactPhone.replace(/\D/g, "").length !== 10) {
+      toast.error("Enter the 10-digit phone number for your account");
       return false;
     }
     setCreatingAccount(true);
@@ -1071,7 +1176,13 @@ function CartCheckoutContent() {
         fetch("/api/auth/checkout-signup", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ email: guestEmail, password: accountPassword, fullName: guestName, phone: techContactPhone }),
+          body: JSON.stringify({
+            email: guestEmail,
+            password: accountPassword,
+            fullName: guestName,
+            phone: techContactPhone,
+            birthday: accountBirthday,
+          }),
         }),
         20000,
         "Account creation timed out. Please check your connection and try again."
@@ -1330,6 +1441,49 @@ function CartCheckoutContent() {
     }
   };
 
+  // Back from "finish your account" with resume=payment: the profile is complete
+  // now, so open the card form without asking the customer to fill the checkout
+  // in again. The marker stops a reload from opening a second payment.
+  const [autoResumeStarted, setAutoResumeStarted] = useState(false);
+  useEffect(() => {
+    if (autoResumeStarted) return;
+    if (searchParams.get("resume") !== "payment") {
+      try {
+        sessionStorage.removeItem("checkout_resume_started");
+      } catch {}
+      return;
+    }
+    if (!hasLoadedCookies || !sessionChecked || !user) return;
+    if (cart.length === 0) return;
+    if (isLoading || creatingAccount || clientSecret || showArrivalFeePayment) return;
+    if (taxQuote.status !== "done" || shippingUnavailable) return;
+
+    setAutoResumeStarted(true);
+    try {
+      if (sessionStorage.getItem("checkout_resume_started") === "1") return;
+      sessionStorage.setItem("checkout_resume_started", "1");
+    } catch {}
+    if (!agreedToTOS) return;
+    void startCheckout(paymentMethod);
+  }, [autoResumeStarted, searchParams, hasLoadedCookies, sessionChecked, user, cart.length, isLoading, creatingAccount, clientSecret, showArrivalFeePayment, taxQuote.status, shippingUnavailable, agreedToTOS, paymentMethod]);
+
+  // A paid order keeps its contact and address for the next one, but not this
+  // order's schedule, split cards or terms acceptance.
+  const resetOrderDraft = () => {
+    setSelectedDate(new Date());
+    setSelectedTime(null);
+    setSplitAcrossCards(false);
+    setCardInputs(["", ""]);
+    setPartialAmountInput("");
+    setPromoInput("");
+    setAgreedToTOS(false);
+    setCardOnFileConsent(false);
+    try {
+      sessionStorage.removeItem("checkout_resume_draft");
+      sessionStorage.removeItem("checkout_scroll_y");
+    } catch {}
+  };
+
   const handleArrivalFeeSuccess = async (paymentIntentId: string) => {
     const res = await fetch("/api/confirm-payment", {
       method: "POST",
@@ -1342,6 +1496,7 @@ function CartCheckoutContent() {
       return;
     }
 
+    resetOrderDraft();
     const { data: sessionData } = await supabase.auth.getSession();
     setSuccessHasProfile(Boolean(sessionData.session?.user));
     setSuccessPlan(feePlan);
@@ -1416,6 +1571,7 @@ function CartCheckoutContent() {
     setSplitIndex(0);
     setSplitPaidCents(0);
     setSplitResumeIndex(null);
+    resetOrderDraft();
     const { data: sessionData } = await supabase.auth.getSession();
     setSuccessHasProfile(Boolean(sessionData.session?.user));
     setSuccessRemaining(Number(data.remainingAmount ?? 0));
@@ -1560,7 +1716,11 @@ function CartCheckoutContent() {
                   <button onClick={() => setShowSignInModal(true)} className="flex shrink-0 items-center gap-2 px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 transition-all text-[9px] font-black uppercase tracking-widest"><LogIn className="h-3 w-3" />Sign In</button>
                 </div>
                 <div className="space-y-3">
-                  <div className="relative"><Smartphone className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-foreground/40" /><Input placeholder={requiresInstallation ? "Phone for the technician (10 digits) *" : "Phone (optional)"} value={techContactPhone} onChange={(e) => setTechContactPhone(e.target.value)} className="bg-white/5 border-white/10 h-12 pl-10" /></div>
+                  <div className="relative"><Smartphone className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-foreground/40" /><Input placeholder={requiresInstallation ? "Phone for the technician (10 digits) *" : "Phone (10 digits) * — needed for your account"} value={techContactPhone} onChange={(e) => setTechContactPhone(e.target.value)} className="bg-white/5 border-white/10 h-12 pl-10" /></div>
+                  <div className="space-y-2">
+                    <Input type="date" max={new Date().toISOString().slice(0, 10)} aria-label="Birthday" value={accountBirthday} onChange={(e) => setAccountBirthday(e.target.value)} className="bg-white/5 border-white/10 h-12" />
+                    <p className="text-[8px] font-bold uppercase tracking-widest text-foreground/40">Birthday (needed to finish your account) * — used for the birthday gift, never sold.</p>
+                  </div>
                   <div className="relative"><Lock className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-foreground/40" /><Input type={showPassword ? "text" : "password"} placeholder={requiresInstallation ? "Create Password (min 6 chars) *" : "Create Password (optional)"} value={accountPassword} onChange={(e) => setAccountPassword(e.target.value)} className="bg-white/5 border-white/10 h-12 pl-10 pr-10" /><button type="button" onClick={() => setShowPassword(!showPassword)} className="absolute right-3 top-1/2 -translate-y-1/2 text-foreground/40 hover:text-foreground/60">{showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}</button></div>
                   <p className="text-[8px] text-foreground/40 font-bold uppercase tracking-widest">Your account saves your vehicles, service addresses, payment methods and receipts. Every order gets an emailed receipt, so a profile is optional — it is only required to schedule an installation or to pay a product order in parts. {!requiresInstallation && "Leave the password blank to check out as a guest."}</p>
                   {requiresInstallation && (
@@ -1569,7 +1729,12 @@ function CartCheckoutContent() {
                     </p>
                   )}
                   <div className="flex items-center gap-3 pt-1"><span className="h-px flex-1 bg-white/10" /><span className="text-[8px] font-black uppercase tracking-widest text-foreground/30">or</span><span className="h-px flex-1 bg-white/10" /></div>
-                  <GoogleAuthButton next={typeof window !== "undefined" ? `${window.location.pathname}${window.location.search}` : "/checkout/cart"} label="Continue with Google" />
+                  <GoogleAuthButton
+                    next={typeof window !== "undefined"
+                      ? `${window.location.pathname}${window.location.search}${window.location.search ? "&" : "?"}resume=payment`
+                      : "/checkout/cart?resume=payment"}
+                    label="Continue with Google"
+                  />
                 </div>
               </motion.div>
             )}

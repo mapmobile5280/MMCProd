@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/context/AuthContext";
@@ -16,6 +16,11 @@ import { profileNeedsOnboarding } from "@/lib/profile-requirements";
  *
  * Payment routes enforce the same rule on the server (`incompleteProfileResponse`),
  * so turning JavaScript off does not get around it.
+ *
+ * Only a profile confirmed complete is remembered. A gate that remembered
+ * "incomplete" kept sending the customer back to /welcome after they had
+ * already saved, because this component lives in the layout and survives the
+ * navigation — the loop the customer saw.
  */
 const GATED_PREFIXES = ["/dashboard", "/checkout", "/book"];
 
@@ -28,48 +33,62 @@ export function ProfileGate({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const { user, loading } = useAuth();
 
-  const [checkedFor, setCheckedFor] = useState<string | null>(null);
+  /** The user id whose profile was read and found complete. */
+  const [completeFor, setCompleteFor] = useState<string | null>(null);
   const [incomplete, setIncomplete] = useState(false);
-  const pending = useRef<string | null>(null);
 
   const gated = isGated(pathname);
+  const decided = user ? completeFor === user.id : true;
 
   useEffect(() => {
-    if (!gated || loading || !user) return;
-    if (checkedFor === user.id) return;
-    if (pending.current === user.id) return;
+    if (!user) {
+      setCompleteFor(null);
+      setIncomplete(false);
+      return;
+    }
+    if (!gated || loading) return;
+    if (completeFor === user.id) {
+      setIncomplete(false);
+      return;
+    }
 
-    pending.current = user.id;
     let cancelled = false;
 
     (async () => {
-      const { data } = await supabase
+      const { data, error } = await supabase
         .from("profiles")
         .select("full_name, phone_number, birthday, role")
         .eq("id", user.id)
         .maybeSingle();
 
       if (cancelled) return;
-      setIncomplete(profileNeedsOnboarding(data));
-      setCheckedFor(user.id);
-      pending.current = null;
+      // A failed read must not lock the customer behind the spinner; the
+      // payment APIs check the profile on the server anyway.
+      const needsDetails = error ? false : profileNeedsOnboarding(data);
+      setIncomplete(needsDetails);
+      // Complete is final; incomplete is re-read next time, because the
+      // customer may have just filled the details in on /welcome.
+      setCompleteFor(needsDetails ? null : user.id);
     })();
 
     return () => {
       cancelled = true;
-      pending.current = null;
     };
-  }, [gated, loading, user, checkedFor]);
+  }, [user, loading, gated, completeFor, pathname]);
 
   useEffect(() => {
     if (!gated || !incomplete || !user) return;
-    const target = `${pathname}${typeof window !== "undefined" ? window.location.search : ""}`;
+    const search = typeof window !== "undefined" ? window.location.search : "";
+    // A checkout is already in progress: come straight back to it, and the cart
+    // reopens the card form without another round of typing.
+    const resume = pathname.startsWith("/checkout") ? `${search ? "&" : "?"}resume=payment` : "";
+    const target = `${pathname}${search}${resume}`;
     router.replace(`/welcome?next=${encodeURIComponent(target)}`);
   }, [gated, incomplete, pathname, router, user]);
 
   // Show a neutral holding state while the profile is being read, so gated
   // content never flashes before the redirect.
-  if (gated && user && (checkedFor !== user.id || incomplete)) {
+  if (gated && user && (incomplete || !decided)) {
     return (
       <div className="flex min-h-[70vh] items-center justify-center">
         <div className="h-8 w-8 animate-spin rounded-full border-2 border-primary border-t-transparent" />

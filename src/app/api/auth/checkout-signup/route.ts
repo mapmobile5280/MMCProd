@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
+import { birthdayProblem } from "@/lib/profile-requirements";
 
 const admin = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -19,6 +20,9 @@ export async function POST(request: NextRequest) {
     const password = String(body?.password || "");
     const fullName = String(body?.fullName || "").trim();
     const phoneDigits = String(body?.phone || "").replace(/\D/g, "");
+    // Collected with the account when the customer signs up at checkout, so the
+    // profile is complete and the payment can go ahead in the same step.
+    const birthday = String(body?.birthday || "").trim().slice(0, 10);
 
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
       return NextResponse.json({ error: "Enter a valid email address" }, { status: 400 });
@@ -31,6 +35,12 @@ export async function POST(request: NextRequest) {
     }
     if (phoneDigits && phoneDigits.length !== 10) {
       return NextResponse.json({ error: "Enter a 10-digit phone number" }, { status: 400 });
+    }
+    if (birthday) {
+      const birthdayIssue = birthdayProblem(birthday);
+      if (birthdayIssue) {
+        return NextResponse.json({ error: birthdayIssue }, { status: 400 });
+      }
     }
 
     const { data, error } = await admin.auth.admin.createUser({
@@ -61,6 +71,7 @@ export async function POST(request: NextRequest) {
         first_name: parts[0] || null,
         last_name: parts.slice(1).join(" ") || null,
         phone_number: phoneDigits || null,
+        birthday: birthday || null,
         role: "customer",
         status: "active",
       },
