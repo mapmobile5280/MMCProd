@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { requireStaff } from "@/lib/api-auth";
 import { supabaseAdmin } from "@/lib/supabase-admin";
+import { checkRateLimit } from "@/lib/rate-limit";
 import { ARRIVAL_RADIUS_MILES, distanceMiles } from "@/lib/tech-tracking";
 import {
   VOICE_BUCKET,
@@ -30,6 +31,14 @@ const supabase = createClient(
  * thread closes when the technician is on site.
  */
 const ARCHIVED_PHASES = ["arrived", "in_progress", "completed"];
+
+/**
+ * One account may send this many clips in the window. A live conversation fits
+ * inside it with room to spare, and the cap keeps one phone from filling the
+ * bucket: 15 clips of at most 5 MB is under 75 MB per window.
+ */
+const VOICE_UPLOADS_PER_WINDOW = 15;
+const VOICE_UPLOAD_WINDOW_MS = 10 * 60 * 1000;
 
 type Viewer = { role: "tech" | "customer"; id: string; name: string | null };
 
@@ -181,6 +190,18 @@ export async function POST(
     return NextResponse.json(
       { error: "The technician has arrived. The radio is now closed.", archived: true },
       { status: 409 }
+    );
+  }
+
+  const limit = await checkRateLimit(
+    `voice-upload:${viewer.id}`,
+    VOICE_UPLOADS_PER_WINDOW,
+    VOICE_UPLOAD_WINDOW_MS
+  );
+  if (!limit.ok) {
+    return NextResponse.json(
+      { error: "Too many voice clips. Wait a few minutes and try again." },
+      { status: 429, headers: { "Retry-After": String(limit.retryAfter) } }
     );
   }
 
