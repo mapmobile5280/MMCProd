@@ -717,11 +717,18 @@ async function holdTicket({ session, fields }: ActionContext): Promise<ErpAction
     if (hold.status === "RECALLED" && !mine && !manager) {
       return { tone: "error", text: `CPF9802 - Ticket ${holdNumber} is recalled by employee #${hold.recalled_by}. Ask a manager to release it.` };
     }
-    const { error } = await supabaseAdmin
+    // Conditional on the ticket still being free: two operators pressing
+    // RECALL at the same moment must not both end up holding it.
+    let recall = supabaseAdmin
       .from("erp_held_tickets")
       .update({ status: "RECALLED", recalled_by: session.emp, recalled_at: new Date().toISOString(), updated_at: new Date().toISOString() })
       .eq("id", hold.id);
+    if (!mine && !manager) recall = recall.eq("status", "HELD");
+    const { data: recalled, error } = await recall.select("id");
     if (error) return { tone: "error", text: `CPF9898 - ${error.message}` };
+    if (!recalled?.length) {
+      return { tone: "error", text: `CPF4101 - Ticket ${holdNumber} was taken by another operator a moment ago. Refresh the queue and pick another ticket.` };
+    }
     await logErpAudit({ session, action: "HOLD_RECALL", screen: "1.2", detail: `${holdNumber} ${hold.items.length} line(s) $${hold.total.toFixed(2)}` });
     return {
       tone: "success",
@@ -733,11 +740,15 @@ async function holdTicket({ session, fields }: ActionContext): Promise<ErpAction
     if (!mine && !manager) {
       return { tone: "error", text: `CPF9802 - Ticket ${holdNumber} is recalled by employee #${hold.recalled_by}.` };
     }
-    const { error } = await supabaseAdmin
+    let release = supabaseAdmin
       .from("erp_held_tickets")
       .update({ status: "HELD", recalled_by: null, recalled_at: null, updated_at: new Date().toISOString() })
-      .eq("id", hold.id);
+      .eq("id", hold.id)
+      .eq("status", "RECALLED");
+    if (!manager) release = release.eq("recalled_by", session.emp);
+    const { data: released, error } = await release.select("id");
     if (error) return { tone: "error", text: `CPF9898 - ${error.message}` };
+    if (!released?.length) return { tone: "error", text: `CPF4101 - Ticket ${holdNumber} is no longer recalled by you. Refresh the queue.` };
     await logErpAudit({ session, action: "HOLD_RELEASE", screen: "1.2", detail: holdNumber });
     return { tone: "success", text: `Ticket ${holdNumber} is back in the hold queue.` };
   }
@@ -771,11 +782,15 @@ async function holdTicket({ session, fields }: ActionContext): Promise<ErpAction
     ];
     const totals = holdTotals(lines);
 
-    const { error } = await supabaseAdmin
+    let writeLine = supabaseAdmin
       .from("erp_held_tickets")
       .update({ items: lines, ...totals, updated_at: new Date().toISOString() })
-      .eq("id", hold.id);
+      .eq("id", hold.id)
+      .eq("status", "RECALLED");
+    if (!manager) writeLine = writeLine.eq("recalled_by", session.emp);
+    const { data: written, error } = await writeLine.select("id");
     if (error) return { tone: "error", text: `CPF9898 - ${error.message}` };
+    if (!written?.length) return { tone: "error", text: `CPF4101 - Ticket ${holdNumber} was released or taken by another operator. Recall it again before you add a line.` };
 
     await adjustStock(productCode, session.store, { committed: qty });
     await logErpAudit({ session, action: "HOLD_ADD_LINE", screen: "1.2", detail: `${holdNumber} ${productCode} x${qty} $${lineTotal}` });
@@ -789,14 +804,20 @@ async function holdTicket({ session, fields }: ActionContext): Promise<ErpAction
     if (!mine && !manager) {
       return { tone: "error", text: `CPF9802 - Ticket ${holdNumber} is recalled by employee #${hold.recalled_by}; only a manager can void it.` };
     }
+    // Claim the void before the stock comes back, so a second press cannot
+    // release the same reservation twice.
+    let voidTicket = supabaseAdmin
+      .from("erp_held_tickets")
+      .update({ status: "VOID", recalled_by: null, recalled_at: null, updated_at: new Date().toISOString() })
+      .eq("id", hold.id)
+      .in("status", ["HELD", "RECALLED"]);
+    if (!manager) voidTicket = voidTicket.eq("recalled_by", session.emp);
+    const { data: voided, error } = await voidTicket.select("id");
+    if (error) return { tone: "error", text: `CPF9898 - ${error.message}` };
+    if (!voided?.length) return { tone: "error", text: `CPF4101 - Ticket ${holdNumber} was already voided or posted by another operator.` };
     for (const line of hold.items) {
       await adjustStock(line.product_code, hold.store_code, { committed: -line.qty });
     }
-    const { error } = await supabaseAdmin
-      .from("erp_held_tickets")
-      .update({ status: "VOID", recalled_by: null, recalled_at: null, updated_at: new Date().toISOString() })
-      .eq("id", hold.id);
-    if (error) return { tone: "error", text: `CPF9898 - ${error.message}` };
     await logErpAudit({ session, action: "HOLD_VOID", screen: "1.2", detail: `${holdNumber} $${hold.total.toFixed(2)}` });
     return { tone: "success", text: `Ticket ${holdNumber} voided. ${hold.items.length} reserved line(s) released back to stock.` };
   }
@@ -812,6 +833,20 @@ async function holdTicket({ session, fields }: ActionContext): Promise<ErpAction
   const invoiceNumber = stamp("S");
   const tender = (fields.tender ?? "CARD").toUpperCase();
   const grossProfit = Number(hold.items.reduce((sum, line) => sum + (line.unit_price - line.cost) * line.qty, 0).toFixed(2));
+
+  // Claim the ticket before the invoice is written. A double press or a second
+  // operator then gets a clear answer instead of a duplicate invoice.
+  let claim = supabaseAdmin
+    .from("erp_held_tickets")
+    .update({ status: "CONVERTED", invoice_number: invoiceNumber, updated_at: new Date().toISOString() })
+    .eq("id", hold.id)
+    .eq("status", "RECALLED");
+  if (!manager) claim = claim.eq("recalled_by", session.emp);
+  const { data: claimed, error: claimError } = await claim.select("id");
+  if (claimError) return { tone: "error", text: `CPF9898 - ${claimError.message}` };
+  if (!claimed?.length) {
+    return { tone: "error", text: `CPF4101 - Ticket ${holdNumber} was already posted by another operator. Refresh the queue.` };
+  }
 
   const { data: sale, error: saleError } = await supabaseAdmin
     .from("erp_sales")
@@ -832,7 +867,13 @@ async function holdTicket({ session, fields }: ActionContext): Promise<ErpAction
     })
     .select("id")
     .single();
-  if (saleError) return { tone: "error", text: `CPF9898 - ${saleError.message}` };
+  if (saleError) {
+    await supabaseAdmin
+      .from("erp_held_tickets")
+      .update({ status: "RECALLED", invoice_number: null, updated_at: new Date().toISOString() })
+      .eq("id", hold.id);
+    return { tone: "error", text: `CPF9898 - ${saleError.message}` };
+  }
 
   for (const line of hold.items) {
     await supabaseAdmin.from("erp_sale_items").insert({
@@ -847,12 +888,6 @@ async function holdTicket({ session, fields }: ActionContext): Promise<ErpAction
     });
     await adjustStock(line.product_code, session.store, { on_hand: -line.qty, committed: -line.qty });
   }
-
-  const { error: holdError } = await supabaseAdmin
-    .from("erp_held_tickets")
-    .update({ status: "CONVERTED", invoice_number: invoiceNumber, updated_at: new Date().toISOString() })
-    .eq("id", hold.id);
-  if (holdError) return { tone: "error", text: `CPF9898 - Invoice ${invoiceNumber} posted, but ticket ${holdNumber} could not be closed: ${holdError.message}` };
 
   await logErpAudit({ session, action: "HOLD_CONVERT", screen: "1.2", detail: `${holdNumber} -> ${invoiceNumber} $${hold.total.toFixed(2)}` });
   return {
