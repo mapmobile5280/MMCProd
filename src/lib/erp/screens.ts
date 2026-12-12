@@ -1062,7 +1062,7 @@ function expiresLabel(from: string | null | undefined): string {
   const left = HOLD_MAX_AGE_DAYS - ageDays;
   if (left <= 0) return "due";
   if (left < 1) return "today";
-  return `${Math.floor(left)}d`;
+  return `${Math.ceil(left)}d`;
 }
 
 function ageLabel(from: string | null | undefined): string {
