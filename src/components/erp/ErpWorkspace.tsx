@@ -209,12 +209,19 @@ export default function ErpWorkspace({ mode, identity, modules, view, items, bre
   const commandRef = useRef<HTMLInputElement>(null);
 
   // The route is the same component, so moving to another screen has to reset
-  // the form and the banner or they would carry the previous screen's values.
+  // the form or it would carry the previous screen's values. The result banner
+  // stays put across a refresh: the answer to "did my entry post?" must not
+  // vanish with the invoice number inside it.
+  const screenKey = useRef(`${pathname}|${view?.id ?? ""}`);
   useEffect(() => {
     setFields(Object.fromEntries((view?.fields ?? []).map((field) => [field.name, field.value])));
-    setMessage(view?.message ?? null);
     setSearch("");
-  }, [view]);
+    const key = `${pathname}|${view?.id ?? ""}`;
+    if (screenKey.current !== key) {
+      screenKey.current = key;
+      setMessage(view?.message ?? null);
+    }
+  }, [view, pathname]);
 
   // "/" (or Ctrl/Cmd+K) jumps to the command line from anywhere on the page,
   // the way the option line worked in the terminal.

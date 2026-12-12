@@ -140,7 +140,7 @@ export const SCREEN_DEFS: Record<string, ScreenDef> = {
     custom: "held-tickets",
     form: [
       { name: "hold_number", label: "Ticket / Hold #", value: "", editable: true, maxLength: 20, hint: "Click a held ticket above" },
-      { name: "action", label: "Action", value: "RECALL", editable: true, options: ["RECALL", "ADD LINE", "CONVERT", "RELEASE", "VOID"] },
+      { name: "action", label: "Action", value: "RECALL", editable: true, options: ["RECALL", "ADD LINE", "CONVERT", "RELEASE", "VOID", "PULL BOOKING"] },
       { name: "product_code", label: "Product Code", value: "", editable: true, maxLength: 16, hint: "ADD LINE only" },
       { name: "qty", label: "Quantity", value: "1", editable: true, numeric: true, maxLength: 4 },
       { name: "unit_price", label: "Unit Price", value: "", editable: true, numeric: true, maxLength: 10, hint: "Blank = retail" },
@@ -1076,6 +1076,7 @@ async function heldTickets(session: ErpSessionLike, view: ErpView): Promise<ErpV
     col("customer", "Customer", 22),
     col("vehicle", "Vehicle", 20),
     col("total", "Total", 9, "right"),
+    col("lines", "Ln", 4, "right"),
     col("age", "Age", 5, "right"),
     col("holder", "Recalled By", 12),
     col("status", "Status", 12),
@@ -1084,7 +1085,7 @@ async function heldTickets(session: ErpSessionLike, view: ErpView): Promise<ErpV
   const [holdsResult, bookingsResult] = await Promise.all([
     supabaseAdmin
       .from("erp_held_tickets")
-      .select("hold_number, customer_name, customer_phone, vehicle_ymm, total, status, recalled_by, recalled_at, booking_id, created_at")
+      .select("hold_number, customer_name, customer_phone, vehicle_ymm, total, items, status, recalled_by, recalled_at, booking_id, created_at")
       .eq("store_code", session.store)
       .in("status", ["HELD", "RECALLED"])
       .order("created_at", { ascending: false })
@@ -1122,6 +1123,7 @@ async function heldTickets(session: ErpSessionLike, view: ErpView): Promise<ErpV
     customer: String(row.customer_name ?? "WALK-IN"),
     vehicle: String(row.vehicle_ymm ?? ""),
     total: Number(Number(row.total ?? 0).toFixed(2)),
+    lines: Array.isArray(row.items) ? (row.items as unknown[]).length : 0,
     age: ageLabel(row.recalled_at ?? row.created_at),
     holder: row.status === "RECALLED" ? String(row.recalled_by ?? "—") : "—",
     status: String(row.status ?? "HELD"),
@@ -1136,6 +1138,7 @@ async function heldTickets(session: ErpSessionLike, view: ErpView): Promise<ErpV
       customer: String(row.customer_legal_name ?? "Customer"),
       vehicle: [row.vehicle_year, row.vehicle_make, row.vehicle_model].filter(Boolean).join(" "),
       total: Number(Number(row.total_amount ?? 0).toFixed(2)),
+      lines: "",
       age: ageLabel(row.created_at),
       holder: "—",
       status: `SITE ${String(row.status ?? "").toUpperCase()}`.trim(),
