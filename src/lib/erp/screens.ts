@@ -1071,15 +1071,15 @@ function ageLabel(from: string | null | undefined): string {
  */
 async function heldTickets(session: ErpSessionLike, view: ErpView): Promise<ErpView> {
   const columns = [
-    col("ref", "Ticket", 14),
-    col("kind", "Type", 8),
-    col("customer", "Customer", 22),
-    col("vehicle", "Vehicle", 20),
-    col("total", "Total", 9, "right"),
-    col("lines", "Ln", 4, "right"),
-    col("age", "Age", 5, "right"),
-    col("holder", "Recalled By", 12),
-    col("status", "Status", 12),
+    col("ref", "Ticket", 12),
+    col("kind", "Type", 6),
+    col("customer", "Customer", 18),
+    col("vehicle", "Vehicle", 16),
+    col("total", "Total", 8, "right"),
+    col("lines", "Ln", 3, "right"),
+    col("age", "Age", 4, "right"),
+    col("holder", "Holder", 10),
+    col("status", "Status", 10),
   ];
 
   const [holdsResult, bookingsResult] = await Promise.all([
