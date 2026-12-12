@@ -593,7 +593,15 @@ export default function ErpWorkspace({ mode, identity, modules, view, items, bre
                         const hold = row.hold_number ? String(row.hold_number) : "";
                         const booking = row.booking_id ? String(row.booking_id) : "";
                         const code = row.product_code ? String(row.product_code) : "";
+                        const invoice = row.invoice_number ? String(row.invoice_number) : "";
                         const has = (name: string) => view.fields?.some((field) => field.name === name);
+                        // 1.3 returns work against a posted invoice, so an
+                        // invoice row fills the invoice prompt.
+                        if (invoice && has("invoice_number")) {
+                          setFields((previous) => ({ ...previous, invoice_number: invoice, product_code: "" }));
+                          toast.message(`Selected invoice ${invoice}`);
+                          return;
+                        }
                         if (hold && has("hold_number")) {
                           setFields((previous) => ({ ...previous, hold_number: hold, booking_ref: "" }));
                           toast.message(`Selected ticket ${hold}`);
@@ -611,7 +619,9 @@ export default function ErpWorkspace({ mode, identity, modules, view, items, bre
                       }}
                       className={cn(
                         "transition-colors hover:bg-white/[0.03]",
-                        view.fields?.some((field) => ["hold_number", "booking_ref", "product_code"].includes(field.name))
+                        view.fields?.some((field) =>
+                          ["hold_number", "booking_ref", "product_code", "invoice_number"].includes(field.name)
+                        )
                           ? "cursor-pointer"
                           : ""
                       )}

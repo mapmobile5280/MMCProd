@@ -2,7 +2,14 @@ import { supabaseAdmin } from "@/lib/supabase-admin";
 import { canOpenErpSection, canSeeCost, defaultErpRole, type ErpRole } from "./rbac";
 import { STAFF_ROLES } from "@/lib/roles";
 import { erpNode, sortedChildren, type ErpMenuNode, type ErpNode } from "./menu";
-import { expireHeldTickets, HOLD_MAX_AGE_DAYS, HOLD_TABLE_MISSING } from "./actions";
+import {
+  expireHeldTickets,
+  HOLD_MAX_AGE_DAYS,
+  HOLD_TABLE_MISSING,
+  RETURN_METHODS,
+  RETURN_REASONS,
+  RETURN_TABLE_MISSING,
+} from "./actions";
 
 /**
  * Server-side display-file builder.
@@ -84,6 +91,7 @@ interface ScreenDef {
     | "bay-board"
     | "work-orders"
     | "held-tickets"
+    | "returns"
     | "open-pos";
   lines?: string[];
 }
@@ -151,6 +159,19 @@ export const SCREEN_DEFS: Record<string, ScreenDef> = {
     ],
     action: "hold.ticket",
     submitLabel: "Process ticket",
+  },
+  "1.3": {
+    custom: "returns",
+    form: [
+      { name: "invoice_number", label: "Original Invoice", value: "", editable: true, maxLength: 20, hint: "Click an invoice row above" },
+      { name: "product_code", label: "Product Code", value: "", editable: true, maxLength: 16, hint: "Blank = first line" },
+      { name: "qty", label: "Quantity", value: "1", editable: true, numeric: true, maxLength: 4 },
+      { name: "refund_method", label: "Refund Method", value: "ORIGINAL TENDER", editable: true, options: [...RETURN_METHODS], hint: "Manager chooses" },
+      { name: "reason", label: "Return Reason", value: "CUSTOMER CHANGED MIND", editable: true, options: [...RETURN_REASONS] },
+      { name: "note", label: "Note", value: "", editable: true, maxLength: 80 },
+    ],
+    action: "return.process",
+    submitLabel: "Post return",
   },
   "1.4": {
     table: "erp_special_orders",
@@ -1204,6 +1225,92 @@ async function heldTickets(session: ErpSessionLike, view: ErpView): Promise<ErpV
   };
 }
 
+/**
+ * 1.3 Return / Exchange / Credit Memo.
+ *
+ * Two lists in one queue: the invoices a manager can return against, and the
+ * returns already posted today. A row fills the invoice field; the manager then
+ * picks the line, the quantity and how the money goes back.
+ */
+async function returnsScreen(session: ErpSessionLike, view: ErpView): Promise<ErpView> {
+  const columns = [
+    col("ref", "Ref", 15),
+    col("kind", "Type", 7),
+    col("customer", "Customer", 18),
+    col("product", "Product", 12),
+    col("qty", "Qty", 4, "right"),
+    col("total", "Amount", 9, "right"),
+    col("tender", "Tender", 12),
+    col("age", "When", 6, "right"),
+    col("status", "Status", 9),
+  ];
+
+  const [salesResult, returnsResult] = await Promise.all([
+    supabaseAdmin
+      .from("erp_sales")
+      .select("invoice_number, customer_name, total, tender, status, created_at")
+      .eq("store_code", session.store)
+      .eq("status", "POSTED")
+      .order("created_at", { ascending: false })
+      .limit(25),
+    supabaseAdmin
+      .from("erp_returns")
+      .select("return_number, invoice_number, customer_name, product_code, qty, refund_total, refund_tender, status, created_at")
+      .eq("store_code", session.store)
+      .order("created_at", { ascending: false })
+      .limit(15),
+  ]);
+
+  const missingReturns = returnsResult.error?.code === "42P01";
+  const hardError = salesResult.error ?? (missingReturns ? null : returnsResult.error);
+  if (hardError) {
+    return { ...view, columns, rows: [], message: { text: errorText(hardError), tone: "error" } };
+  }
+
+  const invoiceRows: Record<string, string | number | null>[] = (salesResult.data ?? []).map((row) => ({
+    ref: String(row.invoice_number ?? ""),
+    kind: "INVOICE",
+    customer: String(row.customer_name ?? "WALK-IN"),
+    product: "",
+    qty: "",
+    total: Number(Number(row.total ?? 0).toFixed(2)),
+    tender: String(row.tender ?? ""),
+    age: ageLabel(row.created_at),
+    status: String(row.status ?? "POSTED"),
+    invoice_number: String(row.invoice_number ?? ""),
+  }));
+
+  const returnRows: Record<string, string | number | null>[] = (returnsResult.data ?? []).map((row) => ({
+    ref: String(row.return_number ?? ""),
+    kind: "RETURN",
+    customer: String(row.customer_name ?? "WALK-IN"),
+    product: String(row.product_code ?? ""),
+    qty: Number(row.qty ?? 0),
+    total: Number(Number(row.refund_total ?? 0).toFixed(2)),
+    tender: String(row.refund_tender ?? ""),
+    age: ageLabel(row.created_at),
+    status: String(row.status ?? "POSTED"),
+    invoice_number: String(row.invoice_number ?? ""),
+  }));
+
+  const refunded = (returnsResult.data ?? []).reduce((sum, row) => sum + Number(row.refund_total ?? 0), 0);
+  const rows = [...invoiceRows, ...returnRows];
+
+  return {
+    ...view,
+    columns,
+    rows,
+    message: missingReturns
+      ? { text: RETURN_TABLE_MISSING, tone: "error" }
+      : {
+          text: rows.length
+            ? `${invoiceRows.length} posted invoice(s) to return against, ${returnRows.length} return(s) posted worth $${refunded.toFixed(2)}. A return posts only with a manager or administrator approval.`
+            : "No posted invoices and no returns for this store yet. Post a sale on 1.1 first.",
+          tone: "info",
+        },
+  };
+}
+
 export interface BuildScreenOptions {
   id: string;
   mode?: ErpMode;
@@ -1298,6 +1405,9 @@ export async function buildScreen(options: BuildScreenOptions): Promise<{ view: 
       break;
     case "held-tickets":
       view = await heldTickets(options.session, base);
+      break;
+    case "returns":
+      view = await returnsScreen(options.session, base);
       break;
     default:
       view = await genericTable(def, options.session, options.q ?? "", base);

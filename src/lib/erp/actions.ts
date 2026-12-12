@@ -1,4 +1,5 @@
 import { supabaseAdmin } from "@/lib/supabase-admin";
+import { stripe } from "@/lib/stripe";
 import { canOpenErpSection, canOverride, type ErpRole } from "./rbac";
 import { hashPin } from "./session";
 import { defaultErpRole, isErpRole } from "./rbac";
@@ -998,8 +999,232 @@ async function holdTicket({ session, fields }: ActionContext): Promise<ErpAction
   };
 }
 
+/** Shown when the return table has not been installed yet. */
+export const RETURN_TABLE_MISSING =
+  "CPF4131 - File ERP_RETURNS not found. Apply migrations/2026-12-12_erp_returns.sql.";
+
+/** Reasons a part may come back. DEFECTIVE keeps the part out of sellable stock. */
+export const RETURN_REASONS = [
+  "CUSTOMER CHANGED MIND",
+  "WRONG ITEM",
+  "DEFECTIVE",
+  "DAMAGED IN TRANSIT",
+  "PRICE ADJUSTMENT",
+  "OTHER",
+] as const;
+
+/** How the money goes back. A manager picks one when the return is posted. */
+export const RETURN_METHODS = ["ORIGINAL TENDER", "STORE CREDIT"] as const;
+
+/**
+ * 1.3 Return / Exchange / Credit Memo.
+ *
+ * A return is posted line by line against a posted invoice. Only a manager or
+ * an administrator may post one: the salesperson asks, the manager signs on and
+ * approves. The manager also chooses whether the money goes back on the original
+ * tender or onto a store-credit code.
+ *
+ * The screen cannot refund more than was sold: every posted return for the same
+ * invoice line is subtracted before the new quantity is checked, so two presses
+ * of the button cannot refund the same part twice.
+ */
+async function returnProcess({ session, fields }: ActionContext): Promise<ErpActionResult> {
+  if (!canOverride(session.role)) {
+    return {
+      tone: "error",
+      text: "CPF9802 - Returns post only after a manager or administrator approves them. Ask a manager to sign on and post the return.",
+    };
+  }
+
+  const invoiceNumber = (fields.invoice_number ?? "").trim().toUpperCase();
+  if (!invoiceNumber) return { tone: "error", text: "CPF0001 - Enter or click an invoice number." };
+
+  const { data: sale, error: saleError } = await supabaseAdmin
+    .from("erp_sales")
+    .select("invoice_number, store_code, customer_name, subtotal, tax, total, tender, status, stripe_payment_intent_id")
+    .eq("invoice_number", invoiceNumber)
+    .maybeSingle();
+  if (saleError) return { tone: "error", text: `CPF9898 - ${saleError.message}` };
+  if (!sale) return { tone: "error", text: `CPF4101 - Invoice ${invoiceNumber} was not found.` };
+
+  const status = String(sale.status ?? "").toUpperCase();
+  if (status !== "POSTED") {
+    return { tone: "error", text: `CPF4101 - Invoice ${invoiceNumber} is ${status}; only a posted invoice can be returned.` };
+  }
+  if (String(sale.store_code ?? session.store) !== session.store) {
+    return { tone: "error", text: `CPF9802 - Invoice ${invoiceNumber} belongs to store ${sale.store_code}.` };
+  }
+
+  const { data: invoiceLines, error: lineError } = await supabaseAdmin
+    .from("erp_sale_items")
+    .select("product_code, description, qty, unit_price, line_total, cost")
+    .eq("invoice_number", invoiceNumber);
+  if (lineError) return { tone: "error", text: `CPF9898 - ${lineError.message}` };
+  const lines = invoiceLines ?? [];
+  if (!lines.length) return { tone: "error", text: `CPF0001 - Invoice ${invoiceNumber} has no lines to return.` };
+
+  const wanted = (fields.product_code ?? "").trim().toUpperCase();
+  const productCode = wanted || String(lines[0].product_code ?? "").toUpperCase();
+  const line = lines.find((row) => String(row.product_code ?? "").toUpperCase() === productCode);
+  if (!line) return { tone: "error", text: `CPF4101 - ${productCode} is not on invoice ${invoiceNumber}.` };
+
+  const soldQty = Math.max(0, Math.round(Number(line.qty ?? 0)));
+  const qty = Math.max(1, Math.round(num(fields.qty, 1)));
+  if (qty > soldQty) {
+    return { tone: "error", text: `CPF4101 - Only ${soldQty} of ${productCode} were sold on invoice ${invoiceNumber}.` };
+  }
+
+  const { data: priorRows, error: priorError } = await supabaseAdmin
+    .from("erp_returns")
+    .select("qty")
+    .eq("invoice_number", invoiceNumber)
+    .eq("product_code", productCode)
+    .eq("status", "POSTED");
+  if (priorError) {
+    return { tone: "error", text: priorError.code === "42P01" ? RETURN_TABLE_MISSING : `CPF9898 - ${priorError.message}` };
+  }
+  const alreadyReturned = (priorRows ?? []).reduce((sum, row) => sum + Number(row.qty ?? 0), 0);
+  const left = soldQty - alreadyReturned;
+  if (left <= 0) {
+    return { tone: "error", text: `CPF4101 - All ${soldQty} of ${productCode} from invoice ${invoiceNumber} are already returned.` };
+  }
+  if (qty > left) {
+    return { tone: "error", text: `CPF4101 - Only ${left} of ${productCode} can still be returned from invoice ${invoiceNumber}.` };
+  }
+
+  const method = (fields.refund_method ?? "ORIGINAL TENDER").toUpperCase().replace(/[_]+/g, " ").replace(/\s+/g, " ").trim();
+  const originalTender = String(sale.tender ?? "CARD").toUpperCase();
+  const refundTender = method === "STORE CREDIT" ? "STORE CREDIT" : originalTender;
+  const reason = RETURN_REASONS.includes((fields.reason ?? "").toUpperCase() as (typeof RETURN_REASONS)[number])
+    ? (fields.reason ?? "").toUpperCase()
+    : "OTHER";
+  // A defective part must not go back on the shelf as sellable stock.
+  const restocked = reason !== "DEFECTIVE";
+
+  const unitPrice = Number(line.unit_price ?? 0);
+  const lineTotal = Number((unitPrice * qty).toFixed(2));
+  const invoiceSubtotal = Number(sale.subtotal ?? 0);
+  const invoiceTax = Number(sale.tax ?? 0);
+  const taxRatio = invoiceSubtotal > 0 ? invoiceTax / invoiceSubtotal : 0;
+  const taxRefund = Number((lineTotal * taxRatio).toFixed(2));
+  const refundTotal = Number((lineTotal + taxRefund).toFixed(2));
+
+  // Card money can only go back through the charge that captured it. When the
+  // invoice names a Stripe payment, the refund is sent now; when it does not,
+  // the return is still recorded and the card refund is done by hand in the
+  // Stripe dashboard.
+  const cardRefund = refundTender === "CARD" && method !== "STORE CREDIT";
+  const paymentIntentId = String(sale.stripe_payment_intent_id ?? "");
+  let stripeRefundId: string | null = null;
+  let stripeNote = "";
+  if (cardRefund) {
+    if (!stripe) {
+      stripeNote = " Stripe is not configured, so the card refund was not sent.";
+    } else if (!paymentIntentId.startsWith("pi_")) {
+      stripeNote = " This invoice has no linked card charge, so refund the card in Stripe.";
+    } else {
+      const refunds = await stripe.refunds.list({ payment_intent: paymentIntentId, limit: 100 });
+      const alreadyRefunded =
+        refunds.data
+          .filter((row) => row.status === "succeeded" || row.status === "pending")
+          .reduce((sum, row) => sum + row.amount, 0) / 100;
+      const captured = Number(sale.total ?? 0);
+      const available = Number((captured - alreadyRefunded).toFixed(2));
+      if (refundTotal > available + 0.001) {
+        return {
+          tone: "error",
+          text: `CPF4101 - Only $${available.toFixed(2)} is still refundable to the card on invoice ${invoiceNumber}. Use STORE CREDIT for the rest.`,
+        };
+      }
+      try {
+        const refund = await stripe.refunds.create({
+          payment_intent: paymentIntentId,
+          amount: Math.round(refundTotal * 100),
+          metadata: { invoice_number: invoiceNumber, screen: "1.3", reason },
+        });
+        stripeRefundId = refund.id;
+        stripeNote = ` Card refund ${refund.id} sent to Stripe.`;
+      } catch (error) {
+        return {
+          tone: "error",
+          text: `CPF9898 - Stripe refused the card refund: ${(error as Error).message}`,
+        };
+      }
+    }
+  }
+
+  const returnNumber = stamp("RT");
+  let creditCode: string | null = null;
+  if (refundTender === "STORE CREDIT") {
+    creditCode = `CREDIT-${returnNumber.slice(-6)}`;
+    const endsAt = new Date(Date.now() + 365 * 86400000).toISOString();
+    const { error: creditError } = await supabaseAdmin.from("promo_codes").insert({
+      code: creditCode,
+      kind: "fixed",
+      value: refundTotal,
+      min_subtotal: 0,
+      ends_at: endsAt,
+      max_redemptions: 1,
+      per_customer_limit: 1,
+      active: true,
+      source: "store_credit",
+      note: `Return ${returnNumber} on invoice ${invoiceNumber}`.slice(0, 200),
+    });
+    if (creditError) {
+      return { tone: "error", text: `CPF9898 - Store credit could not be issued: ${creditError.message}` };
+    }
+  }
+
+  const { error: insertError } = await supabaseAdmin.from("erp_returns").insert({
+    return_number: returnNumber,
+    store_code: session.store,
+    status: "POSTED",
+    invoice_number: invoiceNumber,
+    customer_name: sale.customer_name ?? null,
+    product_code: productCode,
+    description: line.description ?? productCode,
+    qty,
+    unit_price: unitPrice,
+    line_total: lineTotal,
+    tax_refund: taxRefund,
+    refund_total: refundTotal,
+    refund_method: method === "STORE CREDIT" ? "STORE CREDIT" : "ORIGINAL TENDER",
+    refund_tender: refundTender,
+    reason,
+    restocked,
+    credit_code: creditCode,
+    stripe_refund_id: stripeRefundId,
+    stripe_payment_intent_id: paymentIntentId.startsWith("pi_") ? paymentIntentId : null,
+    user_id: session.sub,
+    employee_number: session.emp,
+    approved_by: session.emp,
+    note: fields.note ?? null,
+  });
+  if (insertError) {
+    return {
+      tone: "error",
+      text: insertError.code === "42P01" ? RETURN_TABLE_MISSING : `CPF9898 - ${insertError.message}`,
+    };
+  }
+
+  if (restocked) await adjustStock(productCode, session.store, { on_hand: qty });
+
+  await logErpAudit({
+    session,
+    action: "RETURN_POST",
+    screen: "1.3",
+    detail: `${returnNumber} ${invoiceNumber} ${productCode} x${qty} $${refundTotal} ${refundTender}${creditCode ? ` ${creditCode}` : ""}`,
+  });
+
+  return {
+    tone: "success",
+    text: `Return ${returnNumber} posted on invoice ${invoiceNumber}: ${qty} x ${productCode}, $${refundTotal.toFixed(2)} back by ${refundTender}${creditCode ? ` (code ${creditCode})` : ""}. ${restocked ? "Part is back on hand." : "Defective part left out of sellable stock."}${stripeNote}`,
+  };
+}
+
 const ACTIONS: Record<string, { screen: string; run: (ctx: ActionContext) => Promise<ErpActionResult> }> = {
   "sale.create": { screen: "1.1", run: saleCreate },
+  "return.process": { screen: "1.3", run: returnProcess },
   "hold.ticket": { screen: "1.2", run: holdTicket },
   "special-order.create": { screen: "1.4", run: specialOrderCreate },
   "po.create": { screen: "12.1", run: poCreate },
