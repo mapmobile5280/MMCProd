@@ -7,7 +7,10 @@ import {
   VOICE_BUCKET,
   MAX_VOICE_BYTES,
   MAX_VOICE_SECONDS,
+  MIN_VOICE_BYTES,
   audioExtension,
+  audioTypeOf,
+  isAllowedAudioType,
   isSafeVoicePath,
   voiceBody,
 } from "@/lib/voice-notes";
@@ -48,7 +51,7 @@ async function viewerFor(request: NextRequest): Promise<Viewer | null> {
   if ("session" in staff) {
     const { data: profile } = await supabaseAdmin
       .from("profiles")
-      .select("full_name, role")
+      .select("full_name")
       .eq("id", staff.session.userId)
       .maybeSingle();
     return {
@@ -109,10 +112,17 @@ async function loadThread(bookingId: string): Promise<Thread | null> {
   return { booking: booking as Thread["booking"], archived };
 }
 
-/** 404, 403 or the pair of things every handler needs. */
+/**
+ * 404, 403 or the pair of things every handler needs.
+ *
+ * Talking is for the customer and the crew member on this job only. Reading a
+ * stored clip is also open to staff, so the office can follow a case in the job
+ * console just as it follows the text chat.
+ */
 async function authorize(
   request: NextRequest,
-  bookingId: string
+  bookingId: string,
+  readOnly = false
 ): Promise<{ viewer: Viewer; thread: Thread } | NextResponse> {
   const viewer = await viewerFor(request);
   if (!viewer) {
@@ -126,15 +136,11 @@ async function authorize(
     if (thread.booking.user_id !== viewer.id) {
       return NextResponse.json({ error: "This job is not yours" }, { status: 403 });
     }
-  } else if (thread.booking.assigned_tech_id !== viewer.id) {
-    const { data: staffProfile } = await supabaseAdmin
-      .from("profiles")
-      .select("role")
-      .eq("id", viewer.id)
-      .maybeSingle();
-    if (!["admin", "manager"].includes(String(staffProfile?.role || ""))) {
-      return NextResponse.json({ error: "This job is not yours" }, { status: 403 });
-    }
+  } else if (!readOnly && thread.booking.assigned_tech_id !== viewer.id) {
+    return NextResponse.json(
+      { error: "Only the technician on this job can use the radio." },
+      { status: 403 }
+    );
   }
 
   return { viewer, thread };
@@ -161,6 +167,16 @@ export async function POST(
   if (allowed instanceof NextResponse) return allowed;
   const { viewer, thread } = allowed;
 
+  // The radio is open only while a crew member is driving to the job. Before a
+  // technician is assigned there is nobody to talk to, and after arrival the
+  // job chat takes over.
+  if (!thread.booking.assigned_tech_id) {
+    return NextResponse.json(
+      { error: "No technician is on the way yet. The radio opens when one is." },
+      { status: 409 }
+    );
+  }
+
   if (thread.archived) {
     return NextResponse.json(
       { error: "The technician has arrived. The radio is now closed.", archived: true },
@@ -168,14 +184,29 @@ export async function POST(
     );
   }
 
-  const contentType = (request.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
-  if (!contentType.startsWith("audio/")) {
-    return NextResponse.json({ error: "Only audio clips can be sent." }, { status: 415 });
+  const contentType = audioTypeOf(request.headers.get("content-type"));
+  if (!isAllowedAudioType(contentType)) {
+    return NextResponse.json(
+      { error: "Only recorded sound clips can be sent." },
+      { status: 415 }
+    );
+  }
+
+  // Refuse an oversized body before it is pulled into memory.
+  const declaredLength = Number(request.headers.get("content-length"));
+  if (Number.isFinite(declaredLength) && declaredLength > MAX_VOICE_BYTES) {
+    return NextResponse.json(
+      { error: "That clip is too long. Keep it under a minute." },
+      { status: 413 }
+    );
   }
 
   const buffer = await request.arrayBuffer();
-  if (buffer.byteLength === 0) {
-    return NextResponse.json({ error: "The clip was empty. Hold the button and speak." }, { status: 400 });
+  if (buffer.byteLength < MIN_VOICE_BYTES) {
+    return NextResponse.json(
+      { error: "That clip is too short. Hold the button while you talk." },
+      { status: 400 }
+    );
   }
   if (buffer.byteLength > MAX_VOICE_BYTES) {
     return NextResponse.json(
@@ -219,11 +250,18 @@ export async function POST(
 
   if (error) {
     console.error("Voice message write failed:", error.message);
+    // The clip has no chat row to reach it now, so drop it again.
+    const { error: removeError } = await supabaseAdmin.storage
+      .from(VOICE_BUCKET)
+      .remove([path]);
+    if (removeError) {
+      console.warn("Voice clip cleanup failed:", removeError.message);
+    }
     return NextResponse.json({ error: "Could not send the clip. Try again." }, { status: 500 });
   }
 
   return NextResponse.json(
-    { message: inserted, archived: false },
+    { message: inserted },
     { headers: { "Cache-Control": "no-store" } }
   );
 }
@@ -233,7 +271,7 @@ export async function GET(
   context: { params: Promise<{ bookingId: string }> }
 ) {
   const { bookingId } = await context.params;
-  const allowed = await authorize(request, bookingId);
+  const allowed = await authorize(request, bookingId, true);
   if (allowed instanceof NextResponse) return allowed;
 
   const path = new URL(request.url).searchParams.get("path") || "";

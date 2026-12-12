@@ -42,6 +42,8 @@ import {
 } from "@/lib/tech-tracking";
 
 const MAPBOX_TOKEN = process.env.NEXT_PUBLIC_MAPBOX_ACCESS_TOKEN || "";
+/** The server refuses the walkie-talkie once a job is in these states. */
+const CLOSED_STATUSES = ["completed", "cancelled"];
 
 /**
  * Inside this many miles of the address the map follows the car closely. The
@@ -564,8 +566,12 @@ export function TrackingScreen({
               </a>
             )}
             {/* Hold to talk: the crew hears the gate code instead of reading it
-                on the road. The public token view has no session to send with. */}
-            {!standalone && <WalkieTalkie bookingId={data.bookingId} />}
+                on the road. Only while a crew member is driving to this job —
+                before that there is nobody to talk to, and on site the chat
+                takes over. The public token view has no session to send with. */}
+            {!standalone && data.tech && !arrived && !CLOSED_STATUSES.includes(String(data.status)) && (
+              <WalkieTalkie bookingId={data.bookingId} />
+            )}
             <button
               type="button"
               onClick={() => setDetailsOpen((open) => !open)}

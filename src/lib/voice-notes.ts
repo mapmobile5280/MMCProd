@@ -12,6 +12,36 @@ export const VOICE_PREFIX = "voice:";
 export const MAX_VOICE_BYTES = 5 * 1024 * 1024;
 /** Long enough for "gate code is 4412", short enough to stay a walkie-talkie. */
 export const MAX_VOICE_SECONDS = 30;
+/** Below this a clip holds no speech, only a codec header. */
+export const MIN_VOICE_BYTES = 800;
+
+/**
+ * The browsers we record in send one of these. Anything else is refused, so a
+ * caller cannot store a document under an audio name.
+ */
+export const ALLOWED_AUDIO_TYPES = [
+  "audio/webm",
+  "audio/ogg",
+  "audio/mp4",
+  "audio/aac",
+  "audio/mpeg",
+  "audio/wav",
+  "audio/x-wav",
+  "audio/m4a",
+  "audio/x-m4a",
+];
+
+/** The type only, without the `;codecs=` part, lower-cased. */
+export function audioTypeOf(raw: string | null | undefined) {
+  return String(raw || "")
+    .split(";")[0]
+    .trim()
+    .toLowerCase();
+}
+
+export function isAllowedAudioType(raw: string | null | undefined) {
+  return ALLOWED_AUDIO_TYPES.includes(audioTypeOf(raw));
+}
 
 export type VoiceNote = { path: string; seconds: number };
 
@@ -28,13 +58,21 @@ export function parseVoiceBody(body: string): VoiceNote | null {
   return { path, seconds: Number.isFinite(seconds) && seconds > 0 ? seconds : 0 };
 }
 
-/** The file extension the browser recorded, for the storage object's name. */
+/** The file extension for the storage object's name, one per allowed type. */
+const AUDIO_EXTENSIONS: Record<string, string> = {
+  "audio/webm": "webm",
+  "audio/ogg": "ogg",
+  "audio/mp4": "m4a",
+  "audio/aac": "m4a",
+  "audio/mpeg": "mp3",
+  "audio/wav": "wav",
+  "audio/x-wav": "wav",
+  "audio/m4a": "m4a",
+  "audio/x-m4a": "m4a",
+};
+
 export function audioExtension(mimeType: string | null | undefined) {
-  const type = String(mimeType || "").toLowerCase();
-  if (type.includes("mp4") || type.includes("aac")) return "m4a";
-  if (type.includes("ogg")) return "ogg";
-  if (type.includes("wav")) return "wav";
-  return "webm";
+  return AUDIO_EXTENSIONS[audioTypeOf(mimeType)] ?? "webm";
 }
 
 /** A path is `<bookingId>/<file>` and must never climb out of its folder. */
