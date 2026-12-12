@@ -82,6 +82,7 @@ interface ScreenDef {
     | "clocked-in"
     | "bay-board"
     | "work-orders"
+    | "held-tickets"
     | "open-pos";
   lines?: string[];
 }
@@ -123,9 +124,32 @@ export const SCREEN_DEFS: Record<string, ScreenDef> = {
       { name: "customer_phone", label: "Phone", value: "", editable: true, maxLength: 20 },
       { name: "vehicle_ymm", label: "Vehicle Y/M/M", value: "", editable: true, maxLength: 40 },
       { name: "tender", label: "Tender", value: "CARD", editable: true, options: ["CARD", "CASH", "FINANCING", "GIFT CARD"] },
+      {
+        name: "post_mode",
+        label: "Entry Mode",
+        value: "POST INVOICE",
+        editable: true,
+        options: ["POST INVOICE", "HOLD TICKET"],
+        hint: "A held ticket is recalled from 1.2",
+      },
     ],
     action: "sale.create",
     submitLabel: "Post invoice",
+  },
+  "1.2": {
+    custom: "held-tickets",
+    form: [
+      { name: "hold_number", label: "Ticket / Hold #", value: "", editable: true, maxLength: 20, hint: "Click a held ticket above" },
+      { name: "action", label: "Action", value: "RECALL", editable: true, options: ["RECALL", "ADD LINE", "CONVERT", "RELEASE", "VOID"] },
+      { name: "product_code", label: "Product Code", value: "", editable: true, maxLength: 16, hint: "ADD LINE only" },
+      { name: "qty", label: "Quantity", value: "1", editable: true, numeric: true, maxLength: 4 },
+      { name: "unit_price", label: "Unit Price", value: "", editable: true, numeric: true, maxLength: 10, hint: "Blank = retail" },
+      { name: "tender", label: "Tender", value: "CARD", editable: true, options: ["CARD", "CASH", "FINANCING", "GIFT CARD"] },
+      { name: "note", label: "Ticket Note", value: "", editable: true, maxLength: 80 },
+      { name: "booking_ref", label: "Online Booking (ID)", value: "", editable: true, maxLength: 40, hint: "Click a booking row to pull it in" },
+    ],
+    action: "hold.ticket",
+    submitLabel: "Process ticket",
   },
   "1.4": {
     table: "erp_special_orders",
@@ -1030,6 +1054,110 @@ async function openPos(session: ErpSessionLike, view: ErpView): Promise<ErpView>
   };
 }
 
+function ageLabel(from: string | null | undefined): string {
+  if (!from) return "";
+  const minutes = Math.max(0, Math.round((Date.now() - new Date(from).getTime()) / 60000));
+  if (minutes < 60) return `${minutes}m`;
+  if (minutes < 1440) return `${Math.floor(minutes / 60)}h`;
+  return `${Math.floor(minutes / 1440)}d`;
+}
+
+/**
+ * 1.2 Recall / Hold Open Ticket.
+ *
+ * One queue, two real sources: counter tickets parked from 1.1, and paid-ready
+ * work the customer started online. A booking row is pulled onto the counter
+ * before parts can be added to it.
+ */
+async function heldTickets(session: ErpSessionLike, view: ErpView): Promise<ErpView> {
+  const columns = [
+    col("ref", "Ticket", 14),
+    col("kind", "Type", 8),
+    col("customer", "Customer", 22),
+    col("vehicle", "Vehicle", 20),
+    col("total", "Total", 9, "right"),
+    col("age", "Age", 5, "right"),
+    col("holder", "Recalled By", 12),
+    col("status", "Status", 12),
+  ];
+
+  const [holdsResult, bookingsResult] = await Promise.all([
+    supabaseAdmin
+      .from("erp_held_tickets")
+      .select("hold_number, customer_name, customer_phone, vehicle_ymm, total, status, recalled_by, recalled_at, booking_id, created_at")
+      .eq("store_code", session.store)
+      .in("status", ["HELD", "RECALLED"])
+      .order("created_at", { ascending: false })
+      .limit(30),
+    supabaseAdmin
+      .from("bookings")
+      .select("id, customer_legal_name, customer_number, vehicle_year, vehicle_make, vehicle_model, status, payment_status, total_amount, created_at")
+      .not("status", "in", "(cancelled,canceled,completed,complete,refunded)")
+      .order("created_at", { ascending: false })
+      .limit(15),
+  ]);
+
+  const error = holdsResult.error ?? bookingsResult.error;
+  if (error) {
+    const missingHoldTable = error.code === "42P01";
+    return {
+      ...view,
+      columns,
+      rows: [],
+      message: {
+        text: missingHoldTable
+          ? "CPF4131 - File ERP_HELD_TICKETS not found. Apply migrations/2026-12-12_erp_held_tickets.sql."
+          : errorText(error),
+        tone: "error",
+      },
+    };
+  }
+
+  const holds = holdsResult.data ?? [];
+  const pulledBookings = new Set(holds.map((row) => String(row.booking_id ?? "")).filter(Boolean));
+
+  const rows: Record<string, string | number | null>[] = holds.map((row) => ({
+    ref: String(row.hold_number ?? ""),
+    kind: "TICKET",
+    customer: String(row.customer_name ?? "WALK-IN"),
+    vehicle: String(row.vehicle_ymm ?? ""),
+    total: Number(Number(row.total ?? 0).toFixed(2)),
+    age: ageLabel(row.recalled_at ?? row.created_at),
+    holder: row.status === "RECALLED" ? String(row.recalled_by ?? "—") : "—",
+    status: String(row.status ?? "HELD"),
+    hold_number: String(row.hold_number ?? ""),
+  }));
+
+  const bookingRows: Record<string, string | number | null>[] = (bookingsResult.data ?? [])
+    .filter((row) => !pulledBookings.has(String(row.id)))
+    .map((row) => ({
+      ref: `BKG-${String(row.id).replace(/-/g, "").slice(0, 8).toUpperCase()}`,
+      kind: "BOOKING",
+      customer: String(row.customer_legal_name ?? "Customer"),
+      vehicle: [row.vehicle_year, row.vehicle_make, row.vehicle_model].filter(Boolean).join(" "),
+      total: Number(Number(row.total_amount ?? 0).toFixed(2)),
+      age: ageLabel(row.created_at),
+      holder: "—",
+      status: `SITE ${String(row.status ?? "").toUpperCase()}`.trim(),
+      booking_id: String(row.id),
+    }));
+
+  const all = [...rows, ...bookingRows];
+  const recalled = rows.filter((row) => row.status === "RECALLED").length;
+
+  return {
+    ...view,
+    columns,
+    rows: all,
+    message: all.length
+      ? {
+          text: `${rows.length} held ticket(s), ${recalled} recalled at the counter, ${bookingRows.length} online booking(s) not yet pulled in. RECALL locks a ticket to you; CONVERT posts the invoice and releases the reserved parts.`,
+          tone: "info",
+        }
+      : { text: "No held tickets and no open online bookings for this store.", tone: "info" },
+  };
+}
+
 export interface BuildScreenOptions {
   id: string;
   mode?: ErpMode;
@@ -1121,6 +1249,9 @@ export async function buildScreen(options: BuildScreenOptions): Promise<{ view: 
       break;
     case "open-pos":
       view = await openPos(options.session, base);
+      break;
+    case "held-tickets":
+      view = await heldTickets(options.session, base);
       break;
     default:
       view = await genericTable(def, options.session, options.q ?? "", base);

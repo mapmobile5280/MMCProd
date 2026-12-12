@@ -573,15 +573,32 @@ export default function ErpWorkspace({ mode, identity, modules, view, items, bre
                     <tr
                       key={index}
                       onClick={() => {
+                        // A row fills the field it belongs to: a held ticket
+                        // number, an online booking id, or a product code.
+                        const hold = row.hold_number ? String(row.hold_number) : "";
+                        const booking = row.booking_id ? String(row.booking_id) : "";
                         const code = row.product_code ? String(row.product_code) : "";
-                        if (code && view.fields?.some((field) => field.name === "product_code")) {
+                        const has = (name: string) => view.fields?.some((field) => field.name === name);
+                        if (hold && has("hold_number")) {
+                          setFields((previous) => ({ ...previous, hold_number: hold }));
+                          toast.message(`Selected ticket ${hold}`);
+                          return;
+                        }
+                        if (booking && has("booking_ref")) {
+                          setFields((previous) => ({ ...previous, hold_number: "", booking_ref: booking }));
+                          toast.message(`Selected booking ${String(row.ref ?? booking)}`);
+                          return;
+                        }
+                        if (code && has("product_code")) {
                           setFields((previous) => ({ ...previous, product_code: code }));
                           toast.message(`Selected ${code}`);
                         }
                       }}
                       className={cn(
                         "transition-colors hover:bg-white/[0.03]",
-                        view.fields?.some((field) => field.name === "product_code") ? "cursor-pointer" : ""
+                        view.fields?.some((field) => ["hold_number", "booking_ref", "product_code"].includes(field.name))
+                          ? "cursor-pointer"
+                          : ""
                       )}
                     >
                       {view.columns!.map((column) => (

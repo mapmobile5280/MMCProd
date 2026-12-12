@@ -169,6 +169,51 @@ async function saleCreate({ session, fields }: ActionContext): Promise<ErpAction
   const invoiceNumber = stamp("S");
   const tender = (fields.tender ?? "CARD").toUpperCase();
 
+  // Counter entry can park the sale instead of taking money now. The parked
+  // ticket keeps the same money and reserves the part, so the item cannot be
+  // sold off the shelf while the customer thinks it over.
+  if ((fields.post_mode ?? "POST INVOICE").toUpperCase().startsWith("HOLD")) {
+    const holdNumber = stamp("HT");
+    const { error: holdError } = await supabaseAdmin.from("erp_held_tickets").insert({
+      hold_number: holdNumber,
+      store_code: session.store,
+      status: "HELD",
+      user_id: session.sub,
+      employee_number: session.emp,
+      customer_name: (fields.customer_name ?? "WALK-IN").trim() || "WALK-IN",
+      customer_phone: fields.customer_phone ?? null,
+      vehicle_ymm: fields.vehicle_ymm ?? null,
+      items: [
+        {
+          product_code: productCode,
+          description: item.description ?? productCode,
+          qty,
+          unit_price: unitPrice,
+          line_total: lineTotal,
+          cost: Number(item.cost ?? 0),
+          tax_rate: await taxRateFor(productCode),
+          tax,
+        },
+      ],
+      subtotal: lineTotal,
+      tax,
+      total,
+      note: null,
+    });
+    if (holdError) {
+      const text = holdError.code === "42P01"
+        ? "CPF4131 - File ERP_HELD_TICKETS not found. Apply migrations/2026-12-12_erp_held_tickets.sql."
+        : `CPF9898 - ${holdError.message}`;
+      return { tone: "error", text };
+    }
+    await adjustStock(productCode, session.store, { committed: qty });
+    await logErpAudit({ session, action: "HOLD_CREATE", screen: "1.1", detail: `${holdNumber} ${productCode} x${qty} $${total}` });
+    return {
+      tone: "success",
+      text: `Ticket ${holdNumber} held: ${qty} x ${productCode} for ${fields.customer_name || "WALK-IN"}, $${total.toFixed(2)}. Recall it from 1.2 to finish the sale.`,
+    };
+  }
+
   const { data: sale, error } = await supabaseAdmin
     .from("erp_sales")
     .insert({
@@ -533,8 +578,292 @@ async function rollupRecalc({ session }: ActionContext): Promise<ErpActionResult
   };
 }
 
+interface HoldLine {
+  product_code: string;
+  description: string;
+  qty: number;
+  unit_price: number;
+  line_total: number;
+  cost: number;
+  tax_rate: number;
+  tax: number;
+}
+
+interface HeldTicket {
+  id: string;
+  hold_number: string;
+  store_code: string;
+  status: string;
+  customer_name: string | null;
+  customer_phone: string | null;
+  vehicle_ymm: string | null;
+  booking_id: string | null;
+  items: HoldLine[];
+  subtotal: number;
+  tax: number;
+  total: number;
+  note: string | null;
+  recalled_by: string | null;
+  invoice_number: string | null;
+}
+
+function holdTotals(items: HoldLine[]) {
+  const subtotal = Number(items.reduce((sum, line) => sum + line.line_total, 0).toFixed(2));
+  const tax = Number(items.reduce((sum, line) => sum + line.tax, 0).toFixed(2));
+  return { subtotal, tax, total: Number((subtotal + tax).toFixed(2)) };
+}
+
+async function findHold(holdNumber: string): Promise<HeldTicket | null> {
+  const { data } = await supabaseAdmin
+    .from("erp_held_tickets")
+    .select("*")
+    .eq("hold_number", holdNumber)
+    .maybeSingle();
+  if (!data) return null;
+  const record = data as Record<string, unknown>;
+  return {
+    ...(record as unknown as HeldTicket),
+    items: Array.isArray(record.items) ? (record.items as HoldLine[]) : [],
+    subtotal: Number(record.subtotal ?? 0),
+    tax: Number(record.tax ?? 0),
+    total: Number(record.total ?? 0),
+  };
+}
+
+/**
+ * 1.2 Recall / Hold Open Ticket.
+ *
+ * One held ticket is worked by one operator at a time: RECALL locks it, so two
+ * reps cannot post the same ticket twice. A manager can take over or release
+ * another operator's ticket. Releasing, voiding and converting all settle the
+ * reserved quantity that was taken from stock when the ticket was parked.
+ */
+async function holdTicket({ session, fields }: ActionContext): Promise<ErpActionResult> {
+  const action = (fields.action ?? "RECALL").toUpperCase().replace(/[_-]+/g, " ").replace(/\s+/g, " ").trim();
+  const holdNumber = (fields.hold_number ?? "").trim().toUpperCase();
+  const bookingRef = (fields.booking_ref ?? "").trim();
+  const manager = canOverride(session.role);
+
+  if (action === "PULL BOOKING" || (!holdNumber && bookingRef)) {
+    if (!bookingRef) return { tone: "error", text: "CPF0001 - Enter or click an online booking to pull it in." };
+    const { data: booking } = await supabaseAdmin
+      .from("bookings")
+      .select("id, customer_legal_name, customer_number, vehicle_year, vehicle_make, vehicle_model, status")
+      .eq("id", bookingRef)
+      .maybeSingle();
+    if (!booking) return { tone: "error", text: `CPF4101 - Booking ${bookingRef} not found.` };
+    if (["cancelled", "canceled", "completed", "complete", "refunded"].includes(String(booking.status ?? "").toLowerCase())) {
+      return { tone: "error", text: `CPF4101 - Booking ${bookingRef} is ${booking.status} and cannot be pulled to the counter.` };
+    }
+
+    const { data: existing } = await supabaseAdmin
+      .from("erp_held_tickets")
+      .select("hold_number")
+      .eq("booking_id", booking.id)
+      .in("status", ["HELD", "RECALLED"])
+      .maybeSingle();
+    if (existing) return { tone: "info", text: `Booking ${bookingRef} is already on ticket ${existing.hold_number}.` };
+
+    const holdNumberNew = stamp("HT");
+    const vehicle = [booking.vehicle_year, booking.vehicle_make, booking.vehicle_model].filter(Boolean).join(" ");
+    const { error } = await supabaseAdmin.from("erp_held_tickets").insert({
+      hold_number: holdNumberNew,
+      store_code: session.store,
+      status: "RECALLED",
+      user_id: session.sub,
+      employee_number: session.emp,
+      customer_name: booking.customer_legal_name ?? "Customer",
+      customer_phone: booking.customer_number ?? null,
+      vehicle_ymm: vehicle || null,
+      booking_id: booking.id,
+      booking_ref: bookingRef,
+      items: [],
+      subtotal: 0,
+      tax: 0,
+      total: 0,
+      note: fields.note ?? null,
+      recalled_by: session.emp,
+      recalled_at: new Date().toISOString(),
+    });
+    if (error) {
+      const text = error.code === "42P01"
+        ? "CPF4131 - File ERP_HELD_TICKETS not found. Apply migrations/2026-12-12_erp_held_tickets.sql."
+        : `CPF9898 - ${error.message}`;
+      return { tone: "error", text };
+    }
+    await logErpAudit({ session, action: "HOLD_PULL_BOOKING", screen: "1.2", detail: `${holdNumberNew} booking ${bookingRef}` });
+    return {
+      tone: "success",
+      text: `Booking ${bookingRef} pulled onto ticket ${holdNumberNew} for ${booking.customer_legal_name ?? "the customer"}. Add lines with ADD LINE, then CONVERT to post the invoice.`,
+    };
+  }
+
+  if (!holdNumber) return { tone: "error", text: "CPF0001 - Enter or click a held ticket number." };
+
+  const hold = await findHold(holdNumber);
+  if (!hold) return { tone: "error", text: `CPF4101 - Ticket ${holdNumber} was not found.` };
+  if (hold.store_code !== session.store && !manager) {
+    return { tone: "error", text: `CPF9802 - Ticket ${holdNumber} belongs to store ${hold.store_code}.` };
+  }
+  if (hold.status === "CONVERTED" || hold.status === "VOID") {
+    return { tone: "error", text: `CPF4101 - Ticket ${holdNumber} is ${hold.status}${hold.invoice_number ? ` (invoice ${hold.invoice_number})` : ""}.` };
+  }
+
+  const mine = String(hold.recalled_by ?? "") === session.emp;
+  const stripped = action === "RECALL" || action === "RELEASE" || action === "ADD LINE" || action === "CONVERT" || action === "VOID";
+  if (!stripped) return { tone: "error", text: `CPF0006 - Action ${action} is not valid on screen 1.2.` };
+
+  if (action === "RECALL") {
+    if (hold.status === "RECALLED" && !mine && !manager) {
+      return { tone: "error", text: `CPF9802 - Ticket ${holdNumber} is recalled by employee #${hold.recalled_by}. Ask a manager to release it.` };
+    }
+    const { error } = await supabaseAdmin
+      .from("erp_held_tickets")
+      .update({ status: "RECALLED", recalled_by: session.emp, recalled_at: new Date().toISOString(), updated_at: new Date().toISOString() })
+      .eq("id", hold.id);
+    if (error) return { tone: "error", text: `CPF9898 - ${error.message}` };
+    await logErpAudit({ session, action: "HOLD_RECALL", screen: "1.2", detail: `${holdNumber} ${hold.items.length} line(s) $${hold.total.toFixed(2)}` });
+    return {
+      tone: "success",
+      text: `Ticket ${holdNumber} is on your counter: ${hold.items.length} line(s), $${hold.total.toFixed(2)}${hold.booking_id ? ", linked to an online booking" : ""}. Add lines or CONVERT to post the invoice.`,
+    };
+  }
+
+  if (action === "RELEASE") {
+    if (!mine && !manager) {
+      return { tone: "error", text: `CPF9802 - Ticket ${holdNumber} is recalled by employee #${hold.recalled_by}.` };
+    }
+    const { error } = await supabaseAdmin
+      .from("erp_held_tickets")
+      .update({ status: "HELD", recalled_by: null, recalled_at: null, updated_at: new Date().toISOString() })
+      .eq("id", hold.id);
+    if (error) return { tone: "error", text: `CPF9898 - ${error.message}` };
+    await logErpAudit({ session, action: "HOLD_RELEASE", screen: "1.2", detail: holdNumber });
+    return { tone: "success", text: `Ticket ${holdNumber} is back in the hold queue.` };
+  }
+
+  if (action === "ADD LINE") {
+    if (hold.status !== "RECALLED" || (!mine && !manager)) {
+      return { tone: "error", text: `CPF9802 - Recall ticket ${holdNumber} first; a recalled ticket can only be changed by the operator who holds it.` };
+    }
+    const productCode = (fields.product_code ?? "").trim().toUpperCase();
+    if (!productCode) return { tone: "error", text: "CPF0001 - Product code is required for ADD LINE." };
+    const item = await findInventory(productCode);
+    if (!item) return { tone: "error", text: `CPF4101 - Item ${productCode} not found in the item master.` };
+
+    const qty = Math.max(1, Math.round(num(fields.qty, 1)));
+    const unitPrice = num(fields.unit_price, Number(item.retail_price ?? 0));
+    const lineTotal = Number((unitPrice * qty).toFixed(2));
+    const rate = await taxRateFor(productCode);
+    const lineTax = Number(((lineTotal * rate) / 100).toFixed(2));
+    const lines: HoldLine[] = [
+      ...hold.items,
+      {
+        product_code: productCode,
+        description: String(item.description ?? productCode),
+        qty,
+        unit_price: unitPrice,
+        line_total: lineTotal,
+        cost: Number(item.cost ?? 0),
+        tax_rate: rate,
+        tax: lineTax,
+      },
+    ];
+    const totals = holdTotals(lines);
+
+    const { error } = await supabaseAdmin
+      .from("erp_held_tickets")
+      .update({ items: lines, ...totals, updated_at: new Date().toISOString() })
+      .eq("id", hold.id);
+    if (error) return { tone: "error", text: `CPF9898 - ${error.message}` };
+
+    await adjustStock(productCode, session.store, { committed: qty });
+    await logErpAudit({ session, action: "HOLD_ADD_LINE", screen: "1.2", detail: `${holdNumber} ${productCode} x${qty} $${lineTotal}` });
+    return {
+      tone: "success",
+      text: `Line added to ${holdNumber}: ${qty} x ${productCode} = $${lineTotal.toFixed(2)}. Ticket total is now $${totals.total.toFixed(2)} on ${lines.length} line(s).`,
+    };
+  }
+
+  if (action === "VOID") {
+    if (!mine && !manager) {
+      return { tone: "error", text: `CPF9802 - Ticket ${holdNumber} is recalled by employee #${hold.recalled_by}; only a manager can void it.` };
+    }
+    for (const line of hold.items) {
+      await adjustStock(line.product_code, hold.store_code, { committed: -line.qty });
+    }
+    const { error } = await supabaseAdmin
+      .from("erp_held_tickets")
+      .update({ status: "VOID", recalled_by: null, recalled_at: null, updated_at: new Date().toISOString() })
+      .eq("id", hold.id);
+    if (error) return { tone: "error", text: `CPF9898 - ${error.message}` };
+    await logErpAudit({ session, action: "HOLD_VOID", screen: "1.2", detail: `${holdNumber} $${hold.total.toFixed(2)}` });
+    return { tone: "success", text: `Ticket ${holdNumber} voided. ${hold.items.length} reserved line(s) released back to stock.` };
+  }
+
+  // CONVERT: post the held ticket as a real invoice.
+  if (hold.status !== "RECALLED" || (!mine && !manager)) {
+    return { tone: "error", text: `CPF9802 - Recall ticket ${holdNumber} first; it can only be posted by the operator who holds it.` };
+  }
+  if (!hold.items.length) {
+    return { tone: "error", text: `CPF0001 - Ticket ${holdNumber} has no lines. Use ADD LINE before CONVERT.` };
+  }
+
+  const invoiceNumber = stamp("S");
+  const tender = (fields.tender ?? "CARD").toUpperCase();
+  const grossProfit = Number(hold.items.reduce((sum, line) => sum + (line.unit_price - line.cost) * line.qty, 0).toFixed(2));
+
+  const { data: sale, error: saleError } = await supabaseAdmin
+    .from("erp_sales")
+    .insert({
+      invoice_number: invoiceNumber,
+      store_code: session.store,
+      user_id: session.sub,
+      employee_number: session.emp,
+      customer_name: hold.customer_name ?? "WALK-IN",
+      customer_phone: hold.customer_phone ?? null,
+      vehicle_ymm: hold.vehicle_ymm ?? null,
+      subtotal: hold.subtotal,
+      tax: hold.tax,
+      total: hold.total,
+      gross_profit: grossProfit,
+      tender,
+      status: "POSTED",
+    })
+    .select("id")
+    .single();
+  if (saleError) return { tone: "error", text: `CPF9898 - ${saleError.message}` };
+
+  for (const line of hold.items) {
+    await supabaseAdmin.from("erp_sale_items").insert({
+      sale_id: sale.id,
+      invoice_number: invoiceNumber,
+      product_code: line.product_code,
+      description: line.description,
+      qty: line.qty,
+      unit_price: line.unit_price,
+      line_total: line.line_total,
+      cost: line.cost,
+    });
+    await adjustStock(line.product_code, session.store, { on_hand: -line.qty, committed: -line.qty });
+  }
+
+  const { error: holdError } = await supabaseAdmin
+    .from("erp_held_tickets")
+    .update({ status: "CONVERTED", invoice_number: invoiceNumber, updated_at: new Date().toISOString() })
+    .eq("id", hold.id);
+  if (holdError) return { tone: "error", text: `CPF9898 - Invoice ${invoiceNumber} posted, but ticket ${holdNumber} could not be closed: ${holdError.message}` };
+
+  await logErpAudit({ session, action: "HOLD_CONVERT", screen: "1.2", detail: `${holdNumber} -> ${invoiceNumber} $${hold.total.toFixed(2)}` });
+  return {
+    tone: "success",
+    text: `Ticket ${holdNumber} posted as invoice ${invoiceNumber}: ${hold.items.length} line(s), $${hold.total.toFixed(2)} (${tender}). Reserved parts released and stock reduced.`,
+  };
+}
+
 const ACTIONS: Record<string, { screen: string; run: (ctx: ActionContext) => Promise<ErpActionResult> }> = {
   "sale.create": { screen: "1.1", run: saleCreate },
+  "hold.ticket": { screen: "1.2", run: holdTicket },
   "special-order.create": { screen: "1.4", run: specialOrderCreate },
   "po.create": { screen: "12.1", run: poCreate },
   "receive.po": { screen: "3.4", run: receivePo },
