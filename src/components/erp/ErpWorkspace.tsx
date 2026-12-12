@@ -214,13 +214,14 @@ export default function ErpWorkspace({ mode, identity, modules, view, items, bre
   // vanish with the invoice number inside it.
   const screenKey = useRef(`${pathname}|${view?.id ?? ""}`);
   useEffect(() => {
+    const key = `${pathname}|${view?.id ?? ""}`;
+    // A refresh of the same screen keeps what the operator typed; a move to
+    // another screen starts from that screen's prompts.
+    if (screenKey.current === key) return;
+    screenKey.current = key;
     setFields(Object.fromEntries((view?.fields ?? []).map((field) => [field.name, field.value])));
     setSearch("");
-    const key = `${pathname}|${view?.id ?? ""}`;
-    if (screenKey.current !== key) {
-      screenKey.current = key;
-      setMessage(view?.message ?? null);
-    }
+    setMessage(view?.message ?? null);
   }, [view, pathname]);
 
   // "/" (or Ctrl/Cmd+K) jumps to the command line from anywhere on the page,
