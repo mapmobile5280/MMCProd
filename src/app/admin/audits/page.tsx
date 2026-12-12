@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from "react";
 import { supabase } from "@/lib/supabase";
+import { attachAuditProfiles } from "@/lib/audit-profiles";
 import { formatActivityDay, formatActivityTime } from "@/lib/datetime";
 import { 
   History, 
@@ -37,20 +38,13 @@ export default function AuditsPage() {
     try {
       const { data, error } = await supabase
         .from("audits")
-        .select(`
-          *,
-          performed_by_profile:profiles!audits_performed_by_fkey (
-            full_name,
-            email,
-            role,
-            map_id
-          )
-        `)
+        .select("*")
         .order("created_at", { ascending: false })
         .limit(100);
 
       if (error) throw error;
-      setLogs(data || []);
+      // No foreign key links audits to profiles, so the performer is joined here.
+      setLogs(await attachAuditProfiles(supabase, data || []));
     } catch (error: any) {
       toast.error("Failed to fetch audits: " + error.message);
     } finally {

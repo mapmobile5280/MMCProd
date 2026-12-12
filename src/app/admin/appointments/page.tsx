@@ -89,8 +89,9 @@ export default function AdminAppointmentsPage() {
     async function fetchBookings() {
       setLoading(true);
       try {
-        // Run cleanup of expired bookings
-        await supabase.rpc('run_cleanup');
+        // Release jobs whose crew never opted in. The sweep lives in one route
+        // so the technician hub and this page use the same rules.
+        await staffFetch('/api/admin/staff/release-expired-jobs', { method: 'POST' }).catch(() => null);
 
         // No foreign keys exist for these columns, so embeds fail (PGRST200).
         const { data, error } = await supabase

@@ -4,6 +4,7 @@ import { staffFetch } from "@/lib/staff-fetch";
 
 import { useState, useEffect } from "react";
 import { supabase } from "@/lib/supabase";
+import { attachAuditProfiles } from "@/lib/audit-profiles";
 import { 
   Users, 
   Shield, 
@@ -150,20 +151,13 @@ export default function AdminStaffPage() {
     try {
       const { data, error } = await supabase
         .from("audits")
-        .select(`
-          *,
-          performed_by_profile:profiles!audits_performed_by_fkey (
-            full_name,
-            email,
-            role,
-            map_id
-          )
-        `)
+        .select("*")
         .order("created_at", { ascending: false })
         .limit(50);
 
       if (error) throw error;
-      setLogs(data || []);
+      // No foreign key links audits to profiles, so the performer is joined here.
+      setLogs(await attachAuditProfiles(supabase, data || []));
     } catch (error: any) {
       reportError('F88432', error);
     } finally {
