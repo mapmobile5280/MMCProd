@@ -302,7 +302,14 @@ export default function ErpWorkspace({ mode, identity, modules, view, items, bre
       setMessage({ text: body.text ?? "Posted.", tone: body.tone ?? "info" });
       if (body.tone === "success") {
         toast.success(body.text);
-        setFields(Object.fromEntries((view.fields ?? []).map((field) => [field.name, field.value])));
+        // Recall, add line and convert work on the same ticket, so the ticket
+        // number stays in the form until the ticket is finished.
+        const finished = ["CONVERT", "VOID"].includes((fields.action ?? "").toUpperCase());
+        setFields((previous) => {
+          const reset = Object.fromEntries((view.fields ?? []).map((field) => [field.name, field.value]));
+          if (!finished && reset.hold_number !== undefined) reset.hold_number = previous.hold_number ?? "";
+          return reset;
+        });
         router.refresh();
       } else if (body.tone === "error") {
         toast.error(body.text);
