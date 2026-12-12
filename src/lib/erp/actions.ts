@@ -102,7 +102,7 @@ async function findInventory(productCode: string) {
     | null;
 }
 
-async function adjustStock(
+export async function adjustStock(
   productCode: string,
   store: string,
   delta: { on_hand?: number; committed?: number; on_order?: number }
@@ -576,6 +576,60 @@ async function rollupRecalc({ session }: ActionContext): Promise<ErpActionResult
     tone: "success",
     text: `Rollups rebuilt: ${byProduct.size} product codes, ${byVendor.size} vendors, ${inventory?.length ?? 0} items.`,
   };
+}
+
+/** A held ticket older than this releases its reserved parts. */
+export const HOLD_MAX_AGE_DAYS = 7;
+
+/**
+ * Release the parts of tickets nobody came back for.
+ *
+ * A hold reserves stock. If the customer never returns, that stock must not stay
+ * reserved for ever, so a ticket older than HOLD_MAX_AGE_DAYS is marked EXPIRED
+ * and its reservation is returned. The sweep is safe to run many times: the
+ * status change is conditional, so a ticket is only released once.
+ */
+export async function expireHeldTickets(store?: string): Promise<{ expired: number; released: number }> {
+  const cutoff = new Date(Date.now() - HOLD_MAX_AGE_DAYS * 86400000).toISOString();
+  let query = supabaseAdmin
+    .from("erp_held_tickets")
+    .select("id, hold_number, store_code, items, total, created_at")
+    .in("status", ["HELD", "RECALLED"])
+    .lt("created_at", cutoff)
+    .limit(100);
+  if (store) query = query.eq("store_code", store);
+
+  const { data, error } = await query;
+  if (error) return { expired: 0, released: 0 };
+
+  let expired = 0;
+  let released = 0;
+  for (const row of data ?? []) {
+    const { data: claimed } = await supabaseAdmin
+      .from("erp_held_tickets")
+      .update({ status: "EXPIRED", recalled_by: null, recalled_at: null, updated_at: new Date().toISOString() })
+      .eq("id", row.id)
+      .in("status", ["HELD", "RECALLED"])
+      .select("id");
+    if (!claimed?.length) continue;
+
+    const items = (Array.isArray(row.items) ? row.items : []) as HoldLine[];
+    for (const line of items) {
+      await adjustStock(line.product_code, String(row.store_code), { committed: -Number(line.qty ?? 0) });
+      released += Number(line.qty ?? 0);
+    }
+    await supabaseAdmin.from("erp_audit_logs").insert({
+      user_id: null,
+      employee_number: "SYSTEM",
+      store_code: row.store_code,
+      action: "HOLD_EXPIRED",
+      screen: "1.2",
+      detail: `${row.hold_number} ${HOLD_MAX_AGE_DAYS}d $${Number(row.total ?? 0).toFixed(2)}`,
+    });
+    expired += 1;
+  }
+
+  return { expired, released };
 }
 
 interface HoldLine {

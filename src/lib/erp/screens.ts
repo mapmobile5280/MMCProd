@@ -2,6 +2,7 @@ import { supabaseAdmin } from "@/lib/supabase-admin";
 import { canOpenErpSection, canSeeCost, defaultErpRole, type ErpRole } from "./rbac";
 import { STAFF_ROLES } from "@/lib/roles";
 import { erpNode, sortedChildren, type ErpMenuNode, type ErpNode } from "./menu";
+import { expireHeldTickets, HOLD_MAX_AGE_DAYS } from "./actions";
 
 /**
  * Server-side display-file builder.
@@ -1054,6 +1055,16 @@ async function openPos(session: ErpSessionLike, view: ErpView): Promise<ErpView>
   };
 }
 
+/** Days left before the ticket expires, counted from the day it was held. */
+function expiresLabel(from: string | null | undefined): string {
+  if (!from) return "";
+  const ageDays = (Date.now() - new Date(from).getTime()) / 86400000;
+  const left = HOLD_MAX_AGE_DAYS - ageDays;
+  if (left <= 0) return "due";
+  if (left < 1) return "today";
+  return `${Math.floor(left)}d`;
+}
+
 function ageLabel(from: string | null | undefined): string {
   if (!from) return "";
   const minutes = Math.max(0, Math.round((Date.now() - new Date(from).getTime()) / 60000));
@@ -1070,16 +1081,21 @@ function ageLabel(from: string | null | undefined): string {
  * before parts can be added to it.
  */
 async function heldTickets(session: ErpSessionLike, view: ErpView): Promise<ErpView> {
+  // Clear the tickets nobody came back for before the queue is read, so the
+  // reserved parts are back on the shelf and the list shows only live work.
+  const sweep = await expireHeldTickets(session.store);
+
   const columns = [
     col("ref", "Ticket", 12),
     col("kind", "Type", 6),
-    col("customer", "Customer", 18),
-    col("vehicle", "Vehicle", 16),
+    col("customer", "Customer", 16),
+    col("vehicle", "Vehicle", 14),
     col("total", "Total", 8, "right"),
     col("lines", "Ln", 3, "right"),
     col("age", "Age", 4, "right"),
-    col("holder", "Holder", 10),
-    col("status", "Status", 10),
+    col("expires", "Expires", 7, "right"),
+    col("holder", "Holder", 8),
+    col("status", "Status", 9),
   ];
 
   const [holdsResult, bookingsResult] = await Promise.all([
@@ -1124,7 +1140,8 @@ async function heldTickets(session: ErpSessionLike, view: ErpView): Promise<ErpV
     vehicle: String(row.vehicle_ymm ?? ""),
     total: Number(Number(row.total ?? 0).toFixed(2)),
     lines: Array.isArray(row.items) ? (row.items as unknown[]).length : 0,
-    age: ageLabel(row.recalled_at ?? row.created_at),
+    age: ageLabel(row.created_at),
+    expires: expiresLabel(row.created_at),
     holder: row.status === "RECALLED" ? String(row.recalled_by ?? "—") : "—",
     status: String(row.status ?? "HELD"),
     hold_number: String(row.hold_number ?? ""),
@@ -1140,6 +1157,7 @@ async function heldTickets(session: ErpSessionLike, view: ErpView): Promise<ErpV
       total: Number(Number(row.total_amount ?? 0).toFixed(2)),
       lines: "",
       age: ageLabel(row.created_at),
+      expires: "",
       holder: "—",
       status: `SITE ${String(row.status ?? "").toUpperCase()}`.trim(),
       booking_id: String(row.id),
@@ -1179,10 +1197,15 @@ async function heldTickets(session: ErpSessionLike, view: ErpView): Promise<ErpV
     lines: counterLines.length ? counterLines : view.lines,
     message: all.length
       ? {
-          text: `${rows.length} held ticket(s), ${recalled} recalled at the counter, ${bookingRows.length} online booking(s) not yet pulled in. RECALL locks a ticket to you; CONVERT posts the invoice and releases the reserved parts.`,
+          text: `${rows.length} held ticket(s), ${recalled} recalled at the counter, ${bookingRows.length} online booking(s) not yet pulled in. A ticket expires after ${HOLD_MAX_AGE_DAYS} days and gives its parts back to stock${sweep.expired ? `; ${sweep.expired} ticket(s) expired just now` : ""}.`,
           tone: "info",
         }
-      : { text: "No held tickets and no open online bookings for this store.", tone: "info" },
+      : {
+          text: sweep.expired
+            ? `No held tickets and no open online bookings. ${sweep.expired} old ticket(s) expired and released their parts.`
+            : "No held tickets and no open online bookings for this store.",
+          tone: "info",
+        },
   };
 }
 
