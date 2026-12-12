@@ -1085,7 +1085,7 @@ async function heldTickets(session: ErpSessionLike, view: ErpView): Promise<ErpV
   const [holdsResult, bookingsResult] = await Promise.all([
     supabaseAdmin
       .from("erp_held_tickets")
-      .select("hold_number, customer_name, customer_phone, vehicle_ymm, total, items, status, recalled_by, recalled_at, booking_id, created_at")
+      .select("hold_number, customer_name, customer_phone, vehicle_ymm, subtotal, tax, total, items, status, recalled_by, recalled_at, booking_id, created_at")
       .eq("store_code", session.store)
       .in("status", ["HELD", "RECALLED"])
       .order("created_at", { ascending: false })
@@ -1148,10 +1148,35 @@ async function heldTickets(session: ErpSessionLike, view: ErpView): Promise<ErpV
   const all = [...rows, ...bookingRows];
   const recalled = rows.filter((row) => row.status === "RECALLED").length;
 
+  // The operator who holds a ticket sees what is on it before posting it.
+  const onCounter = holds.find((row) => row.status === "RECALLED" && String(row.recalled_by ?? "") === session.emp);
+  const counterLines: string[] = [];
+  if (onCounter) {
+    const items = (Array.isArray(onCounter.items) ? onCounter.items : []) as {
+      product_code?: string;
+      description?: string;
+      qty?: number;
+      line_total?: number;
+    }[];
+    counterLines.push(
+      `ON YOUR COUNTER : ${onCounter.hold_number}   ${onCounter.customer_name ?? "WALK-IN"}   ${onCounter.vehicle_ymm ?? ""}`
+    );
+    for (const item of items) {
+      counterLines.push(
+        `  ${String(item.qty ?? 0).padStart(3)} x ${String(item.product_code ?? "").padEnd(12)} ${String(item.description ?? "").slice(0, 30).padEnd(32)} $${Number(item.line_total ?? 0).toFixed(2)}`
+      );
+    }
+    counterLines.push(
+      `      SUBTOTAL $${Number(onCounter.subtotal ?? 0).toFixed(2)}   TAX $${Number(onCounter.tax ?? 0).toFixed(2)}   TOTAL $${Number(onCounter.total ?? 0).toFixed(2)}`
+    );
+    if (!items.length) counterLines.push("      No lines yet. Use ADD LINE, then CONVERT.");
+  }
+
   return {
     ...view,
     columns,
     rows: all,
+    lines: counterLines.length ? counterLines : view.lines,
     message: all.length
       ? {
           text: `${rows.length} held ticket(s), ${recalled} recalled at the counter, ${bookingRows.length} online booking(s) not yet pulled in. RECALL locks a ticket to you; CONVERT posts the invoice and releases the reserved parts.`,
