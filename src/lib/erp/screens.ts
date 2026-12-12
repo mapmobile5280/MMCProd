@@ -2,7 +2,7 @@ import { supabaseAdmin } from "@/lib/supabase-admin";
 import { canOpenErpSection, canSeeCost, defaultErpRole, type ErpRole } from "./rbac";
 import { STAFF_ROLES } from "@/lib/roles";
 import { erpNode, sortedChildren, type ErpMenuNode, type ErpNode } from "./menu";
-import { expireHeldTickets, HOLD_MAX_AGE_DAYS } from "./actions";
+import { expireHeldTickets, HOLD_MAX_AGE_DAYS, HOLD_TABLE_MISSING } from "./actions";
 
 /**
  * Server-side display-file builder.
@@ -1121,12 +1121,7 @@ async function heldTickets(session: ErpSessionLike, view: ErpView): Promise<ErpV
       ...view,
       columns,
       rows: [],
-      message: {
-        text: missingHoldTable
-          ? "CPF4131 - File ERP_HELD_TICKETS not found. Apply migrations/2026-12-12_erp_held_tickets.sql."
-          : errorText(error),
-        tone: "error",
-      },
+      message: { text: missingHoldTable ? HOLD_TABLE_MISSING : errorText(error), tone: "error" },
     };
   }
 

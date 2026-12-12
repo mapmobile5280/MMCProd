@@ -595,7 +595,7 @@ export default function ErpWorkspace({ mode, identity, modules, view, items, bre
                         const code = row.product_code ? String(row.product_code) : "";
                         const has = (name: string) => view.fields?.some((field) => field.name === name);
                         if (hold && has("hold_number")) {
-                          setFields((previous) => ({ ...previous, hold_number: hold }));
+                          setFields((previous) => ({ ...previous, hold_number: hold, booking_ref: "" }));
                           toast.message(`Selected ticket ${hold}`);
                           return;
                         }
