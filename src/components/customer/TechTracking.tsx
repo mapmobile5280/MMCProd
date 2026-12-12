@@ -24,6 +24,7 @@ import { LIVE_FIX_POLL_MS, useLiveFix } from "@/lib/use-live-fix";
 import { slideMarker } from "@/lib/map-slide";
 import { routeProgress, snapToRoute } from "@/lib/route-plan";
 import { TechProfileSheet } from "@/components/customer/TechProfileSheet";
+import { WalkieTalkie } from "@/components/WalkieTalkie";
 import { DevGeoJoystick } from "@/components/customer/DevGeoJoystick";
 import {
   ARRIVAL_RADIUS_MILES,
@@ -42,7 +43,11 @@ import {
 
 const MAPBOX_TOKEN = process.env.NEXT_PUBLIC_MAPBOX_ACCESS_TOKEN || "";
 
-/** Inside this many miles of the address the map follows the car closely. */
+/**
+ * Inside this many miles of the address the map follows the car closely. The
+ * reference is a street-level view with the car big in the middle, so the map
+ * stays zoomed in for the last half mile instead of fitting the whole trip.
+ */
 const CLOSE_TO_DESTINATION_MILES = 0.5;
 /** Never so far out that street names stop being readable; crop the trip instead. */
 const TRIP_MIN_ZOOM = 13.5;
@@ -477,8 +482,8 @@ export function TrackingScreen({
 
       {/* Status bubble */}
       <div
-        className={`absolute left-3 flex items-center gap-2.5 rounded-2xl border border-white/10 bg-black/75 px-3 py-2 backdrop-blur-md ${
-          detailsOpen ? "bottom-[calc(56dvh+1rem)]" : "bottom-[7.5rem]"
+        className={`absolute left-3 z-20 flex max-w-[calc(100%-6rem)] items-center gap-2.5 rounded-2xl border border-white/10 bg-black/75 px-3 py-2 backdrop-blur-md ${
+          detailsOpen ? "bottom-[calc(56dvh+1rem)]" : "bottom-[9.5rem]"
         }`}
       >
         <Car className="h-4 w-4 shrink-0 text-primary" />
@@ -558,6 +563,9 @@ export function TrackingScreen({
                 <MessageSquare className="h-4 w-4" />
               </a>
             )}
+            {/* Hold to talk: the crew hears the gate code instead of reading it
+                on the road. The public token view has no session to send with. */}
+            {!standalone && <WalkieTalkie bookingId={data.bookingId} />}
             <button
               type="button"
               onClick={() => setDetailsOpen((open) => !open)}
@@ -824,21 +832,29 @@ function LiveTrackMap({
       });
 
       map.addSource("route", { type: "geojson", data: empty });
-      // Two passes: a wide blurred underlay reads as the glow in the mock, and a
-      // crisp dashed top line shows the direction of travel.
+      // Three passes make the light in the reference: a wide soft bloom, a
+      // saturated halo around the road, then a near-white core. A single stroke
+      // reads as a flat coloured line instead of a lit route.
       map.addLayer({
         id: "route-glow",
         type: "line",
         source: "route",
         layout: { "line-cap": "round", "line-join": "round" },
-        paint: { "line-color": brand, "line-width": 12, "line-blur": 10, "line-opacity": 0.5 },
+        paint: { "line-color": brand, "line-width": 30, "line-blur": 26, "line-opacity": 0.5 },
+      });
+      map.addLayer({
+        id: "route-halo",
+        type: "line",
+        source: "route",
+        layout: { "line-cap": "round", "line-join": "round" },
+        paint: { "line-color": brand, "line-width": 13, "line-blur": 6, "line-opacity": 0.9 },
       });
       map.addLayer({
         id: "route-line",
         type: "line",
         source: "route",
         layout: { "line-cap": "round", "line-join": "round" },
-        paint: { "line-color": brand, "line-width": 3, "line-opacity": 0.95 },
+        paint: { "line-color": "#effdff", "line-width": 4.5, "line-opacity": 1 },
       });
 
       // The Mapbox badge belongs to Mapbox tiles; on the raster fallback it
@@ -889,9 +905,14 @@ function LiveTrackMap({
 
       if (!destMarkerRef.current) {
         const el = document.createElement("div");
-        el.style.cssText = `width:38px;height:38px;border-radius:9999px;background:${brand};color:#04121f;display:flex;align-items:center;justify-content:center;font-weight:900;box-shadow:0 0 0 8px ${brand}22,0 6px 18px rgba(0,0,0,.55)`;
-        el.innerHTML =
-          '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M3 21h18"/><path d="M6 21V9l6-5 6 5v12"/></svg>';
+        el.className = "mmc-dest-marker";
+        el.style.cssText = "color:#04121f";
+        el.style.setProperty("--mmc-brand", brand);
+        el.innerHTML = `
+          <span class="mmc-dest-ring"></span>
+          <span class="mmc-dest-core" style="background:${brand}">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M6 21V9l6-5 6 5v12"/><path d="M10 21v-5h4v5"/></svg>
+          </span>`;
         destMarkerRef.current = new mapboxgl.Marker({ element: el, anchor: "center" })
           .setLngLat([destination.longitude!, destination.latitude!])
           .addTo(map);
@@ -932,14 +953,25 @@ function LiveTrackMap({
 
       if (!techMarkerRef.current) {
         const el = document.createElement("div");
-        el.style.cssText =
-          "width:46px;height:46px;display:flex;align-items:center;justify-content:center;filter:drop-shadow(0 0 10px rgba(56,189,248,.75))";
+        el.className = "mmc-car-marker";
+        el.style.setProperty("--mmc-brand", brand);
+        // A top-down car, so the icon reads as a vehicle from above like the
+        // reference: body, dark glass at the front and back, four wheels, and
+        // two headlights. The whole element rotates with the heading.
         el.innerHTML = `
-          <svg width="46" height="46" viewBox="0 0 48 48" fill="none">
-            <circle cx="24" cy="24" r="22" fill="${brand}" fill-opacity="0.14"/>
-            <rect x="15" y="10" width="18" height="28" rx="6" fill="${brand}" />
-            <rect x="18" y="14" width="12" height="7" rx="2" fill="#04121f" fill-opacity="0.8"/>
-            <rect x="18" y="27" width="12" height="6" rx="2" fill="#04121f" fill-opacity="0.5"/>
+          <span class="mmc-car-halo"></span>
+          <span class="mmc-car-ping"></span>
+          <svg class="mmc-car-icon" width="44" height="44" viewBox="0 0 32 32" fill="none" aria-hidden="true">
+            <rect x="5.2" y="7.4" width="3.2" height="5.6" rx="1.5" fill="${brand}"/>
+            <rect x="23.6" y="7.4" width="3.2" height="5.6" rx="1.5" fill="${brand}"/>
+            <rect x="5.2" y="19" width="3.2" height="5.6" rx="1.5" fill="${brand}"/>
+            <rect x="23.6" y="19" width="3.2" height="5.6" rx="1.5" fill="${brand}"/>
+            <rect x="9.4" y="2.6" width="13.2" height="26.8" rx="4" fill="${brand}"/>
+            <rect x="11.4" y="4.4" width="9.2" height="7.4" rx="2.2" fill="#04121f" fill-opacity="0.85"/>
+            <rect x="11.4" y="14.2" width="9.2" height="6.4" rx="1.8" fill="#04121f" fill-opacity="0.35"/>
+            <rect x="11.4" y="22.6" width="9.2" height="4.6" rx="1.8" fill="#04121f" fill-opacity="0.8"/>
+            <rect x="11.6" y="1.9" width="3.2" height="1.6" rx="0.8" fill="#effdff"/>
+            <rect x="17.2" y="1.9" width="3.2" height="1.6" rx="0.8" fill="#effdff"/>
           </svg>`;
         // The marker API owns the element's transform: it positions the icon and,
         // with rotationAlignment "map", turns it too. The heading goes through
@@ -997,7 +1029,10 @@ function LiveTrackMap({
         const camera = map.cameraForBounds(bounds, {
           padding: { top: 150, bottom: sheetPadding, left: 60, right: 60 },
         });
-        const zoom = Math.max(camera?.zoom ?? TRIP_MIN_ZOOM, TRIP_MIN_ZOOM);
+        // A cap, not a floor: a short drive would otherwise be zoomed in past the
+        // address and the destination marker would sit off the screen. Long
+        // drives crop instead of shrinking the labels past legibility.
+        const zoom = Math.min(camera?.zoom ?? TRIP_MIN_ZOOM, TRIP_MIN_ZOOM);
         const center = camera?.center ?? {
           lng: (car[0] + address[0]) / 2,
           lat: (car[1] + address[1]) / 2,
@@ -1042,7 +1077,7 @@ function LiveTrackMap({
                 });
                 map.easeTo({
                   center: camera?.center ?? [fix.longitude, fix.latitude],
-                  zoom: Math.max(camera?.zoom ?? TRIP_MIN_ZOOM, TRIP_MIN_ZOOM),
+                  zoom: Math.min(camera?.zoom ?? TRIP_MIN_ZOOM, TRIP_MIN_ZOOM),
                   duration: 700,
                 });
               }

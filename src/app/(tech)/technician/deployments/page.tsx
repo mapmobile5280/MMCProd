@@ -14,6 +14,9 @@ import { TechLiveMapModal } from "@/components/technician/TechLiveMapModal";
 import { NewJobDialog } from "@/components/technician/NewJobDialog";
 import { canGoEnRoute } from "@/lib/job-window";
 import { describePlan } from "@/lib/route-plan";
+import { parseVoiceBody } from "@/lib/voice-notes";
+import { VoiceNote } from "@/components/VoiceNote";
+import { WalkieTalkie } from "@/components/WalkieTalkie";
 
 /** Minimum gap between automatic arrival attempts while the geofence watches. */
 const AUTO_ARRIVE_RETRY_MS = 15_000;
@@ -1029,7 +1032,16 @@ export default function DeploymentsHub() {
                   <p className="text-[8px] font-black uppercase tracking-widest opacity-60">
                     {message.sender_role === "tech" ? "You" : message.sender_name || "Customer"}
                   </p>
-                  <p className="mt-0.5 whitespace-pre-wrap">{message.body}</p>
+                  {parseVoiceBody(message.body) ? (
+                    <VoiceNote
+                      bookingId={activeJob?.id || ""}
+                      body={message.body}
+                      authorized={staffFetch}
+                      mine={message.sender_role === "tech"}
+                    />
+                  ) : (
+                    <p className="mt-0.5 whitespace-pre-wrap">{message.body}</p>
+                  )}
                 </div>
               ))
             )}
@@ -1048,6 +1060,8 @@ export default function DeploymentsHub() {
                 placeholder="Reply to the customer"
                 className="h-11 flex-1 rounded-xl border-white/10 bg-white/5"
               />
+              {/* The same push-to-talk as the customer's map, back to them. */}
+              <WalkieTalkie bookingId={activeJob.id} authorized={staffFetch} />
               <Button
                 type="submit"
                 disabled={sendingMessage || !messageDraft.trim()}

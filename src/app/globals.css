@@ -199,6 +199,12 @@
   color: #0b7c8d;
 }
 
+/* The active header tab turns white on hover in the dark theme. White text on
+   a white page would vanish, so light mode uses the near-black foreground. */
+.light nav a[aria-current="page"]:hover {
+  color: oklch(0.22 0.02 220);
+}
+
 /* Faded brand text (text-primary/40 and friends) drops below readable contrast
    on white, so light mode uses the solid brand colour instead. */
 .light .text-primary\/20,
@@ -445,4 +451,169 @@
 .dark-surface select option {
   background-color: #0a0a0a;
   color: #e6f7fb;
+}
+
+/*
+ * Live tracking markers. The route glow is drawn by Mapbox in the map canvas,
+ * but the vehicle and the address are DOM markers: their halo, the pulse that
+ * shows the car is moving, and the light around the pin are CSS so they animate
+ * without repainting the map.
+ */
+.mmc-car-marker,
+.mmc-dest-marker {
+  position: relative;
+  display: grid;
+  place-items: center;
+}
+
+/*
+ * The car is drawn for a phone first. A wide screen shows more map, so the same
+ * 44px car reads as a speck; the desktop block below grows the car, its halo and
+ * the pin together. One scale for both keeps the reference proportions.
+ */
+.mmc-car-marker {
+  width: 76px;
+  height: 76px;
+}
+
+.mmc-dest-marker {
+  width: 46px;
+  height: 46px;
+}
+
+.mmc-car-halo {
+  position: absolute;
+  inset: -6px;
+  border-radius: 9999px;
+  background: radial-gradient(
+    circle,
+    color-mix(in srgb, var(--mmc-brand) 55%, transparent) 0%,
+    color-mix(in srgb, var(--mmc-brand) 26%, transparent) 45%,
+    transparent 72%
+  );
+  animation: mmc-car-breathe 2.8s ease-in-out infinite;
+}
+
+.mmc-car-ping {
+  position: absolute;
+  width: 48px;
+  height: 48px;
+  border-radius: 9999px;
+  border: 1.5px solid color-mix(in srgb, var(--mmc-brand) 80%, transparent);
+  animation: mmc-car-ping 2.4s cubic-bezier(0, 0, 0.2, 1) infinite;
+}
+
+.mmc-car-icon {
+  position: relative;
+  filter: drop-shadow(0 0 10px color-mix(in srgb, var(--mmc-brand) 100%, transparent))
+    drop-shadow(0 2px 7px rgb(0 0 0 / 0.65));
+}
+
+.mmc-dest-ring {
+  position: absolute;
+  width: 46px;
+  height: 46px;
+  border-radius: 9999px;
+  background: color-mix(in srgb, var(--mmc-brand) 30%, transparent);
+  animation: mmc-dest-pulse 2.6s ease-out infinite;
+}
+
+.mmc-dest-core {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 9999px;
+  box-shadow:
+    0 0 0 3px color-mix(in srgb, var(--mmc-brand) 35%, transparent),
+    0 6px 18px rgb(0 0 0 / 0.6);
+}
+
+@keyframes mmc-car-breathe {
+  0%,
+  100% {
+    transform: scale(0.92);
+    opacity: 0.65;
+  }
+  50% {
+    transform: scale(1.06);
+    opacity: 1;
+  }
+}
+
+@keyframes mmc-car-ping {
+  0% {
+    transform: scale(0.4);
+    opacity: 0.85;
+  }
+  80%,
+  100% {
+    transform: scale(1.35);
+    opacity: 0;
+  }
+}
+
+@keyframes mmc-dest-pulse {
+  0% {
+    transform: scale(0.55);
+    opacity: 0.9;
+  }
+  75%,
+  100% {
+    transform: scale(1.3);
+    opacity: 0;
+  }
+}
+
+@media (min-width: 1024px) {
+  .mmc-car-marker {
+    width: 116px;
+    height: 116px;
+  }
+
+  .mmc-car-marker .mmc-car-icon {
+    width: 66px;
+    height: 66px;
+    filter: drop-shadow(0 0 18px color-mix(in srgb, var(--mmc-brand) 100%, transparent))
+      drop-shadow(0 3px 11px rgb(0 0 0 / 0.7));
+  }
+
+  .mmc-car-halo {
+    inset: -14px;
+  }
+
+  .mmc-car-ping {
+    width: 88px;
+    height: 88px;
+    border-width: 2px;
+  }
+
+  .mmc-dest-marker {
+    width: 68px;
+    height: 68px;
+  }
+
+  .mmc-dest-ring {
+    width: 62px;
+    height: 62px;
+  }
+
+  .mmc-dest-core {
+    width: 46px;
+    height: 46px;
+  }
+
+  .mmc-dest-core svg {
+    width: 22px;
+    height: 22px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mmc-car-halo,
+  .mmc-car-ping,
+  .mmc-dest-ring {
+    animation: none;
+  }
 }

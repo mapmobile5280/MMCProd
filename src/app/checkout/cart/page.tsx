@@ -1059,8 +1059,14 @@ function CartCheckoutContent() {
     taxAmount: number;
     salesTax: number;
     retailDeliveryFee: number;
+    /** "fallback" means the shop's own rate priced it, not a Stripe registration. */
+    source?: "stripe" | "fallback";
+    ratePercent?: number;
     error?: string;
   }>({ status: "idle", taxAmount: 0, salesTax: 0, retailDeliveryFee: 0 });
+  // Bumped by "Try tax again", so a failed quote can be retried without
+  // changing the address.
+  const [taxRetry, setTaxRetry] = useState(0);
 
   const cartTaxKey = cart
     .filter((item) => item.id !== FREE_INSTALL_SERVICE_ID)
@@ -1117,6 +1123,8 @@ function CartCheckoutContent() {
           taxAmount: Number(data.taxAmount || 0),
           salesTax: Number(data.salesTax || 0),
           retailDeliveryFee: Number(data.retailDeliveryFee || 0),
+          source: data.source === "fallback" ? "fallback" : "stripe",
+          ratePercent: Number(data.ratePercent || 0),
         });
       } catch {
         if (!cancelled) {
@@ -1135,7 +1143,7 @@ function CartCheckoutContent() {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [cartTaxKey, shippingZip, shippingState, addressType, selectedRateCode, requiresInstallation, shippingRateRows, upsRates]);
+  }, [cartTaxKey, shippingZip, shippingState, addressType, selectedRateCode, requiresInstallation, shippingRateRows, upsRates, taxRetry]);
 
   const productsAndInstallTotal =
     getProductsSubtotal() + getInstallPackagesSubtotal() + calculateShippingFee() + taxQuote.taxAmount;
@@ -1159,15 +1167,37 @@ function CartCheckoutContent() {
     setCardInputs([(first / 100).toFixed(2), (Math.max(50, cents - first) / 100).toFixed(2)]);
   };
 
+  // Take the customer to the first thing that stops them, instead of leaving
+  // them at the top of a long page with only a toast.
+  const scrollToProblem = useCallback((selector?: string) => {
+    if (typeof window === "undefined") return;
+    requestAnimationFrame(() => {
+      const target =
+        (selector ? document.querySelector<HTMLElement>(selector) : null) ||
+        document.querySelector<HTMLElement>("[data-checkout-problem]");
+      if (!target) return;
+      target.scrollIntoView({ behavior: "smooth", block: "center" });
+      target.querySelector<HTMLElement>("input:not([type=hidden]), select, textarea")?.focus({ preventScroll: true });
+    });
+  }, []);
+
+  const notifyProblem = useCallback(
+    (message: string, selector?: string) => {
+      toast.error(message);
+      scrollToProblem(selector);
+    },
+    [scrollToProblem]
+  );
+
   const handleCreateAccount = async () => {
-    if (!guestEmail || !accountPassword || !guestName) { toast.error("Please fill in all account fields"); return false; }
-    if (accountPassword.length < 6) { toast.error("Password must be at least 6 characters"); return false; }
+    if (!guestEmail || !accountPassword || !guestName) { notifyProblem("Please fill in all account fields", "#checkout-account"); return false; }
+    if (accountPassword.length < 6) { notifyProblem("Password must be at least 6 characters", "#checkout-account"); return false; }
     const birthdayIssue = birthdayProblem(accountBirthday);
-    if (birthdayIssue) { toast.error(birthdayIssue); return false; }
+    if (birthdayIssue) { notifyProblem(birthdayIssue, "#checkout-account"); return false; }
     // The phone is part of a complete profile, so an account needs it even when
     // nothing is installed.
     if (techContactPhone.replace(/\D/g, "").length !== 10) {
-      toast.error("Enter the 10-digit phone number for your account");
+      notifyProblem("Enter the 10-digit phone number for your account", "#checkout-account");
       return false;
     }
     setCreatingAccount(true);
@@ -1210,39 +1240,46 @@ function CartCheckoutContent() {
       setPreferredName(guestName.split(' ')[0] || guestName);
       toast.success("Account created — your details will be saved!");
       return true;
-    } catch (e: any) { toast.error(e.message || "Failed to create account"); return false; } finally { setCreatingAccount(false); }
+    } catch (e: any) { notifyProblem(e.message || "Failed to create account", "#checkout-account"); return false; } finally { setCreatingAccount(false); }
   };
 
   const validateForm = async () => {
     await runValidation();
     if (Object.keys(validationErrors).length > 0) {
       const firstError = Object.values(validationErrors)[0];
-      toast.error(firstError);
+      const problem = validationErrors.email || validationErrors.fullName
+        ? "#checkout-contact"
+        : validationErrors.phone
+          ? "#checkout-account"
+          : validationErrors.vehicle
+            ? "#checkout-vehicle"
+            : "#checkout-address";
+      notifyProblem(firstError, problem);
       return false;
     }
-    if (!guestEmail.trim() || !guestName.trim()) { toast.error("Please provide your name and email"); return false; }
-    if (!selectedAddress && (!newAddress.street || !newAddress.city || !newAddress.state || !newAddress.zip_code)) { toast.error("Please provide a complete address"); return false; }
+    if (!guestEmail.trim() || !guestName.trim()) { notifyProblem("Please provide your name and email", "#checkout-contact"); return false; }
+    if (!selectedAddress && (!newAddress.street || !newAddress.city || !newAddress.state || !newAddress.zip_code)) { notifyProblem("Please provide a complete address", "#checkout-address"); return false; }
     if (requiresVehicle && !selectedVehicle && (!newVehicle.make || !newVehicle.model || !newVehicle.year)) {
-      toast.error(requiresInstallation ? "Please provide vehicle details for installation" : "Please provide the vehicle details needed for programming");
+      notifyProblem(requiresInstallation ? "Please provide vehicle details for installation" : "Please provide the vehicle details needed for programming", "#checkout-vehicle");
       return false;
     }
     if (requiresInstallation) {
-      if (!user && !accountPassword) { toast.error("Account required for installation - please create a password or sign in"); return false; }
+      if (!user && !accountPassword) { notifyProblem("Account required for installation - please create a password or sign in", "#checkout-account"); return false; }
       const accountName = legalName.trim() || guestName.trim();
-      if (!accountName) { toast.error("Legal name is required for installation"); return false; }
-      if (!(preferredName.trim() || accountName.split(/\s+/)[0])) { toast.error("Preferred name is required"); return false; }
-      if (!techContactPhone.trim()) { toast.error("Contact phone is required for installation"); return false; }
-      if (!selectedDate || !selectedTime) { toast.error("Please select a date and time for installation"); return false; }
-      if (addressType === 'business' && !businessAuthorized) { toast.error("Please authorize the business installation"); return false; }
+      if (!accountName) { notifyProblem("Legal name is required for installation", "#checkout-account"); return false; }
+      if (!(preferredName.trim() || accountName.split(/\s+/)[0])) { notifyProblem("Preferred name is required", "#checkout-account"); return false; }
+      if (!techContactPhone.trim()) { notifyProblem("Contact phone is required for installation", "#checkout-account"); return false; }
+      if (!selectedDate || !selectedTime) { notifyProblem("Please select a date and time for installation", "#checkout-schedule"); return false; }
+      if (addressType === 'business' && !businessAuthorized) { notifyProblem("Please authorize the business installation", "#checkout-address"); return false; }
     }
-    if (!agreedToTOS) { toast.error("Please read and accept the Terms of Service"); return false; }
+    if (!agreedToTOS) { notifyProblem("Please read and accept the Terms of Service", "#checkout-tos"); return false; }
     return true;
   };
 
   const startCheckout = async (plan: "now" | "deposit" | "arrival" | "partial") => {
     if (cart.length === 0) return;
     if (requiresInstallation && !cardOnFileConsent) {
-      toast.error("Authorize the card on file for the late-cancellation restocking fee to continue.");
+      notifyProblem("Authorize the card on file for the late-cancellation restocking fee to continue.", "#card-on-file-consent-box");
       return;
     }
     // What the selected plan charges today: the whole total, the 30% down
@@ -1252,13 +1289,13 @@ function CartCheckoutContent() {
     );
 
     if (plan === "partial") {
-      if (!Number.isFinite(dueTodayCents) || dueTodayCents < 50) { toast.error("Enter at least $0.50 to pay now"); return; }
-      if (dueTodayCents > Math.round(totalWithShipping * 100)) { toast.error(`Enter no more than $${totalWithShipping.toFixed(2)}`); return; }
+      if (!Number.isFinite(dueTodayCents) || dueTodayCents < 50) { notifyProblem("Enter at least $0.50 to pay now", "#checkout-plan"); return; }
+      if (dueTodayCents > Math.round(totalWithShipping * 100)) { notifyProblem(`Enter no more than $${totalWithShipping.toFixed(2)}`, "#checkout-plan"); return; }
       // Only a product-only order needs a profile to pay in parts: a scheduled
       // installation already requires an account, and every other checkout can
       // stay a guest flow with an emailed receipt.
       if (!requiresInstallation && !user && !accountPassword.trim()) {
-        toast.error("Product orders need a profile to pay in parts. Add a password below or sign in first.");
+        notifyProblem("Product orders need a profile to pay in parts. Add a password below or sign in first.", "#checkout-account");
         return;
       }
     }
@@ -1268,11 +1305,11 @@ function CartCheckoutContent() {
     if (splitAcrossCards) {
       const legs = cardInputs.map(value => Math.round(Number(value) * 100));
       if (legs.length < 2 || legs.some(value => !Number.isFinite(value) || value < 50)) {
-        toast.error("Split across at least two cards, with $0.50 or more on each"); return;
+        notifyProblem("Split across at least two cards, with $0.50 or more on each", "#checkout-plan"); return;
       }
       const legsTotal = legs.reduce((sum, value) => sum + value, 0);
       if (legsTotal !== dueTodayCents) {
-        toast.error(`The card amounts add up to $${(legsTotal / 100).toFixed(2)}; they must total $${(dueTodayCents / 100).toFixed(2)}`); return;
+        notifyProblem(`The card amounts add up to $${(legsTotal / 100).toFixed(2)}; they must total $${(dueTodayCents / 100).toFixed(2)}`, "#checkout-plan"); return;
       }
       splitLegsRequest = legs;
     }
@@ -1287,7 +1324,7 @@ function CartCheckoutContent() {
     // Create the account before validating the customer profile, because the
     // account supplies the legal/preferred name that used to be typed here.
     if (!user && (requiresInstallation || plan === "partial" || accountPassword.trim())) {
-      if (!agreedToTOS) { toast.error("Please read and accept the Terms of Service first"); return; }
+      if (!agreedToTOS) { notifyProblem("Please read and accept the Terms of Service first", "#checkout-tos"); return; }
       const success = await handleCreateAccount();
       if (!success) return;
     }
@@ -1296,10 +1333,11 @@ function CartCheckoutContent() {
     if (!isValid) return;
 
     if (taxQuote.status !== "done") {
-      toast.error(
+      notifyProblem(
         taxQuote.status === "error"
-          ? taxQuote.error || "Tax could not be calculated. Check the delivery address."
-          : "Tax is still being calculated. Please wait a moment and try again."
+          ? taxQuote.error || "We could not work out the tax for this address. Check the street, city, state and ZIP, then try again."
+          : "We are still working out the tax. Please wait a moment and try again.",
+        "#checkout-address"
       );
       return;
     }
@@ -1307,7 +1345,7 @@ function CartCheckoutContent() {
     // No rate row covers this address, so there is no honest shipping price to
     // charge. Refuse the order instead of sending it through at $0.00.
     if (shippingUnavailable) {
-      toast.error("We don't deliver to this address yet — choose another address or contact us.");
+      notifyProblem("We don't deliver to this address yet — choose another address or contact us.", "#checkout-address");
       return;
     }
 
@@ -1434,7 +1472,7 @@ function CartCheckoutContent() {
         ? "Checkout timed out. Please check your connection and try again."
         : e instanceof Error ? e.message : "Failed to initialize payment";
       setError(message);
-      toast.error(message);
+      notifyProblem(message);
     } finally {
       clearTimeout(timer);
       setIsLoading(false);
@@ -1629,7 +1667,7 @@ function CartCheckoutContent() {
               {user ? (
                 <div className="p-4 rounded-xl bg-green-500/10 border border-green-500/20 flex items-center gap-3"><CheckCircle className="h-5 w-5 text-green-500" /><div><p className="font-bold text-sm">{user.email}</p><p className="text-[10px] text-foreground/60">Signed in</p></div></div>
               ) : (
-                <div className="space-y-3">
+                <div className="space-y-3" id="checkout-contact">
                     <div className="relative"><User className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-foreground/40" /><Input placeholder="Full Name (First & Last) *" value={guestName} onChange={(e) => setGuestName(e.target.value)} className={`bg-white/5 border-white/10 h-12 pl-10 ${validationErrors.fullName ? 'border-red-500/50' : ''}`} /></div>
                     {validationErrors.fullName && <p className="text-[10px] text-red-400 font-bold">{validationErrors.fullName}</p>}
                     <div className="relative"><Mail className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-foreground/40" /><Input type="email" placeholder="Email Address *" value={guestEmail} onChange={(e) => setGuestEmail(e.target.value)} className={`bg-white/5 border-white/10 h-12 pl-10 ${validationErrors.email ? 'border-red-500/50' : ''}`} /></div>
@@ -1710,7 +1748,7 @@ function CartCheckoutContent() {
               )}
 
               {!user && (
-              <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="p-6 rounded-2xl border-2 border-primary/50 bg-primary/5">
+              <motion.div id="checkout-account" initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="p-6 rounded-2xl border-2 border-primary/50 bg-primary/5">
                 <div className="flex items-center justify-between mb-4 gap-3">
                   <div className="flex items-center gap-3"><UserPlus className="h-6 w-6 text-primary" /><div><h3 className="font-black uppercase text-sm">Create your customer account</h3><p className="text-[10px] text-foreground/60">{requiresInstallation ? "Required for installation scheduling & tracking" : "Optional — save vehicles, addresses and payments"}</p></div></div>
                   <button onClick={() => setShowSignInModal(true)} className="flex shrink-0 items-center gap-2 px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 transition-all text-[9px] font-black uppercase tracking-widest"><LogIn className="h-3 w-3" />Sign In</button>
@@ -1766,7 +1804,7 @@ function CartCheckoutContent() {
               )}
 
               {requiresVehicle && (
-                <div className="space-y-4">
+                <div className="space-y-4" id="checkout-vehicle" data-checkout-problem={validationErrors.vehicle ? "true" : undefined}>
                   <h2 className="text-xs font-black uppercase tracking-widest text-primary">Vehicle Details</h2>
                   {!requiresInstallation && (
                     <p className="text-[10px] text-foreground/60 leading-relaxed">
@@ -1862,7 +1900,7 @@ function CartCheckoutContent() {
 
               {requiresInstallation && (
                 <div className="space-y-4">
-                  <h2 className="text-xs font-black uppercase tracking-widest text-primary">Installation Schedule</h2>
+                  <h2 id="checkout-schedule" className="text-xs font-black uppercase tracking-widest text-primary">Installation Schedule</h2>
                     <CalendarComponent 
                       mode="single" 
                       selected={selectedDate} 
@@ -1902,7 +1940,7 @@ function CartCheckoutContent() {
               )}
             </div>
 
-            <div className="space-y-4">
+            <div className="space-y-4" id="checkout-address" data-checkout-problem={validationErrors.address || taxQuote.status === "error" ? "true" : undefined}>
               <h2 className="text-xs font-black uppercase tracking-widest text-primary">{includeFreeInstall ? 'Installation Address' : 'Shipping Address'}</h2>
               {addresses.length > 0 && (
                 <div className="grid grid-cols-1 gap-2">
@@ -2106,7 +2144,12 @@ function CartCheckoutContent() {
                         </div>
                       )}
                       <div className="flex justify-between text-[10px] font-black uppercase tracking-widest text-foreground/40">
-                        <span>Sales Tax</span>
+                        <span>
+                          Sales Tax
+                          {taxQuote.status === "done" && taxQuote.source === "fallback" && taxQuote.ratePercent
+                            ? ` (${taxQuote.ratePercent}% rate)`
+                            : ""}
+                        </span>
                         <span>
                           {taxQuote.status === "loading"
                             ? "Calculating..."
@@ -2118,7 +2161,16 @@ function CartCheckoutContent() {
                         </span>
                       </div>
                       {taxQuote.status === "error" && taxQuote.error && (
-                        <p className="text-[8px] font-bold uppercase tracking-widest text-amber-400/80 px-1">{taxQuote.error}</p>
+                        <div className="px-1 space-y-1">
+                          <p className="text-[8px] font-bold uppercase tracking-widest text-amber-400/80">{taxQuote.error}</p>
+                          <button
+                            type="button"
+                            onClick={() => setTaxRetry((count) => count + 1)}
+                            className="text-[9px] font-black uppercase tracking-widest text-primary hover:underline"
+                          >
+                            Try tax again
+                          </button>
+                        </div>
                       )}
                       {requiresInstallation && paymentMethod === 'deposit' && (
                         <div className="flex justify-between text-[10px] font-black uppercase tracking-widest text-primary">
@@ -2193,7 +2245,7 @@ function CartCheckoutContent() {
                   {isLoading || creatingAccount ? (
                     <motion.div key="loading" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="flex flex-col items-center justify-center py-16"><Loader2 className="h-10 w-10 animate-spin text-primary mb-4" /><p className="text-sm text-foreground/60">{creatingAccount ? 'Creating account...' : 'Preparing checkout...'}</p></motion.div>
                   ) : error ? (
-                    <motion.div key="error" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="space-y-6"><div className="p-4 rounded-xl bg-red-500/10 border border-red-500/20 flex items-start gap-3"><AlertCircle className="h-5 w-5 text-red-400 shrink-0 mt-0.5" /><p className="text-sm text-red-400 font-medium">{error}</p></div><Button onClick={() => startCheckout(paymentMethod)} className="w-full blue-gradient text-white font-bold h-12">Try Again</Button></motion.div>
+                    <motion.div key="error" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="space-y-6"><div data-checkout-problem="true" className="p-4 rounded-xl bg-red-500/10 border border-red-500/20 flex items-start gap-3"><AlertCircle className="h-5 w-5 text-red-400 shrink-0 mt-0.5" /><p className="text-sm text-red-400 font-medium">{error}</p></div><Button onClick={() => startCheckout(paymentMethod)} className="w-full blue-gradient text-white font-bold h-12">Try Again</Button></motion.div>
                   ) : showArrivalFeePayment && arrivalFeeClientSecret ? (
                     <motion.div key="arrival-fee-payment" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="space-y-6">
                       <div className="p-6 rounded-2xl bg-amber-500/5 border border-amber-500/20">
@@ -2273,7 +2325,7 @@ function CartCheckoutContent() {
                     </motion.div>
                   ) : (
                     <motion.div key="checkout-options" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="space-y-6">
-                      <div className="space-y-3">
+                      <div className="space-y-3" id="checkout-plan">
                         <h4 className="text-[10px] font-black uppercase tracking-widest text-primary">Payment Method</h4>
                         <p className="text-[9px] font-bold uppercase tracking-widest text-foreground/40">Cards, Apple Pay, Google Pay and Venmo accepted.</p>
                         <button onClick={() => setPaymentMethod("now")} className={`w-full flex items-center justify-between p-4 rounded-xl border-2 transition-all ${paymentMethod === "now" ? "border-primary bg-primary/10" : "border-white/5 hover:border-white/20"}`}>
@@ -2442,7 +2494,7 @@ function CartCheckoutContent() {
                       </div>
 
                       {requiresInstallation && (
-                        <div className={`p-4 rounded-xl border ${cardOnFileConsent ? "bg-green-500/10 border-green-500/30" : "bg-primary/10 border-primary/30"}`}>
+                        <div id="card-on-file-consent-box" className={`p-4 rounded-xl border ${cardOnFileConsent ? "bg-green-500/10 border-green-500/30" : "bg-primary/10 border-primary/30"}`}>
                           <label className="flex items-start gap-3 cursor-pointer">
                             <input
                               type="checkbox"
@@ -2468,7 +2520,7 @@ function CartCheckoutContent() {
                         </div>
                       )}
 
-                      <div className="p-4 rounded-xl bg-white/5 border border-white/10">
+                      <div id="checkout-tos" className="p-4 rounded-xl bg-white/5 border border-white/10" data-checkout-problem={!agreedToTOS ? "true" : undefined}>
                         <div className="flex items-start gap-3">
                           <input type="checkbox" id="tos" checked={agreedToTOS} onChange={() => { if (!agreedToTOS) setShowTermsModal(true); else setAgreedToTOS(false); }} className="h-4 w-4 rounded border-white/10 bg-white/5 text-primary focus:ring-primary mt-1" />
                           <label htmlFor="tos" className="text-[9px] font-black uppercase tracking-widest text-foreground/60 leading-relaxed cursor-pointer">

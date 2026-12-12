@@ -5,6 +5,8 @@ import { createPortal } from "react-dom";
 import { supabase } from "@/lib/supabase";
 import { Car, Loader2, Lock, MessageSquare, Phone, Send, Sparkles, X } from "lucide-react";
 import { formatFixAge, type TrackingPayload } from "@/lib/tech-tracking";
+import { parseVoiceBody } from "@/lib/voice-notes";
+import { VoiceNote } from "@/components/VoiceNote";
 
 type Message = {
   id: string;
@@ -255,7 +257,15 @@ export function TechProfileSheet({
                           ? "You"
                           : message.sender_name || "Technician"}
                       </p>
-                      <p className="mt-0.5 whitespace-pre-wrap">{message.body}</p>
+                      {parseVoiceBody(message.body) ? (
+                        <VoiceNote
+                          bookingId={bookingId}
+                          body={message.body}
+                          mine={message.sender_role === "customer"}
+                        />
+                      ) : (
+                        <p className="mt-0.5 whitespace-pre-wrap">{message.body}</p>
+                      )}
                     </div>
                   ))
                 )}

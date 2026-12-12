@@ -127,7 +127,7 @@ export function Navbar() {
                     aria-current={active ? "page" : undefined}
                     className={`relative text-xs font-bold uppercase tracking-wider whitespace-nowrap transition-colors hover:text-[#49c5d0] ${
                       active
-                        ? "text-[#49c5d0] after:absolute after:-bottom-2 after:left-0 after:h-[2px] after:w-full after:rounded-full after:bg-[#49c5d0]"
+                        ? "text-[#49c5d0] hover:text-white after:absolute after:-bottom-2 after:left-0 after:h-[2px] after:w-full after:rounded-full after:bg-[#49c5d0]"
                         : "text-foreground/70"
                     }`}
                   >
@@ -185,7 +185,7 @@ export function Navbar() {
                   active
                     ? "bg-foreground/5 text-[#49c5d0] shadow-[inset_2px_0_0_#49c5d0]"
                     : "text-foreground/70"
-                } hover:bg-foreground/5 hover:text-[#49c5d0]`}
+                } hover:bg-foreground/5 hover:text-[#49c5d0] ${active ? "hover:text-white" : ""}`}
               >
                 {link.name}
               </Link>
