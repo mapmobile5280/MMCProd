@@ -5,7 +5,7 @@ import Stripe from 'stripe';
 import { getCustomerNumber } from '@/lib/customer-number';
 import { recordBookingPayment } from '@/lib/payment-settlement';
 import { redeemBookingPromo } from '@/lib/promo';
-import { depositFor } from '@/lib/payment-plans';
+import { billablePaidAmount, depositFor, round2, type LedgerRow } from '@/lib/payment-plans';
 import { saveCardOnFileFromPaymentIntent } from '@/lib/card-on-file';
 import { sendAppointmentConfirmation } from '@/lib/appointment-notifications';
 import { CO_RETAIL_DELIVERY_FEE } from '@/lib/stripe-tax';
@@ -212,8 +212,6 @@ async function handleCartPurchase(paymentId: string, cartItemsStr: string, amoun
   console.log('Cart purchase booking created:', booking.id, 'with customer number:', customerNumber);
 }
 
-const round2 = (value: number) => Math.round(value * 100) / 100;
-
 /** The ledger is the balance: every change writes it, then recalculates. */
 async function recomputeBookingBalance(bookingId: string) {
   const { data: booking } = await supabase
@@ -224,13 +222,13 @@ async function recomputeBookingBalance(bookingId: string) {
 
   const { data: rows } = await supabase
     .from('booking_payments')
-    .select('amount, status')
+    .select('amount, status, payment_type')
     .eq('booking_id', bookingId);
 
-  const collected = round2(
-    (rows || [])
-      .filter((row) => row.status === 'succeeded')
-      .reduce((sum, row) => sum + Number(row.amount || 0), 0)
+  // Arrival fees and restocking fees are charged on top of the job total, so
+  // they are never counted as money paid toward it.
+  const collected = billablePaidAmount(
+    (rows || []).filter((row) => row.status === 'succeeded') as LedgerRow[]
   );
   const paid = Math.max(0, collected);
   const total = round2(Number(booking?.total_amount || 0));
