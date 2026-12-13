@@ -88,6 +88,11 @@ export async function POST(request: NextRequest) {
 }
 
 async function processPayment(metadata: Stripe.Metadata, paymentId: string, amountCents: number, email?: string) {
+  // These intents settle through their own route and already hold a ledger row:
+  // a card authorization is never captured here, and a technician charge is
+  // recorded by its confirm step.
+  if (metadata.type === 'card_hold' || metadata.type === 'technician_additional_charge') return;
+
   // Handle Booking
   if (metadata.booking_id) {
     await handleBookingPayment(paymentId, metadata.booking_id, amountCents, metadata, email);
@@ -390,6 +395,15 @@ async function handleDisputeCreated(dispute: Stripe.Dispute) {
         .maybeSingle()
     : { data: null };
 
+  // A redelivered event must not write a second dispute row.
+  const { data: alreadyLogged } = await supabase
+    .from('audits')
+    .select('id')
+    .eq('action', 'DISPUTE_OPENED')
+    .contains('metadata', { dispute_id: dispute.id })
+    .maybeSingle();
+  if (alreadyLogged) return;
+
   await supabase.from('audits').insert({
     action: 'DISPUTE_OPENED',
     entity_type: payment?.booking_id ? 'booking' : 'stripe',
@@ -452,8 +466,9 @@ async function handleBookingPayment(paymentId: string, bookingId: string, amount
     });
 
     if (!settlement.ok) {
-      console.error('Failed to settle payment:', settlement.error);
-      return;
+      // A paid intent that could not be written must be retried by Stripe, not
+      // acknowledged with a 200 that loses the payment.
+      throw new Error(`Failed to settle payment: ${settlement.error}`);
     }
 
     await redeemBookingPromo(supabase, bookingId);

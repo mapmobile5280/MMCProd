@@ -32,7 +32,10 @@ const MAX_PER_WINDOW = 20;
  */
 async function canAccessBooking(
   booking: Record<string, any>,
-  token: string | null
+  token: string | null,
+  // Reading a booking's payments needs a token or the owner. The short
+  // fresh-booking window is for the pay call only, not for reading.
+  options: { allowFresh?: boolean } = {}
 ): Promise<boolean> {
   if (!booking?.id) return false;
   if (await verifyBookingToken(String(booking.id), token)) return true;
@@ -44,6 +47,7 @@ async function canAccessBooking(
 
   // Freshly created bookings: the customer is still on the checkout page the
   // booking flow redirected to, before any link with a token exists.
+  if (options.allowFresh === false) return false;
   return isFreshBooking(booking.created_at) || isLegacyBooking(booking.created_at);
 }
 
@@ -209,7 +213,7 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: 'Booking not found' }, { status: 404 });
     }
 
-    if (!(await canAccessBooking(booking, token))) {
+    if (!(await canAccessBooking(booking, token, { allowFresh: false }))) {
       return NextResponse.json(
         { error: 'This payment link is missing its access token.' },
         { status: 403 }

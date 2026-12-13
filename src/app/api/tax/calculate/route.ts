@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { calculateOrderTax, type TaxAddress, type TaxLine } from "@/lib/stripe-tax";
+import { guardPaymentRequest } from "@/lib/payment-guard";
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -16,6 +17,11 @@ type CartLineInput = {
 const round2 = (value: number) => Math.round(value * 100) / 100;
 
 export async function POST(request: NextRequest) {
+  // Every call reaches Stripe Tax, so it is throttled like the other payment
+  // endpoints instead of being a free proxy.
+  const blocked = await guardPaymentRequest(request, { bucket: "tax-calculate", limit: 40 });
+  if (blocked) return blocked;
+
   try {
     const body = (await request.json()) as {
       cartItems?: CartLineInput[];

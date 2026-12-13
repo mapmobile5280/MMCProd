@@ -41,5 +41,8 @@ export const stripe = stripeSecretKey
       // The default Node https client hangs in the Cloudflare Workers runtime;
       // the fetch client works in both Node 18+ and workerd.
       httpClient: Stripe.createFetchHttpClient(),
+      // A dropped connection is retried by the library. Every refund and capture
+      // already carries an idempotency key, so a retry cannot move money twice.
+      maxNetworkRetries: 2,
     })
   : null;

@@ -113,7 +113,7 @@ export async function recordBookingPayment(
         const refundCents = Math.round(Math.min(excess, billableCapture) * 100);
         if (refundCents > 0) {
           try {
-            await stripe.refunds.create(
+            const refund = await stripe.refunds.create(
               {
                 payment_intent: input.paymentIntentId,
                 amount: refundCents,
@@ -123,8 +123,14 @@ export async function recordBookingPayment(
               },
               { idempotencyKey: `refund-overpay-${input.paymentIntentId}` }
             );
-            refundedAmount = refundCents / 100;
-            recordedAmount = round2(billableCapture - refundedAmount);
+            if (refund.status === "succeeded") {
+              refundedAmount = refundCents / 100;
+              recordedAmount = round2(billableCapture - refundedAmount);
+            } else {
+              // The money has not left yet, so keep the full amount on record
+              // until Stripe says the refund is final.
+              console.warn("Overpayment refund is not final yet:", refund.id, refund.status);
+            }
           } catch (refundError) {
             console.error('Failed to refund an overpayment:', refundError);
             return {

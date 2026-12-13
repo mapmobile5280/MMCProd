@@ -78,6 +78,15 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    // A payment is only credited to the booking its own metadata names. An id
+    // from the request alone is not proof of what was paid for.
+    if (!metadataBookingId && providedBookingId) {
+      return NextResponse.json(
+        { error: 'This payment is not linked to a booking. Please contact us.' },
+        { status: 400 }
+      );
+    }
+
     let bookingId = metadataBookingId || providedBookingId;
     const isArrivalFee = metadata.type === 'arrival_fee';
     const isDeposit = metadata.type === 'deposit';

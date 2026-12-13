@@ -1134,12 +1134,29 @@ async function returnProcess({ session, fields }: ActionContext): Promise<ErpAct
     } else if (!paymentIntentId.startsWith("pi_")) {
       stripeNote = " This invoice has no linked card charge, so refund the card in Stripe.";
     } else {
-      const refunds = await stripe.refunds.list({ payment_intent: paymentIntentId, limit: 100 });
-      const alreadyRefunded =
-        refunds.data
-          .filter((row) => row.status === "succeeded" || row.status === "pending")
-          .reduce((sum, row) => sum + row.amount, 0) / 100;
-      const captured = Number(sale.total ?? 0);
+      // Read the charge itself: it reports what was captured and everything
+      // Stripe has already given back, including refunds still settling and
+      // refunds older than the first page of a list.
+      let captured = Number(sale.total ?? 0);
+      let alreadyRefunded = 0;
+      try {
+        const intent = await stripe.paymentIntents.retrieve(paymentIntentId, {
+          expand: ["latest_charge"],
+        });
+        const charge = intent.latest_charge;
+        if (charge && typeof charge !== "string") {
+          captured = Number((charge.amount / 100).toFixed(2));
+          alreadyRefunded = Number((charge.amount_refunded / 100).toFixed(2));
+        } else {
+          captured = Number((intent.amount_received / 100).toFixed(2));
+        }
+      } catch (readError) {
+        console.error("Could not read the card charge for a return:", readError);
+        return {
+          tone: "error",
+          text: `CPF9898 - The card charge for invoice ${invoiceNumber} could not be read from Stripe, so no refund was sent.`,
+        };
+      }
       const available = Number((captured - alreadyRefunded).toFixed(2));
       if (refundTotal > available + 0.001) {
         return {
@@ -1168,9 +1185,12 @@ async function returnProcess({ session, fields }: ActionContext): Promise<ErpAct
               : ` Card refund ${refund.id} sent to the Stripe TEST gateway; no real money moved.`;
         }
       } catch (error) {
+        // Stripe's wording is for developers, so it is logged and the screen
+        // shows one sentence staff can act on.
+        console.error("Stripe refused a card refund:", error);
         return {
           tone: "error",
-          text: `CPF9898 - Stripe refused the card refund: ${(error as Error).message}`,
+          text: `CPF9898 - Stripe refused the card refund for invoice ${invoiceNumber}. Check the charge in the Stripe dashboard, then try STORE CREDIT.`,
         };
       }
     }

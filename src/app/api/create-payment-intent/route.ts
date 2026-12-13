@@ -21,6 +21,18 @@ const MIN_CHARGE_CENTS = 50;
 const CHECKOUT_TTL_MS = 30 * 60 * 1000;
 
 /**
+ * Stripe metadata values stop at 500 characters. A long cart is dropped rather
+ * than cut in half: a half-written JSON list fails to parse later and the order
+ * is lost. The lines are already saved in booking_items.
+ */
+function cartItemsMetadata(items: CartLineInput[] | undefined) {
+  const compact = JSON.stringify(
+    (items || []).map((item) => ({ id: item.id, quantity: item.quantity ?? 1 }))
+  );
+  return compact.length <= 490 ? compact : '';
+}
+
+/**
  * One payment attempt per booking, plan and amount inside a minute. A retried
  * request reuses the first intent instead of making a second one, and a new
  * attempt a minute later gets a new key.
@@ -858,7 +870,7 @@ export async function POST(request: NextRequest) {
             payment_plan: plan,
             booking_id: booking.id,
             items_count: String(cartItems.length),
-            cart_items: JSON.stringify(cartItems).slice(0, 500),
+            cart_items: cartItemsMetadata(cartItems),
             product_summary: priced.summary.join(', ').slice(0, 500),
             shipping_fee: String(shipping),
             tax_amount: String(taxAmount),
@@ -949,6 +961,7 @@ export async function POST(request: NextRequest) {
             ...(stripeCustomer
               ? { customer: stripeCustomer.id, setup_future_usage: 'off_session' as const }
               : {}),
+            receipt_email: user?.email || details.guestEmail || undefined,
             metadata: {
               type: 'deposit',
               payment_plan: 'deposit',
@@ -988,7 +1001,7 @@ export async function POST(request: NextRequest) {
             type: scheduledTime ? 'cart_with_install' : 'cart_purchase',
             booking_id: booking.id,
             items_count: String(cartItems.length),
-            cart_items: JSON.stringify(cartItems).slice(0, 500),
+            cart_items: cartItemsMetadata(cartItems),
             product_summary: priced.summary.join(', ').slice(0, 500),
             shipping_fee: String(shipping),
             tax_amount: String(taxAmount),

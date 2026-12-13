@@ -289,6 +289,27 @@ export async function DELETE(request: NextRequest) {
       }
     }
 
+    // A hold that sits on this card must not stay open after the card is gone:
+    // nothing could ever capture it and the customer could not see it.
+    try {
+      const intents = await stripe.paymentIntents.list({ customer: customer.id, limit: 100 });
+      for (const intent of intents.data) {
+        if (intent.status !== "requires_capture") continue;
+        const held =
+          typeof intent.payment_method === "string"
+            ? intent.payment_method
+            : intent.payment_method?.id ?? null;
+        if (held !== id) continue;
+        try {
+          await stripe.paymentIntents.cancel(intent.id, { cancellation_reason: "abandoned" });
+        } catch (cancelError) {
+          console.error("Could not release a card hold on a removed card:", cancelError);
+        }
+      }
+    } catch (listError) {
+      console.error("Could not list card holds before removing a card:", listError);
+    }
+
     // Detaching the default card leaves a default that points at a dead card,
     // so later charges fail on an id Stripe no longer knows. Clear it first.
     const currentDefault = customer.invoice_settings?.default_payment_method;

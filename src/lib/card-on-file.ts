@@ -826,7 +826,7 @@ export async function chargeRestockingFee({
   async function resolveCardId(stripeCustomer: Stripe.Customer) {
     const defaultMethod = paymentMethodId(stripeCustomer.invoice_settings?.default_payment_method);
     if (defaultMethod) return defaultMethod;
-    const methods = await stripe!.paymentMethods.list({ customer: stripeCustomer.id, type: "card" });
+    const methods = await stripe!.paymentMethods.list({ customer: stripeCustomer.id, type: "card", limit: 100 });
     return methods.data[0]?.id || null;
   }
 
@@ -900,7 +900,12 @@ export async function chargeRestockingFee({
   // If the customer already authorized $20 for this job while changing their
   // card, capture that hold instead of charging the same card a second time.
   // A hold that belongs to another open job is never touched.
-  const openHold = await findOpenCardHold(customer.id, { bookingId });
+  let openHold = await findOpenCardHold(customer.id, { bookingId });
+  if (!openHold && storedCustomerId && storedCustomerId !== customer.id) {
+    // Older bookings may point at an earlier customer; its hold still covers
+    // this job and must be used instead of charging the card again.
+    openHold = await findOpenCardHold(storedCustomerId, { bookingId });
+  }
   if (openHold) {
     // A hold is only spendable inside its authorization window. Past the
     // deadline the money is already released, so the charge must not be tried.

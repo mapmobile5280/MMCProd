@@ -423,8 +423,19 @@ export async function POST(request: NextRequest) {
         (row) => Number(row.amount) > 0 && String(row.payment_intent_id || "").startsWith("pi_")
       );
 
+      // Card money can only be returned while Stripe still holds some. When a
+      // job has several card payments, use the one with the most left rather
+      // than the first one in the ledger.
       let paymentIntentId: string | null = null;
       let cardAvailable = 0;
+      let totalAvailable = 0;
+
+      if (!stripe && cardPayments.length) {
+        return NextResponse.json(
+          { error: "Card money cannot be returned right now: Stripe is not configured." },
+          { status: 503 }
+        );
+      }
 
       if (stripe) {
         const seen = new Set<string>();
@@ -444,17 +455,27 @@ export async function POST(request: NextRequest) {
               .filter((refund) => refund.status === "succeeded" || refund.status === "pending")
               .reduce((sum, refund) => sum + refund.amount, 0) / 100;
           const available = round2(captured - alreadyRefunded);
+          if (available <= 0.001) continue;
 
-          if (available > 0.001) {
+          totalAvailable = round2(totalAvailable + available);
+          if (available > cardAvailable) {
             paymentIntentId = intent;
             cardAvailable = available;
-            break;
           }
+        }
+
+        if (!paymentIntentId && cardPayments.length) {
+          return NextResponse.json(
+            { error: "The card payments on this job have already been refunded. Use a cash refund for the rest." },
+            { status: 400 }
+          );
         }
 
         if (paymentIntentId && amount > cardAvailable + 0.001) {
           return NextResponse.json(
-            { error: `Refund cannot exceed the $${cardAvailable.toFixed(2)} still refundable to the card on this job.` },
+            {
+              error: `Refund cannot exceed the $${cardAvailable.toFixed(2)} still refundable on one card payment ($${totalAvailable.toFixed(2)} across the job). Use STORE CREDIT or a cash refund for the rest.`,
+            },
             { status: 400 }
           );
         }
