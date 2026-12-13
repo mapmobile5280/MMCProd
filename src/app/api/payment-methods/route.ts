@@ -189,7 +189,12 @@ export async function PATCH(request: NextRequest) {
 
       if (!placed.ok) {
         return NextResponse.json(
-          { error: placed.error, requiresAction: placed.requiresAction || false },
+          {
+            error: placed.error,
+            requiresAction: placed.requiresAction || false,
+            // The browser shows the bank prompt with this secret, then asks again.
+            clientSecret: placed.clientSecret || null,
+          },
           { status: placed.status || 402 }
         );
       }

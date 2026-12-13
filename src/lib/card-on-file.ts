@@ -410,7 +410,7 @@ export async function placeCardHold({
   bookingIds: string[];
 }): Promise<
   | { ok: true; holds: CardHold[]; amount: number }
-  | { ok: false; error: string; status?: number; requiresAction?: boolean }
+  | { ok: false; error: string; status?: number; requiresAction?: boolean; clientSecret?: string }
 > {
   if (!stripe) return { ok: false, error: "Stripe is not configured.", status: 503 };
 
@@ -437,25 +437,56 @@ export async function placeCardHold({
         continue;
       }
 
-      const intent = await stripe.paymentIntents.create({
-        amount: Math.round(RESTOCKING_FEE * 100),
-        currency: "usd",
-        customer: customerId,
-        payment_method: methodId,
-        payment_method_types: ["card"],
-        capture_method: "manual",
-        confirm: true,
-        off_session: true,
-        description: `$${RESTOCKING_FEE.toFixed(2)} card authorization (not charged) — covers the late-change fee for job ${bookingId.slice(0, 8)}`,
-        metadata: {
-          type: "card_hold",
-          purpose: CARD_HOLD_PURPOSE,
-          user_id: userId || "",
-          booking_id: bookingId,
-          amount: String(RESTOCKING_FEE),
-          policy_version: CARD_ON_FILE_POLICY_VERSION,
-        },
-      });
+      const createHold = (askForExtendedHold: boolean) =>
+        stripe!.paymentIntents.create({
+          amount: Math.round(RESTOCKING_FEE * 100),
+          currency: "usd",
+          customer: customerId,
+          payment_method: methodId,
+          payment_method_types: ["card"],
+          capture_method: "manual",
+          confirm: true,
+          // The customer is on screen choosing this card, so the bank may show a
+          // prompt. Marking the hold off_session hides that prompt and fails.
+          off_session: false,
+          use_stripe_sdk: true,
+          // An appointment can be more than 7 days away; ask the card network for
+          // the longer hold when it supports one.
+          ...(askForExtendedHold
+            ? { payment_method_options: { card: { request_extended_authorization: "if_available" } } }
+            : {}),
+          description: `$${RESTOCKING_FEE.toFixed(2)} card authorization (not charged) — covers the late-change fee for job ${bookingId.slice(0, 8)}`,
+          metadata: {
+            type: "card_hold",
+            purpose: CARD_HOLD_PURPOSE,
+            user_id: userId || "",
+            booking_id: bookingId,
+            amount: String(RESTOCKING_FEE),
+            policy_version: CARD_ON_FILE_POLICY_VERSION,
+          },
+        });
+
+      // Extended authorization is not open to every account. When Stripe says
+      // no, the plain 7-day hold is the right fallback rather than no hold.
+      let intent: Stripe.PaymentIntent;
+      try {
+        intent = await createHold(true);
+      } catch (extendedError: any) {
+        if (extendedError?.code !== "payment_intent_invalid_parameter") throw extendedError;
+        intent = await createHold(false);
+      }
+
+      // A bank can still ask the customer to approve the hold. Hand the client
+      // back the intent so Stripe.js can show that prompt.
+      if (intent.status === "requires_action") {
+        return {
+          ok: false,
+          status: 402,
+          requiresAction: true,
+          clientSecret: intent.client_secret || undefined,
+          error: `Your bank wants to approve the $${RESTOCKING_FEE.toFixed(2)} card authorization.`,
+        };
+      }
 
       created.push(intent.id);
       holds.push({
@@ -480,11 +511,13 @@ export async function placeCardHold({
       })
     );
     if (error?.code === "authentication_required") {
+      const pending = error?.payment_intent as Stripe.PaymentIntent | undefined;
       return {
         ok: false,
         status: 402,
         requiresAction: true,
-        error: `Your bank wants to approve the $${RESTOCKING_FEE.toFixed(2)} card authorization. Try again and approve the prompt, or keep the current card on file.`,
+        clientSecret: pending?.client_secret || undefined,
+        error: `Your bank wants to approve the $${RESTOCKING_FEE.toFixed(2)} card authorization.`,
       };
     }
 
@@ -869,45 +902,97 @@ export async function chargeRestockingFee({
   // A hold that belongs to another open job is never touched.
   const openHold = await findOpenCardHold(customer.id, { bookingId });
   if (openHold) {
+    // A hold is only spendable inside its authorization window. Past the
+    // deadline the money is already released, so the charge must not be tried.
+    let captureBefore: number | null = null;
     try {
-      const captured = await stripe.paymentIntents.capture(
-        openHold.id,
-        {
-          metadata: {
-            ...openHold.metadata,
-            type: "restocking_fee",
-            booking_id: bookingId,
-            user_id: chargeable.user_id || "",
-            policy_version: CARD_ON_FILE_POLICY_VERSION,
-          },
-        },
-        // Two requests settling the same job at once cannot capture it twice.
-        { idempotencyKey: `capture-card-hold-${openHold.id}` }
-      );
+      const held = await stripe.paymentIntents.retrieve(openHold.id, { expand: ["latest_charge"] });
+      const charge = held.latest_charge;
+      captureBefore =
+        charge && typeof charge !== "string"
+          ? charge.payment_method_details?.card?.capture_before ?? null
+          : null;
+    } catch (readError) {
+      console.error("Could not read the card hold deadline:", readError);
+    }
 
-      await recordChargedFee(captured.id);
+    const holdExpired = captureBefore !== null && captureBefore * 1000 <= Date.now();
 
-      return { ok: true, alreadyCharged: false, paymentIntentId: captured.id, amount: RESTOCKING_FEE };
-    } catch (captureError) {
-      // A hold another request already captured still means this job is paid:
-      // never fall through to a fresh charge when the money already moved.
+    if (holdExpired) {
+      // Release the dead authorization, then charge the card normally below.
       try {
-        const after = await stripe.paymentIntents.retrieve(openHold.id);
-        if (after.status === "succeeded") {
-          await recordChargedFee(after.id);
+        await stripe.paymentIntents.cancel(openHold.id, { cancellation_reason: "abandoned" });
+      } catch (cancelError) {
+        console.error("Could not release an expired card hold:", cancelError);
+      }
+    } else {
+      const captureMetadata = {
+        ...openHold.metadata,
+        type: "restocking_fee",
+        booking_id: bookingId,
+        user_id: chargeable.user_id || "",
+        policy_version: CARD_ON_FILE_POLICY_VERSION,
+      };
+
+      const captureOnce = () =>
+        stripe!.paymentIntents.capture(openHold.id, { metadata: captureMetadata }, {
+          // Two requests settling the same job at once cannot capture it twice.
+          idempotencyKey: `capture-card-hold-${openHold.id}`,
+        });
+
+      try {
+        const captured = await captureOnce();
+        await recordChargedFee(captured.id);
+        return { ok: true, alreadyCharged: false, paymentIntentId: captured.id, amount: RESTOCKING_FEE };
+      } catch (captureError) {
+        console.error("Card hold capture failed; checking the intent before charging again:", captureError);
+
+        // The same key makes the retry safe: it returns the first result instead
+        // of capturing twice.
+        try {
+          const captured = await captureOnce();
+          await recordChargedFee(captured.id);
+          return { ok: true, alreadyCharged: false, paymentIntentId: captured.id, amount: RESTOCKING_FEE };
+        } catch (retryError) {
+          console.error("Card hold capture retry failed:", retryError);
+        }
+
+        // A hold another request already captured still means this job is paid.
+        try {
+          const after = await stripe.paymentIntents.retrieve(openHold.id);
+          if (after.status === "succeeded") {
+            await recordChargedFee(after.id);
+            return {
+              ok: true,
+              alreadyCharged: true,
+              paymentIntentId: after.id,
+              amount: RESTOCKING_FEE,
+            };
+          }
+
+          // The authorization is still open, so a fresh charge would take the
+          // money twice if the capture later lands.
+          if (after.status === "requires_capture") {
+            return {
+              ok: false,
+              status: 409,
+              error: "The card authorization could not be captured yet. Try again in a moment.",
+            };
+          }
+        } catch (retrieveError) {
+          // The intent cannot be read, so its state is unknown. Charging now
+          // risks a second $20; stop instead.
+          console.error("Could not re-read the card hold after a capture error:", retrieveError);
           return {
-            ok: true,
-            alreadyCharged: true,
-            paymentIntentId: after.id,
-            amount: RESTOCKING_FEE,
+            ok: false,
+            status: 409,
+            error: "The card authorization could not be confirmed. Check Stripe before charging this job again.",
           };
         }
-      } catch (retrieveError) {
-        console.error("Could not re-read the card hold after a capture error:", retrieveError);
-      }
 
-      // An expired or voided hold simply falls through to a normal charge.
-      console.error("Saved card hold could not be captured; charging the card instead:", captureError);
+        // Only a canceled or expired hold falls through to a normal charge.
+        console.error("Saved card hold is no longer valid; charging the card instead:");
+      }
     }
   }
 

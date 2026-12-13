@@ -1,5 +1,19 @@
 import { NextRequest, NextResponse } from 'next/server';
+import type Stripe from 'stripe';
 import { stripe, stripeGatewayBlocked } from '@/lib/stripe';
+
+/**
+ * One attempt per booking and amount inside a minute: a retried request reuses
+ * the first intent instead of making a second one.
+ */
+function createIntent(params: Stripe.PaymentIntentCreateParams) {
+  if (!stripe) throw new Error('Stripe is not configured');
+  const meta = params.metadata || {};
+  const scope = [meta.booking_id || 'no-booking', meta.payment_plan || meta.type || 'charge'].join('-');
+  return stripe.paymentIntents.create(params, {
+    idempotencyKey: `pi-${scope}-${params.amount}-${Math.floor(Date.now() / 60000)}`,
+  });
+}
 import { createClient } from '@supabase/supabase-js';
 import { fetchBookingWithRelations } from '@/lib/booking-relations';
 import { billablePaidAmount, round2, type LedgerRow } from '@/lib/payment-plans';
@@ -141,7 +155,7 @@ export async function POST(request: NextRequest) {
     const paymentAmount = amountCents / 100;
     const remainingAfterThis = round2((remainingCents - amountCents) / 100);
 
-    const paymentIntent = await stripe.paymentIntents.create({
+    const paymentIntent = await createIntent({
       amount: amountCents,
       currency: 'usd',
       automatic_payment_methods: { enabled: true },

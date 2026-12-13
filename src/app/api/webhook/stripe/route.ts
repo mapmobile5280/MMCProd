@@ -70,6 +70,12 @@ export async function POST(request: NextRequest) {
       }
     } else if (event.type === 'charge.refunded') {
       await handleChargeRefunded(event.data.object as Stripe.Charge);
+    } else if (
+      event.type === 'refund.created' ||
+      event.type === 'refund.updated' ||
+      event.type === 'refund.failed'
+    ) {
+      await recordStripeRefund(event.data.object as Stripe.Refund);
     } else if (event.type === 'charge.dispute.created') {
       await handleDisputeCreated(event.data.object as Stripe.Dispute);
     }
@@ -254,70 +260,119 @@ async function handleChargeRefunded(charge: Stripe.Charge) {
     typeof charge.payment_intent === 'string'
       ? charge.payment_intent
       : charge.payment_intent?.id;
-  if (!paymentIntentId) return;
+  if (!paymentIntentId || !stripe) return;
 
-  // Refunds made by this app carry our own metadata and are already recorded:
-  // the overpayment refund in payment-settlement.ts, the ERP return refund and
-  // the job console refund. Only a refund made by hand in Stripe is recorded
-  // here.
-  const refunds = (charge.refunds?.data || []).filter(
-    (refund) =>
-      refund.status === 'succeeded' &&
-      !refund.metadata?.source &&
-      !refund.metadata?.booking_id &&
-      !refund.metadata?.invoice_number &&
-      !refund.metadata?.return_number
-  );
+  // The charge only carries its most recent refunds; a long-lived job may have
+  // more, so read the full list before deciding what is missing.
+  let refunds: Stripe.Refund[] = charge.refunds?.data || [];
+  try {
+    const list = await stripe.refunds.list({ payment_intent: paymentIntentId, limit: 100 });
+    refunds = list.data;
+  } catch (listError) {
+    console.error('Could not list the refunds on an intent:', listError);
+  }
 
   for (const refund of refunds) {
-    const ledgerId = `stripe-refund-${refund.id}`;
-    const { data: alreadyRecorded } = await supabase
-      .from('booking_payments')
-      .select('id')
-      .eq('payment_intent_id', ledgerId)
-      .maybeSingle();
-    if (alreadyRecorded) continue;
+    await recordStripeRefund(refund, paymentIntentId);
+  }
+}
 
-    const { data: payment } = await supabase
-      .from('booking_payments')
-      .select('booking_id')
-      .eq('payment_intent_id', paymentIntentId)
-      .maybeSingle();
+/**
+ * Writes one Stripe refund into the ledger, once. A succeeded refund is added
+ * or flipped from pending; a failed refund stops counting. Refunds this app
+ * sent are already in the ledger under `stripe-refund-<id>` and are updated the
+ * same way, so a pending card refund becomes final without a second row.
+ */
+async function recordStripeRefund(refund: Stripe.Refund, paymentIntentId?: string | null) {
+  const intentId =
+    paymentIntentId ||
+    (typeof refund.payment_intent === 'string'
+      ? refund.payment_intent
+      : refund.payment_intent?.id) ||
+    null;
 
-    if (!payment?.booking_id) {
-      // ERP invoice money is recorded by the return screen, not this ledger.
-      console.info('Refund on an intent with no booking ledger row:', paymentIntentId, refund.id);
-      continue;
-    }
+  const ledgerId = `stripe-refund-${refund.id}`;
+  const { data: existing } = await supabase
+    .from('booking_payments')
+    .select('id, booking_id, status')
+    .eq('payment_intent_id', ledgerId)
+    .maybeSingle();
 
-    const { error: recordError } = await supabase.from('booking_payments').insert({
-      booking_id: payment.booking_id,
-      payment_intent_id: ledgerId,
-      amount: -round2(refund.amount / 100),
-      payment_type: 'refund',
-      status: 'succeeded',
-      payment_method: 'card',
-      notes: `Refund ${refund.id} made in Stripe`,
-    });
-
-    if (recordError) {
-      console.error('Failed to record a Stripe dashboard refund:', recordError);
-      continue;
-    }
-
-    await recomputeBookingBalance(payment.booking_id);
+  if (refund.status === 'failed' || refund.status === 'canceled') {
+    if (!existing || existing.status !== 'succeeded') return;
+    await supabase.from('booking_payments').update({ status: 'failed' }).eq('id', existing.id);
+    await recomputeBookingBalance(existing.booking_id);
     await supabase.from('audits').insert({
-      action: 'REFUND',
+      action: 'REFUND_FAILED',
       entity_type: 'booking',
-      entity_id: payment.booking_id,
+      entity_id: existing.booking_id,
       metadata: {
         source: 'stripe_webhook',
         stripe_refund_id: refund.id,
-        payment_intent_id: paymentIntentId,
         amount: round2(refund.amount / 100),
+        status: refund.status,
       },
     });
+    return;
   }
+
+  // A pending refund is recorded when Stripe reports it final.
+  if (refund.status !== 'succeeded') return;
+
+  if (existing) {
+    if (existing.status === 'succeeded') return;
+    await supabase.from('booking_payments').update({ status: 'succeeded' }).eq('id', existing.id);
+    await recomputeBookingBalance(existing.booking_id);
+    return;
+  }
+
+  // A refund this app sent carries its own metadata. Its ledger row already
+  // exists, or the overpayment refund is already reflected in the kept amount.
+  if (refund.metadata?.source || refund.metadata?.invoice_number || refund.metadata?.return_number) {
+    return;
+  }
+
+  if (!intentId) return;
+
+  const { data: payment } = await supabase
+    .from('booking_payments')
+    .select('booking_id')
+    .eq('payment_intent_id', intentId)
+    .maybeSingle();
+
+  if (!payment?.booking_id) {
+    // ERP invoice money is recorded by the return screen, not this ledger.
+    console.info('Refund on an intent with no booking ledger row:', intentId, refund.id);
+    return;
+  }
+
+  const { error: recordError } = await supabase.from('booking_payments').insert({
+    booking_id: payment.booking_id,
+    payment_intent_id: ledgerId,
+    amount: -round2(refund.amount / 100),
+    payment_type: 'refund',
+    status: 'succeeded',
+    payment_method: 'card',
+    notes: `Refund ${refund.id} made in Stripe`,
+  });
+
+  if (recordError) {
+    console.error('Failed to record a Stripe dashboard refund:', recordError);
+    return;
+  }
+
+  await recomputeBookingBalance(payment.booking_id);
+  await supabase.from('audits').insert({
+    action: 'REFUND',
+    entity_type: 'booking',
+    entity_id: payment.booking_id,
+    metadata: {
+      source: 'stripe_webhook',
+      stripe_refund_id: refund.id,
+      payment_intent_id: intentId,
+      amount: round2(refund.amount / 100),
+    },
+  });
 }
 
 /** A disputed charge is money at risk, so it is written where staff look. */

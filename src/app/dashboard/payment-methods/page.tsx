@@ -14,6 +14,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { supabase } from "@/lib/supabase";
+import { getStripe } from "@/lib/stripe-client";
 import { DashboardNav } from "@/components/dashboard/DashboardNav";
 import { AddCardDialog } from "@/components/dashboard/AddCardDialog";
 import { Button } from "@/components/ui/button";
@@ -105,6 +106,46 @@ export default function PaymentMethodsPage() {
     init();
   }, [router, loadCards]);
 
+  /**
+   * Makes a card the default. When the bank asks for approval, Stripe.js shows
+   * the prompt here, then the same call is made again to place the remaining
+   * authorizations.
+   */
+  async function setDefaultCard(id: string) {
+    if (!token) throw new Error("Sign in again to change your card");
+
+    const call = async () => {
+      const response = await fetch("/api/payment-methods", {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ id }),
+      });
+      const data = await response.json().catch(() => ({}));
+      return { response, data };
+    };
+
+    let { response, data } = await call();
+
+    if (response.status === 402 && data.requiresAction && data.clientSecret) {
+      const stripe = await getStripe();
+      if (!stripe) throw new Error("The bank prompt could not be opened. Try again.");
+      const result = await stripe.handleNextAction({ clientSecret: String(data.clientSecret) });
+      if (result.error) {
+        throw new Error(result.error.message || "The bank did not approve the card.");
+      }
+      ({ response, data } = await call());
+    }
+
+    if (!response.ok || data.error) {
+      throw new Error(data.error || "Could not update the default card");
+    }
+
+    return Number(data.holdAmount || 0);
+  }
+
   async function startAddCard() {
     if (!token) return;
     try {
@@ -137,20 +178,7 @@ export default function PaymentMethodsPage() {
 
     if (paymentMethodId && token) {
       try {
-        const response = await fetch("/api/payment-methods", {
-          method: "PATCH",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify({ id: paymentMethodId }),
-        });
-        const data = await response.json().catch(() => ({}));
-        if (!response.ok || data.error) {
-          holdError = data.error || "Could not make the new card the default card";
-        } else {
-          holdAmount = Number(data.holdAmount || 0);
-        }
+        holdAmount = await setDefaultCard(paymentMethodId);
       } catch (error: any) {
         holdError = error?.message || "Could not make the new card the default card";
       }
@@ -178,19 +206,9 @@ export default function PaymentMethodsPage() {
     if (!token || card.isDefault) return;
     try {
       setBusyId(card.id);
-      const response = await fetch("/api/payment-methods", {
-        method: "PATCH",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({ id: card.id }),
-      });
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok || data.error) throw new Error(data.error || "Could not update the default card");
+      // The call reports the real amount held: one $20 hold per open job.
+      const heldAmount = await setDefaultCard(card.id);
       setCards((current) => current.map((item) => ({ ...item, isDefault: item.id === card.id })));
-      // The response reports the real amount held: one $20 hold per open job.
-      const heldAmount = Number(data.holdAmount || 0);
       toast.success(
         heldAmount > 0
           ? `Default card updated — ${formatHold(heldAmount)} authorized, not charged`

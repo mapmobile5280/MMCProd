@@ -136,10 +136,18 @@ export async function calculateOrderTax(input: {
     const calculatedSalesTax = round2(Number(calculation.tax_amount_exclusive || 0) / 100);
     const taxableBase = round2(lines.reduce((sum, line) => sum + line.amount, 0) + shipping);
 
-    // Stripe charged nothing because it has no registration for this state, so
-    // the shop's own rate applies instead of collecting no sales tax at all.
+    // Stripe answers 0 for two very different reasons: no registration in this
+    // state ("not_collecting"), or a line that is not taxable at all. The shop's
+    // own rate may only stand in for the first one, otherwise a non-taxable line
+    // would be taxed.
+    const reasons = (calculation.line_items?.data || []).map(
+      (item) => (item as { taxability_reason?: string | null }).taxability_reason ?? null
+    );
+    const noRegistration = reasons.length > 0 && reasons.every((reason) => reason === "not_collecting");
+
     const useFallback =
       calculatedSalesTax === 0 &&
+      noRegistration &&
       FALLBACK_TAX_RATE_PERCENT > 0 &&
       FALLBACK_STATES.has(address.state);
 

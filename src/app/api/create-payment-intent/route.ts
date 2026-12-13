@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import type Stripe from 'stripe';
 import { stripe, stripeGatewayBlocked } from '@/lib/stripe';
 import { createClient } from '@supabase/supabase-js';
 import { fetchBookingWithRelations } from '@/lib/booking-relations';
@@ -18,6 +19,20 @@ const supabase = createClient(
 
 const MIN_CHARGE_CENTS = 50;
 const CHECKOUT_TTL_MS = 30 * 60 * 1000;
+
+/**
+ * One payment attempt per booking, plan and amount inside a minute. A retried
+ * request reuses the first intent instead of making a second one, and a new
+ * attempt a minute later gets a new key.
+ */
+function createIntent(params: Stripe.PaymentIntentCreateParams) {
+  if (!stripe) throw new Error('Stripe is not configured');
+  const meta = params.metadata || {};
+  const scope = [meta.booking_id || 'no-booking', meta.payment_plan || meta.type || 'charge'].join('-');
+  return stripe.paymentIntents.create(params, {
+    idempotencyKey: `pi-${scope}-${params.amount}-${Math.floor(Date.now() / 60000)}`,
+  });
+}
 
 type CartLineInput = {
   id: string;
@@ -226,7 +241,7 @@ async function createArrivalIntent(charge: ArrivalFeeCharge) {
   const amountDue = round2(depositAmount + ARRIVAL_FEE);
   const remainingBalance = Math.max(0, round2(totalAmount - paidAmount - depositAmount));
 
-  const paymentIntent = await stripe.paymentIntents.create({
+  const paymentIntent = await createIntent({
     amount: Math.round(amountDue * 100),
     currency: 'usd',
     automatic_payment_methods: { enabled: true },
@@ -520,7 +535,7 @@ export async function POST(request: NextRequest) {
         });
       }
 
-      const paymentIntent = await stripe.paymentIntents.create({
+      const paymentIntent = await createIntent({
         amount: bookingAmountCents,
         currency: 'usd',
         automatic_payment_methods: { enabled: true },
@@ -830,7 +845,7 @@ export async function POST(request: NextRequest) {
 
       if (wantsSplit) {
         const remainingBalance = round2((totalCents - requestedCents) / 100);
-        const paymentIntent = await stripe.paymentIntents.create({
+        const paymentIntent = await createIntent({
           amount: requestedCents,
           currency: 'usd',
           automatic_payment_methods: { enabled: true },
@@ -927,7 +942,7 @@ export async function POST(request: NextRequest) {
 
           const depositAmount = depositDue(total);
           const remainingBalance = Math.max(0, round2(total - depositAmount));
-          const paymentIntent = await stripe.paymentIntents.create({
+          const paymentIntent = await createIntent({
             amount: Math.round(depositAmount * 100),
             currency: 'usd',
             automatic_payment_methods: { enabled: true },
@@ -961,7 +976,7 @@ export async function POST(request: NextRequest) {
           });
         }
 
-        const paymentIntent = await stripe.paymentIntents.create({
+        const paymentIntent = await createIntent({
           amount: Math.round(total * 100),
           currency: 'usd',
           automatic_payment_methods: { enabled: true },
