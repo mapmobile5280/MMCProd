@@ -1154,13 +1154,19 @@ async function returnProcess({ session, fields }: ActionContext): Promise<ErpAct
             amount: Math.round(refundTotal * 100),
             metadata: { invoice_number: invoiceNumber, screen: "1.3", reason, return_number: returnNumber },
           },
-          { idempotencyKey: `erp-return-refund-${returnNumber}` }
+          // Built from what this return does, not from a clock: a post retried
+          // after a timeout sends the same key and cannot refund twice.
+          { idempotencyKey: `erp-return-refund-${invoiceNumber}-${productCode}-${qty}-${alreadyReturned}` }
         );
         stripeRefundId = refund.id;
-        stripeNote =
-          gateway === "live"
-            ? ` Card refund ${refund.id} sent to the live Stripe gateway.`
-            : ` Card refund ${refund.id} sent to the Stripe TEST gateway; no real money moved.`;
+        if (refund.status !== "succeeded") {
+          stripeNote = ` Card refund ${refund.id} was accepted by Stripe and is ${refund.status}; the money has not left yet.`;
+        } else {
+          stripeNote =
+            gateway === "live"
+              ? ` Card refund ${refund.id} sent to the live Stripe gateway.`
+              : ` Card refund ${refund.id} sent to the Stripe TEST gateway; no real money moved.`;
+        }
       } catch (error) {
         return {
           tone: "error",

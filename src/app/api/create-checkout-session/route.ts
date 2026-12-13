@@ -179,7 +179,6 @@ export async function POST(request: NextRequest) {
       line_items,
       mode: 'payment',
       automatic_tax: { enabled: true },
-      customer_update: { address: 'auto' },
       success_url: bookingId 
         ? `${origin}/book?success=true&booking_id=${bookingId}` 
         : `${origin}/checkout/success`,
@@ -198,7 +197,9 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ url: session.url });
   } catch (err: unknown) {
     console.error('Checkout Session Error:', err);
-    const message = err instanceof Error ? err.message : 'Internal server error';
-    return NextResponse.json({ error: message }, { status: 500 });
+    return NextResponse.json(
+      { error: 'Checkout could not be started. Please try again.' },
+      { status: 500 }
+    );
   }
 }

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { stripe, stripeGatewayBlocked } from '@/lib/stripe';
 import { createClient } from '@supabase/supabase-js';
 import { fetchBookingWithRelations } from '@/lib/booking-relations';
+import { requireStaff } from '@/lib/api-auth';
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -9,6 +10,10 @@ const supabase = createClient(
 );
 
 export async function POST(request: NextRequest) {
+  // Only a signed-in staff member may start a charge on a job.
+  const auth = await requireStaff(request, { roles: ['admin', 'technician'] });
+  if ('response' in auth) return auth.response;
+
   if (!stripe) {
     return NextResponse.json({ error: 'Stripe is not configured.' }, { status: 503 });
   }
@@ -64,8 +69,12 @@ export async function POST(request: NextRequest) {
       },
     });
   } catch (err: unknown) {
+    // Stripe's own message is written for developers; the technician gets a
+    // plain sentence and the detail goes to the log.
     console.error('Technician Payment Intent Error:', err);
-    const message = err instanceof Error ? err.message : 'Internal server error';
-    return NextResponse.json({ error: message }, { status: 500 });
+    return NextResponse.json(
+      { error: 'The card charge could not be started. Please try again.' },
+      { status: 500 }
+    );
   }
 }

@@ -32,11 +32,16 @@ export async function findOrCreateStripeCustomer({
       }
     }
 
-    return await stripe.customers.create({
-      email: normalizedEmail || undefined,
-      name: name || undefined,
-      metadata: { user_id: userId },
-    });
+    // One account gets one Stripe customer: a retried request reuses the first
+    // customer instead of making a second one.
+    return await stripe.customers.create(
+      {
+        email: normalizedEmail || undefined,
+        name: name || undefined,
+        metadata: { user_id: userId },
+      },
+      { idempotencyKey: `customer-${userId}` }
+    );
   } catch (error) {
     console.error("Stripe customer lookup failed:", error);
     return null;

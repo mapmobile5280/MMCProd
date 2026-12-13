@@ -393,13 +393,6 @@ export async function POST(request: NextRequest) {
     }
 
     if (body.action === "refund") {
-      // A production server with a test key would report a refund that never
-      // reached the customer's card.
-      const gatewayBlocked = stripeGatewayBlocked();
-      if (gatewayBlocked) {
-        return NextResponse.json({ error: gatewayBlocked }, { status: 503 });
-      }
-
       const amount = round2(Number(body.amount));
       if (!(amount > 0)) return NextResponse.json({ error: "Amount must be greater than zero" }, { status: 400 });
 
@@ -468,7 +461,14 @@ export async function POST(request: NextRequest) {
       }
 
       let refundedViaStripe = false;
+      let stripeRefundId: string | null = null;
+      let refundStatus: string | null = null;
       if (paymentIntentId && stripe) {
+        // Only a card refund needs the live gateway. A cash refund must still
+        // work on a server that holds no live key.
+        const gatewayBlocked = stripeGatewayBlocked();
+        if (gatewayBlocked) return NextResponse.json({ error: gatewayBlocked }, { status: 503 });
+
         const refund = await stripe.refunds.create(
           {
             payment_intent: paymentIntentId,
@@ -483,17 +483,21 @@ export async function POST(request: NextRequest) {
             )}`,
           }
         );
-        refundedViaStripe = Boolean(refund.id);
+        stripeRefundId = refund.id;
+        refundStatus = refund.status;
+        refundedViaStripe = refund.status === "succeeded";
       }
 
       const { error } = await supabase.from("booking_payments").insert({
         booking_id: booking.id,
         amount: -amount,
-        payment_intent_id: `refund-${randomUUID()}`,
-        payment_method: refundedViaStripe ? "card" : "cash",
+        // Keyed by the Stripe refund so the row can be traced back to Stripe.
+        payment_intent_id: stripeRefundId ? `stripe-refund-${stripeRefundId}` : `refund-${randomUUID()}`,
+        payment_method: stripeRefundId ? "card" : "cash",
         payment_type: "refund",
         performed_by: auth.operator.id,
-        status: "succeeded",
+        // A pending refund only counts once Stripe says it succeeded.
+        status: refundStatus && refundStatus !== "succeeded" ? "pending" : "succeeded",
         notes: String(body.reason || "Refund issued from the job console").slice(0, 300),
       });
       if (error) return NextResponse.json({ error: error.message }, { status: 400 });
@@ -512,7 +516,7 @@ export async function POST(request: NextRequest) {
       });
 
       return NextResponse.json(
-        { ok: true, refundedViaStripe, balance },
+        { ok: true, refundedViaStripe, refundStatus, balance },
         { headers: { "Cache-Control": "no-store" } }
       );
     }

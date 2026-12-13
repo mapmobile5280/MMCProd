@@ -54,14 +54,18 @@ export async function POST(request: NextRequest) {
         }
       }
       await processPayment(paymentIntent.metadata, paymentIntent.id, paymentIntent.amount, paymentIntent.receipt_email || undefined);
-    } else if (event.type === 'checkout.session.completed') {
+    } else if (
+      event.type === 'checkout.session.completed' ||
+      event.type === 'checkout.session.async_payment_succeeded'
+    ) {
       const session = event.data.object as Stripe.Checkout.Session;
       const sessionIntent =
         typeof session.payment_intent === 'string'
           ? session.payment_intent
           : session.payment_intent?.id;
-      // A delayed payment method finishes after the session, with no intent yet.
-      if (sessionIntent) {
+      // A delayed payment method finishes after the session. Only a paid
+      // session is settled; an unpaid one is left for its own event.
+      if (sessionIntent && session.payment_status === 'paid') {
         await processPayment(session.metadata || {}, sessionIntent, session.amount_total || 0, session.customer_details?.email || undefined);
       }
     } else if (event.type === 'charge.refunded') {

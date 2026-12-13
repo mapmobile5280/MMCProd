@@ -105,6 +105,17 @@ export async function POST(request: NextRequest) {
         : 0;
       const billablePaymentAmount = Math.max(0, Math.round((paymentAmount - arrivalFeeAmount) * 100) / 100);
 
+      // A repeated confirm must not make a second order for the same payment:
+      // if this intent is already in the ledger, use the booking it paid.
+      if (!bookingId) {
+        const { data: settled } = await supabase
+          .from('booking_payments')
+          .select('booking_id')
+          .eq('payment_intent_id', paymentIntentId)
+          .maybeSingle();
+        if (settled?.booking_id) bookingId = settled.booking_id;
+      }
+
       // If no booking exists, create one from metadata
       if (!bookingId && (metadata.type === 'cart_with_install' || metadata.type === 'arrival_fee' || isDeposit)) {
         const { data: newBooking, error: createError } = await supabase
@@ -289,7 +300,10 @@ export async function POST(request: NextRequest) {
       message: 'Payment not yet complete'
     });
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : 'Internal server error';
-    return NextResponse.json({ error: message }, { status: 500 });
+    console.error('Confirm payment error:', err);
+    return NextResponse.json(
+      { error: 'The payment could not be recorded. Please try again.' },
+      { status: 500 }
+    );
   }
 }

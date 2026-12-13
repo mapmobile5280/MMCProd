@@ -74,6 +74,8 @@ function CheckoutForm({ bookingId, amount, serviceName, agreedToTOS, setAgreedTo
     const { error: submitError, paymentIntent } = await stripe.confirmPayment({
       elements,
       redirect: "if_required",
+      // Redirect-based methods (bank apps, wallets) need a way back.
+      confirmParams: { return_url: window.location.href },
     });
 
     if (submitError) {

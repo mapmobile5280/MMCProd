@@ -1016,9 +1016,10 @@ export async function POST(request: NextRequest) {
           totalAmount: total,
         });
       } catch (err) {
+        // Stripe's message is written for developers; the buyer gets one plain
+        // sentence and the detail stays in the log.
         console.error('Failed to create payment intent:', err);
-        const message = err instanceof Error ? err.message : 'Failed to initialize payment';
-        return failAndCleanup(booking.id, message);
+        return failAndCleanup(booking.id, 'The card payment could not be started. Please try again.', 503);
       }
     }
 
@@ -1032,7 +1033,9 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'Booking ID or cart items required' }, { status: 400 });
   } catch (err: unknown) {
     console.error('Payment Intent Error:', err);
-    const message = err instanceof Error ? err.message : 'Internal server error';
-    return NextResponse.json({ error: message }, { status: 500 });
+    return NextResponse.json(
+      { error: 'The card payment could not be started. Please try again.' },
+      { status: 500 }
+    );
   }
 }

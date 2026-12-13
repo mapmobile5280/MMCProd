@@ -160,7 +160,10 @@ export async function POST(request: NextRequest) {
       alreadyRecorded: settlement.alreadyRecorded,
     });
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : 'Internal server error';
-    return NextResponse.json({ error: message }, { status: 500 });
+    console.error('Split payment confirm error:', err);
+    return NextResponse.json(
+      { error: 'The payment could not be recorded. Please try again.' },
+      { status: 500 }
+    );
   }
 }

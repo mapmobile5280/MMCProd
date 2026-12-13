@@ -1,13 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { stripe } from '@/lib/stripe';
-import { createClient } from '@supabase/supabase-js';
-
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
-);
+import { supabaseAdmin as supabase } from '@/lib/supabase-admin';
+import { requireStaff } from '@/lib/api-auth';
 
 export async function POST(request: NextRequest) {
+  // Only a signed-in staff member may record a charge on a job.
+  const auth = await requireStaff(request, { roles: ['admin', 'technician'] });
+  if ('response' in auth) return auth.response;
+
   if (!stripe) {
     return NextResponse.json({ error: 'Stripe is not configured.' }, { status: 503 });
   }
@@ -34,6 +34,23 @@ export async function POST(request: NextRequest) {
     }
 
     const paymentAmount = paymentIntent.amount / 100;
+
+    // A retried confirm must not record the charge, or raise the job total,
+    // a second time.
+    const { data: existingPayment } = await supabase
+      .from('booking_payments')
+      .select('id')
+      .eq('payment_intent_id', paymentIntentId)
+      .maybeSingle();
+
+    if (existingPayment) {
+      return NextResponse.json({
+        success: true,
+        status: paymentIntent.status,
+        alreadyRecorded: true,
+        amount: paymentAmount,
+      });
+    }
 
     const { data: booking, error: bookingError } = await supabase
       .from('bookings')
@@ -136,7 +153,10 @@ export async function POST(request: NextRequest) {
       newTotalAmount,
     });
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : 'Internal server error';
-    return NextResponse.json({ error: message }, { status: 500 });
+    console.error('Technician payment confirm error:', err);
+    return NextResponse.json(
+      { error: 'The payment could not be recorded. Please try again.' },
+      { status: 500 }
+    );
   }
 }

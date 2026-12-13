@@ -73,6 +73,8 @@ function PaymentForm({ clientSecret, amount, onSuccess, agreedToTOS, cardProgres
     const { error, paymentIntent } = await stripe.confirmPayment({
       elements,
       redirect: "if_required",
+      // Redirect-based methods (bank apps, wallets) need a way back.
+      confirmParams: { return_url: window.location.href },
     });
 
     if (error) {
@@ -149,6 +151,8 @@ function ArrivalFeeForm({ clientSecret, amount, onSuccess, onCancel }: ArrivalFe
     const { error, paymentIntent } = await stripe.confirmPayment({
       elements,
       redirect: "if_required",
+      // Redirect-based methods (bank apps, wallets) need a way back.
+      confirmParams: { return_url: window.location.href },
     });
 
     if (error) {

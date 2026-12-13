@@ -257,7 +257,7 @@ export async function DELETE(request: NextRequest) {
     }
 
     if (active.count) {
-      const methods = await stripe.paymentMethods.list({ customer: customer.id, type: "card" });
+      const methods = await stripe.paymentMethods.list({ customer: customer.id, type: "card", limit: 100 });
       const defaultMethod = customer.invoice_settings?.default_payment_method;
       const defaultId =
         typeof defaultMethod === "string" ? defaultMethod : defaultMethod?.id ?? null;
@@ -282,6 +282,17 @@ export async function DELETE(request: NextRequest) {
           { status: 409 }
         );
       }
+    }
+
+    // Detaching the default card leaves a default that points at a dead card,
+    // so later charges fail on an id Stripe no longer knows. Clear it first.
+    const currentDefault = customer.invoice_settings?.default_payment_method;
+    const currentDefaultId =
+      typeof currentDefault === "string" ? currentDefault : currentDefault?.id ?? null;
+    if (currentDefaultId === id) {
+      await stripe.customers.update(customer.id, {
+        invoice_settings: { default_payment_method: "" },
+      });
     }
 
     await stripe.paymentMethods.detach(id);

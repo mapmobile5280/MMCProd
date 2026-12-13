@@ -80,8 +80,16 @@ export async function GET(request: NextRequest) {
     }),
     timed("stripe", "Stripe API", async () => {
       if (!stripe) throw new Error("STRIPE_SECRET_KEY is not set");
+      // Reaching the test gateway on a production deployment is a failure, not
+      // a pass: checkout refuses every card payment there.
+      const mode = stripeMode();
+      if (process.env.VERCEL_ENV === "production" && mode !== "live") {
+        throw new Error(
+          `${mode} gateway on a production deployment — card payments and refunds are refused until the live keys are set`
+        );
+      }
       const recent = await stripe.paymentIntents.list({ limit: 1 });
-      return `${stripeMode()} gateway reachable (${recent.data.length} recent intent${recent.data.length === 1 ? "" : "s"})`;
+      return `${mode} gateway reachable (${recent.data.length} recent intent${recent.data.length === 1 ? "" : "s"})`;
     }),
     // The browser key and the server key must belong to the same gateway, or
     // the card form cannot confirm the payment the server created.
@@ -101,7 +109,11 @@ export async function GET(request: NextRequest) {
       return `${mode} key pair`;
     }),
     timed("stripe-webhook", "Stripe webhook secret", async () => {
-      if (!process.env.STRIPE_WEBHOOK_SECRET) throw new Error("STRIPE_WEBHOOK_SECRET is not set");
+      const secret = process.env.STRIPE_WEBHOOK_SECRET || "";
+      if (!secret) throw new Error("STRIPE_WEBHOOK_SECRET is not set");
+      if (!secret.startsWith("whsec_")) {
+        throw new Error("STRIPE_WEBHOOK_SECRET is not a signing secret (it must start with whsec_)");
+      }
       return "configured";
     }),
     // Notification and carrier channels are optional at boot, but the shop has to
