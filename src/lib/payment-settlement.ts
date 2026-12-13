@@ -1,4 +1,4 @@
-import { stripe } from '@/lib/stripe';
+import { stripe, stripeGatewayBlocked } from '@/lib/stripe';
 import { supabaseAdmin as supabase } from '@/lib/supabase-admin';
 import { billablePaidAmount, round2, type LedgerRow } from '@/lib/payment-plans';
 
@@ -51,6 +51,8 @@ export async function recordBookingPayment(
   input: RecordBookingPaymentInput
 ): Promise<RecordBookingPaymentResult> {
   if (!stripe) return { ok: false, error: 'Stripe is not configured.' };
+  const gatewayBlocked = stripeGatewayBlocked();
+  if (gatewayBlocked) return { ok: false, error: gatewayBlocked };
 
   const grossAmount = round2(Number(input.amount) || 0);
   if (!(grossAmount > 0)) {
@@ -112,7 +114,13 @@ export async function recordBookingPayment(
         if (refundCents > 0) {
           try {
             await stripe.refunds.create(
-              { payment_intent: input.paymentIntentId, amount: refundCents },
+              {
+                payment_intent: input.paymentIntentId,
+                amount: refundCents,
+                // Tagged so the Stripe webhook never records this refund again:
+                // the ledger row below already does.
+                metadata: { source: "overpay", booking_id: input.bookingId },
+              },
               { idempotencyKey: `refund-overpay-${input.paymentIntentId}` }
             );
             refundedAmount = refundCents / 100;

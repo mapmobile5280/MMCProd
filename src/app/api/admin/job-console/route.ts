@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { requireOperator } from "@/lib/admin-auth";
 import { round2 } from "@/lib/payment-plans";
 import { normalizePromoCode } from "@/lib/promo";
-import { stripe } from "@/lib/stripe";
+import { stripe, stripeGatewayBlocked } from "@/lib/stripe";
 import {
   chargeRestockingFee,
   isLateChange,
@@ -393,6 +393,13 @@ export async function POST(request: NextRequest) {
     }
 
     if (body.action === "refund") {
+      // A production server with a test key would report a refund that never
+      // reached the customer's card.
+      const gatewayBlocked = stripeGatewayBlocked();
+      if (gatewayBlocked) {
+        return NextResponse.json({ error: gatewayBlocked }, { status: 503 });
+      }
+
       const amount = round2(Number(body.amount));
       if (!(amount > 0)) return NextResponse.json({ error: "Amount must be greater than zero" }, { status: 400 });
 
@@ -462,11 +469,20 @@ export async function POST(request: NextRequest) {
 
       let refundedViaStripe = false;
       if (paymentIntentId && stripe) {
-        const refund = await stripe.refunds.create({
-          payment_intent: paymentIntentId,
-          amount: Math.round(amount * 100),
-          metadata: { booking_id: booking.id, issued_by: by, reason: String(body.reason || "").slice(0, 200) },
-        });
+        const refund = await stripe.refunds.create(
+          {
+            payment_intent: paymentIntentId,
+            amount: Math.round(amount * 100),
+            metadata: { booking_id: booking.id, issued_by: by, reason: String(body.reason || "").slice(0, 200) },
+          },
+          {
+            // A retried request must not refund the card twice. The same job and
+            // amount inside ten minutes reuses the first refund.
+            idempotencyKey: `job-refund-${booking.id}-${Math.round(amount * 100)}-${Math.floor(
+              Date.now() / 600000
+            )}`,
+          }
+        );
         refundedViaStripe = Boolean(refund.id);
       }
 

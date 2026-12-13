@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { stripe } from '@/lib/stripe';
+import { stripe, stripeGatewayBlocked } from '@/lib/stripe';
 import { createClient } from '@supabase/supabase-js';
 import { fetchBookingWithRelations } from '@/lib/booking-relations';
 
@@ -11,6 +11,11 @@ const supabase = createClient(
 export async function POST(request: NextRequest) {
   if (!stripe) {
     return NextResponse.json({ error: 'Stripe is not configured.' }, { status: 503 });
+  }
+
+  const gatewayBlocked = stripeGatewayBlocked();
+  if (gatewayBlocked) {
+    return NextResponse.json({ error: gatewayBlocked }, { status: 503 });
   }
 
   try {

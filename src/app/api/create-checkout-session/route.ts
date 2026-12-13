@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { stripe } from '@/lib/stripe';
+import { stripe, stripeGatewayBlocked } from '@/lib/stripe';
+import { CO_RETAIL_DELIVERY_FEE } from '@/lib/stripe-tax';
 import { createClient } from '@supabase/supabase-js';
 
 const supabase = createClient(
@@ -30,6 +31,11 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'Stripe is not configured.' }, { status: 503 });
   }
 
+  const gatewayBlocked = stripeGatewayBlocked();
+  if (gatewayBlocked) {
+    return NextResponse.json({ error: gatewayBlocked }, { status: 503 });
+  }
+
   try {
     const { bookingId, cartItems } = await request.json();
 
@@ -41,8 +47,8 @@ export async function POST(request: NextRequest) {
     const metadata: any = {};
     const origin = request.headers.get('origin') || 'http://localhost:3000';
 
-    // Colorado Retail Delivery Fee (current rate until June 30, 2025)
-    const CO_RETAIL_DELIVERY_FEE_CENTS = 29;
+    // The same Colorado Retail Delivery Fee that /api/tax/calculate charges.
+    const CO_RETAIL_DELIVERY_FEE_CENTS = Math.round(CO_RETAIL_DELIVERY_FEE * 100);
 
     // Handle Booking
     if (bookingId) {

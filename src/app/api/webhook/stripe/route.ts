@@ -8,6 +8,7 @@ import { redeemBookingPromo } from '@/lib/promo';
 import { depositFor } from '@/lib/payment-plans';
 import { saveCardOnFileFromPaymentIntent } from '@/lib/card-on-file';
 import { sendAppointmentConfirmation } from '@/lib/appointment-notifications';
+import { CO_RETAIL_DELIVERY_FEE } from '@/lib/stripe-tax';
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -55,7 +56,18 @@ export async function POST(request: NextRequest) {
       await processPayment(paymentIntent.metadata, paymentIntent.id, paymentIntent.amount, paymentIntent.receipt_email || undefined);
     } else if (event.type === 'checkout.session.completed') {
       const session = event.data.object as Stripe.Checkout.Session;
-      await processPayment(session.metadata || {}, session.payment_intent as string, session.amount_total || 0, session.customer_details?.email || undefined);
+      const sessionIntent =
+        typeof session.payment_intent === 'string'
+          ? session.payment_intent
+          : session.payment_intent?.id;
+      // A delayed payment method finishes after the session, with no intent yet.
+      if (sessionIntent) {
+        await processPayment(session.metadata || {}, sessionIntent, session.amount_total || 0, session.customer_details?.email || undefined);
+      }
+    } else if (event.type === 'charge.refunded') {
+      await handleChargeRefunded(event.data.object as Stripe.Charge);
+    } else if (event.type === 'charge.dispute.created') {
+      await handleDisputeCreated(event.data.object as Stripe.Dispute);
     }
   } catch (err) {
     console.error(`Error processing ${event.type}:`, err);
@@ -88,6 +100,18 @@ async function handleCartPurchase(paymentId: string, cartItemsStr: string, amoun
 
   if (!Array.isArray(cartItems) || cartItems.length === 0) {
     console.error('Invalid cart_items');
+    return;
+  }
+
+  // Stripe can deliver the same event twice. One payment must make one order,
+  // so an order already saved for this intent is returned unchanged.
+  const { data: existingOrder } = await supabase
+    .from('bookings')
+    .select('id')
+    .eq('metadata->>stripe_payment_id', paymentId)
+    .maybeSingle();
+  if (existingOrder) {
+    console.info('Cart purchase already recorded for intent:', paymentId);
     return;
   }
 
@@ -188,6 +212,141 @@ async function handleCartPurchase(paymentId: string, cartItemsStr: string, amoun
   console.log('Cart purchase booking created:', booking.id, 'with customer number:', customerNumber);
 }
 
+const round2 = (value: number) => Math.round(value * 100) / 100;
+
+/** The ledger is the balance: every change writes it, then recalculates. */
+async function recomputeBookingBalance(bookingId: string) {
+  const { data: booking } = await supabase
+    .from('bookings')
+    .select('total_amount')
+    .eq('id', bookingId)
+    .maybeSingle();
+
+  const { data: rows } = await supabase
+    .from('booking_payments')
+    .select('amount, status')
+    .eq('booking_id', bookingId);
+
+  const collected = round2(
+    (rows || [])
+      .filter((row) => row.status === 'succeeded')
+      .reduce((sum, row) => sum + Number(row.amount || 0), 0)
+  );
+  const paid = Math.max(0, collected);
+  const total = round2(Number(booking?.total_amount || 0));
+  const paymentStatus = paid <= 0 ? 'unpaid' : paid + 0.001 >= total ? 'paid' : 'partial';
+
+  await supabase
+    .from('bookings')
+    .update({ paid_amount: paid, payment_status: paymentStatus })
+    .eq('id', bookingId);
+}
+
+/**
+ * A refund made in the Stripe dashboard never passes through this app, so the
+ * ledger would still show the customer as paid. Each such refund is recorded
+ * once, keyed by the Stripe refund id, and the balance is recalculated.
+ */
+async function handleChargeRefunded(charge: Stripe.Charge) {
+  const paymentIntentId =
+    typeof charge.payment_intent === 'string'
+      ? charge.payment_intent
+      : charge.payment_intent?.id;
+  if (!paymentIntentId) return;
+
+  // Refunds made by this app carry our own metadata and are already recorded:
+  // the overpayment refund in payment-settlement.ts, the ERP return refund and
+  // the job console refund. Only a refund made by hand in Stripe is recorded
+  // here.
+  const refunds = (charge.refunds?.data || []).filter(
+    (refund) =>
+      refund.status === 'succeeded' &&
+      !refund.metadata?.source &&
+      !refund.metadata?.booking_id &&
+      !refund.metadata?.invoice_number &&
+      !refund.metadata?.return_number
+  );
+
+  for (const refund of refunds) {
+    const ledgerId = `stripe-refund-${refund.id}`;
+    const { data: alreadyRecorded } = await supabase
+      .from('booking_payments')
+      .select('id')
+      .eq('payment_intent_id', ledgerId)
+      .maybeSingle();
+    if (alreadyRecorded) continue;
+
+    const { data: payment } = await supabase
+      .from('booking_payments')
+      .select('booking_id')
+      .eq('payment_intent_id', paymentIntentId)
+      .maybeSingle();
+
+    if (!payment?.booking_id) {
+      // ERP invoice money is recorded by the return screen, not this ledger.
+      console.info('Refund on an intent with no booking ledger row:', paymentIntentId, refund.id);
+      continue;
+    }
+
+    const { error: recordError } = await supabase.from('booking_payments').insert({
+      booking_id: payment.booking_id,
+      payment_intent_id: ledgerId,
+      amount: -round2(refund.amount / 100),
+      payment_type: 'refund',
+      status: 'succeeded',
+      payment_method: 'card',
+      notes: `Refund ${refund.id} made in Stripe`,
+    });
+
+    if (recordError) {
+      console.error('Failed to record a Stripe dashboard refund:', recordError);
+      continue;
+    }
+
+    await recomputeBookingBalance(payment.booking_id);
+    await supabase.from('audits').insert({
+      action: 'REFUND',
+      entity_type: 'booking',
+      entity_id: payment.booking_id,
+      metadata: {
+        source: 'stripe_webhook',
+        stripe_refund_id: refund.id,
+        payment_intent_id: paymentIntentId,
+        amount: round2(refund.amount / 100),
+      },
+    });
+  }
+}
+
+/** A disputed charge is money at risk, so it is written where staff look. */
+async function handleDisputeCreated(dispute: Stripe.Dispute) {
+  const paymentIntentId =
+    typeof dispute.payment_intent === 'string'
+      ? dispute.payment_intent
+      : dispute.payment_intent?.id;
+
+  const { data: payment } = paymentIntentId
+    ? await supabase
+        .from('booking_payments')
+        .select('booking_id')
+        .eq('payment_intent_id', paymentIntentId)
+        .maybeSingle()
+    : { data: null };
+
+  await supabase.from('audits').insert({
+    action: 'DISPUTE_OPENED',
+    entity_type: payment?.booking_id ? 'booking' : 'stripe',
+    entity_id: payment?.booking_id || dispute.id,
+    metadata: {
+      dispute_id: dispute.id,
+      amount: dispute.amount / 100,
+      reason: dispute.reason,
+      status: dispute.status,
+      payment_intent_id: paymentIntentId || null,
+    },
+  });
+}
+
 async function handleBookingPayment(paymentId: string, bookingId: string, amountCents: number, metadata: Stripe.Metadata, stripeEmail?: string) {
     const { data: booking, error: bookingFetchError } = await supabase
       .from('bookings')
@@ -266,7 +425,7 @@ async function handleBookingPayment(paymentId: string, bookingId: string, amount
       customer_email: email,
       payment_method: isArrivalFee ? 'arrival' : isDeposit || downPaymentMet ? 'deposit' : 'card',
       co_retail_delivery_fee_applied: isColoradoFee,
-      fee_amount: isColoradoFee ? 0.29 : 0
+      fee_amount: isColoradoFee ? CO_RETAIL_DELIVERY_FEE : 0
     };
 
     if (confirmsBooking) {

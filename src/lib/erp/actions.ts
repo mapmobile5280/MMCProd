@@ -1,5 +1,5 @@
 import { supabaseAdmin } from "@/lib/supabase-admin";
-import { stripe } from "@/lib/stripe";
+import { stripe, stripeGatewayBlocked, stripeMode } from "@/lib/stripe";
 import { canOpenErpSection, canOverride, type ErpRole } from "./rbac";
 import { hashPin } from "./session";
 import { defaultErpRole, isErpRole } from "./rbac";
@@ -1113,13 +1113,24 @@ async function returnProcess({ session, fields }: ActionContext): Promise<ErpAct
   // invoice names a Stripe payment, the refund is sent now; when it does not,
   // the return is still recorded and the card refund is done by hand in the
   // Stripe dashboard.
+  // Stamped before the refund so a retried post sends the same idempotency key
+  // and never refunds the card twice.
+  const returnNumber = stamp("RT");
   const cardRefund = refundTender === "CARD" && method !== "STORE CREDIT";
   const paymentIntentId = String(sale.stripe_payment_intent_id ?? "");
   let stripeRefundId: string | null = null;
   let stripeNote = "";
   if (cardRefund) {
-    if (!stripe) {
+    const gateway = stripeMode();
+    if (!stripe || gateway === "none") {
       stripeNote = " Stripe is not configured, so the card refund was not sent.";
+    } else if (stripeGatewayBlocked()) {
+      // The live shop must refund through the live gateway. A test refund would
+      // report success while the customer's real card stays charged.
+      return {
+        tone: "error",
+        text: "CPF4132 - This server has no live Stripe key, so no card refund was sent. Post the return as STORE CREDIT, or ask an administrator to set the live Stripe keys.",
+      };
     } else if (!paymentIntentId.startsWith("pi_")) {
       stripeNote = " This invoice has no linked card charge, so refund the card in Stripe.";
     } else {
@@ -1137,13 +1148,19 @@ async function returnProcess({ session, fields }: ActionContext): Promise<ErpAct
         };
       }
       try {
-        const refund = await stripe.refunds.create({
-          payment_intent: paymentIntentId,
-          amount: Math.round(refundTotal * 100),
-          metadata: { invoice_number: invoiceNumber, screen: "1.3", reason },
-        });
+        const refund = await stripe.refunds.create(
+          {
+            payment_intent: paymentIntentId,
+            amount: Math.round(refundTotal * 100),
+            metadata: { invoice_number: invoiceNumber, screen: "1.3", reason, return_number: returnNumber },
+          },
+          { idempotencyKey: `erp-return-refund-${returnNumber}` }
+        );
         stripeRefundId = refund.id;
-        stripeNote = ` Card refund ${refund.id} sent to Stripe.`;
+        stripeNote =
+          gateway === "live"
+            ? ` Card refund ${refund.id} sent to the live Stripe gateway.`
+            : ` Card refund ${refund.id} sent to the Stripe TEST gateway; no real money moved.`;
       } catch (error) {
         return {
           tone: "error",
@@ -1153,7 +1170,6 @@ async function returnProcess({ session, fields }: ActionContext): Promise<ErpAct
     }
   }
 
-  const returnNumber = stamp("RT");
   let creditCode: string | null = null;
   if (refundTender === "STORE CREDIT") {
     creditCode = `CREDIT-${returnNumber.slice(-6)}`;

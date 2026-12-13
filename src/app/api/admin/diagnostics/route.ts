@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { requireOperator } from "@/lib/admin-auth";
-import { stripe } from "@/lib/stripe";
+import { stripe, stripeMode } from "@/lib/stripe";
 import { attachBookingRelations } from "@/lib/booking-relations";
 import { isUpsConfigured } from "@/lib/ups";
 import { isEmailConfigured } from "@/lib/email";
@@ -81,7 +81,24 @@ export async function GET(request: NextRequest) {
     timed("stripe", "Stripe API", async () => {
       if (!stripe) throw new Error("STRIPE_SECRET_KEY is not set");
       const recent = await stripe.paymentIntents.list({ limit: 1 });
-      return `reachable (${recent.data.length} recent intent${recent.data.length === 1 ? "" : "s"})`;
+      return `${stripeMode()} gateway reachable (${recent.data.length} recent intent${recent.data.length === 1 ? "" : "s"})`;
+    }),
+    // The browser key and the server key must belong to the same gateway, or
+    // the card form cannot confirm the payment the server created.
+    timed("stripe-keys", "Stripe key pair", async () => {
+      const publishable = process.env.NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY || "";
+      if (!publishable) {
+        throw new Error("NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY is not set — the card form cannot load");
+      }
+      const mode = stripeMode();
+      if (mode === "none") throw new Error("STRIPE_SECRET_KEY is not set");
+      const browserMode = /^(pk|rk)_live_/.test(publishable) ? "live" : "test";
+      if (browserMode !== mode) {
+        throw new Error(
+          `browser key is ${browserMode} and server key is ${mode} — card payments will fail`
+        );
+      }
+      return `${mode} key pair`;
     }),
     timed("stripe-webhook", "Stripe webhook secret", async () => {
       if (!process.env.STRIPE_WEBHOOK_SECRET) throw new Error("STRIPE_WEBHOOK_SECRET is not set");
