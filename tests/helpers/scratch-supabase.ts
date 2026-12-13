@@ -14,11 +14,30 @@
 
 export type Row = Record<string, any>;
 
+/** A plain UNIQUE column, the way the real table declares it. */
+export type UniqueRule = { table: string; column: string };
+
 export class ScratchSupabase {
   private tables = new Map<string, Row[]>();
 
+  constructor(private readonly options: { unique?: UniqueRule[] } = {}) {}
+
+  uniqueRule(table: string, column: string, value: unknown) {
+    if (value === null || value === undefined) return null;
+    const rule = (this.options.unique || []).find(
+      (entry) => entry.table === table && entry.column === column
+    );
+    if (!rule) return null;
+    const taken = this.tableRows(table).some((row) => row[column] === value);
+    return taken ? rule : null;
+  }
+
   /** The `auth.getUser()` calls that hub/bearer auth may make. */
-  auth = {
+  auth: {
+    getUser: (
+      _token: string
+    ) => Promise<{ data: { user: any }; error: any }>;
+  } = {
     getUser: async () => ({ data: { user: null }, error: new Error("no session") }),
   };
 
@@ -122,11 +141,25 @@ class ScratchQuery {
     const rows = this.db.tableRows(this.table);
 
     if (this.mode === "insert") {
-      const written = (this.inserted ?? []).map((values) => ({
-        id: crypto.randomUUID(),
-        ...values,
-      }));
-      rows.push(...written);
+      const written: Row[] = [];
+      for (const values of this.inserted ?? []) {
+        // Postgres refuses the whole insert on a duplicate key, with 23505.
+        for (const column of Object.keys(values)) {
+          const rule = this.db.uniqueRule(this.table, column, values[column]);
+          if (rule) {
+            return {
+              data: null,
+              error: {
+                message: `duplicate key value violates unique constraint "${this.table}_${rule.column}_key"`,
+                code: "23505",
+              },
+            };
+          }
+        }
+        const row = { id: crypto.randomUUID(), ...values };
+        rows.push(row);
+        written.push(row);
+      }
       return this.result(written, cardinality);
     }
 

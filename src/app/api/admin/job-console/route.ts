@@ -1,8 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { randomUUID } from "node:crypto";
-import { requireOperator } from "@/lib/admin-auth";
+import { IN_STORE_OPERATOR_ROLES, requireOperator } from "@/lib/admin-auth";
 import { round2 } from "@/lib/payment-plans";
+import { recomputeBookingBalance } from "@/lib/ledger";
+import { writeJobConsoleAudit, type OperatorActor } from "@/lib/job-audit";
 import { normalizePromoCode } from "@/lib/promo";
 import { stripe, stripeGatewayBlocked } from "@/lib/stripe";
 import {
@@ -26,42 +28,10 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 type OpsEntry = { at: string; by: string; role: string; action: string; detail: string };
 
-type OperatorActor = { id: string; email: string; role: string; name: string; mapId: string | null };
-
 /** Older jobs kept operator actions inside booking metadata; keep showing them. */
 function readLegacyOps(metadata: unknown): OpsEntry[] {
   const log = (metadata as Record<string, unknown> | null)?.ops_log;
   return Array.isArray(log) ? (log as OpsEntry[]) : [];
-}
-
-/**
- * Operator actions are written to the audits table so the admin audit view and
- * the job console read the same trail. metadata.source marks the console's own
- * entries, which is what the job log panel lists.
- */
-async function writeAudit(
-  bookingId: string,
-  actor: OperatorActor,
-  entry: { action: string; detail: string; metadata?: Record<string, unknown> }
-) {
-  const { error } = await supabase.from("audits").insert({
-    performed_by: actor.id,
-    performer_map_id: actor.mapId,
-    action: entry.action,
-    entity_type: "booking",
-    entity_id: bookingId,
-    metadata: {
-      source: "job_console",
-      detail: entry.detail,
-      operator_name: actor.name,
-      operator_email: actor.email,
-      operator_role: actor.role,
-      ...entry.metadata,
-    },
-  });
-
-  if (error) console.error("Job console audit write failed:", error.message);
-  return !error;
 }
 
 async function readAuditLog(bookingId: string, legacy: OpsEntry[]): Promise<OpsEntry[]> {
@@ -98,44 +68,8 @@ async function readAuditLog(bookingId: string, legacy: OpsEntry[]): Promise<OpsE
     .slice(0, 50);
 }
 
-/** The ledger is the balance, so every manual entry recalculates from it. */
-async function recomputeBalance(bookingId: string) {
-  const { data: booking } = await supabase
-    .from("bookings")
-    .select("total_amount, scheduled_time")
-    .eq("id", bookingId)
-    .maybeSingle();
-
-  const { data: rows } = await supabase
-    .from("booking_payments")
-    .select("amount, status")
-    .eq("booking_id", bookingId);
-
-  const collected = round2(
-    (rows || [])
-      .filter((row) => row.status === "succeeded")
-      .reduce((sum, row) => sum + Number(row.amount || 0), 0)
-  );
-  // Refunds can never push the balance below zero, whatever the ledger says.
-  const paid = Math.max(0, collected);
-
-  const total = round2(Number(booking?.total_amount || 0));
-  const paymentStatus = paid <= 0 ? "unpaid" : paid + 0.001 >= total ? "paid" : "partial";
-
-  await supabase
-    .from("bookings")
-    .update({
-      paid_amount: paid,
-      payment_status: paymentStatus,
-      ...(paymentStatus === "paid" ? { status: "confirmed" } : {}),
-    })
-    .eq("id", bookingId);
-
-  return { paid, total, paymentStatus };
-}
-
 export async function GET(request: NextRequest) {
-  const auth = await requireOperator(request);
+  const auth = await requireOperator(request, { roles: IN_STORE_OPERATOR_ROLES });
   if (!auth.ok) return auth.response;
 
   const id = request.nextUrl.searchParams.get("id");
@@ -325,7 +259,7 @@ async function detail(bookingId: string) {
 }
 
 export async function POST(request: NextRequest) {
-  const auth = await requireOperator(request);
+  const auth = await requireOperator(request, { roles: IN_STORE_OPERATOR_ROLES });
   if (!auth.ok) return auth.response;
 
   const body = await request.json().catch(() => null);
@@ -382,8 +316,8 @@ export async function POST(request: NextRequest) {
       });
       if (error) return NextResponse.json({ error: error.message }, { status: 400 });
 
-      const balance = await recomputeBalance(booking.id);
-      await writeAudit(booking.id, actor, {
+      const balance = await recomputeBookingBalance(booking.id);
+      await writeJobConsoleAudit(booking.id, actor, {
         action: `Manual ${method} payment`,
         detail: `$${amount.toFixed(2)}${body.salesman ? ` · salesman ${body.salesman}` : ""}${body.note ? ` · ${body.note}` : ""}`,
         metadata: { amount, method, salesman: body.salesman || null, note: body.note || null },
@@ -423,6 +357,49 @@ export async function POST(request: NextRequest) {
         (row) => Number(row.amount) > 0 && String(row.payment_intent_id || "").startsWith("pi_")
       );
 
+      // A split sale holds two kinds of money, so the refund has to say which
+      // one goes back. "auto" keeps the old behaviour: card first, then cash.
+      const tender = ["auto", "card", "cash"].includes(body.tender) ? body.tender : "auto";
+
+      // Cash can only go back if counter money was actually taken. Anything
+      // that did not come from a Stripe intent (cash, check, a manual card row)
+      // is money the store can hand back; Stripe refunds are not.
+      const counterMoney = (row: { payment_intent_id: string | null }) =>
+        !String(row.payment_intent_id || "").startsWith("pi_");
+
+      const cashCollected = round2(
+        (ledger || [])
+          .filter((row) => Number(row.amount) > 0 && counterMoney(row))
+          .reduce((sum, row) => sum + Number(row.amount), 0)
+      );
+      const cashRefunded = round2(
+        Math.abs(
+          (ledger || [])
+            .filter(
+              (row) =>
+                Number(row.amount) < 0 &&
+                !String(row.payment_intent_id || "").startsWith("stripe-refund")
+            )
+            .reduce((sum, row) => sum + Number(row.amount), 0)
+        )
+      );
+      const cashAvailable = round2(Math.max(0, cashCollected - cashRefunded));
+
+      if (tender === "cash" && amount > cashAvailable + 0.001) {
+        return NextResponse.json(
+          {
+            error: `Only $${cashAvailable.toFixed(2)} of this job was taken in cash, so a cash refund cannot be larger.`,
+          },
+          { status: 400 }
+        );
+      }
+      if (tender === "card" && !cardPayments.length) {
+        return NextResponse.json(
+          { error: "This job has no card payment to refund. Use a cash refund for this one." },
+          { status: 400 }
+        );
+      }
+
       // Card money can only be returned while Stripe still holds some. When a
       // job has several card payments, use the one with the most left rather
       // than the first one in the ledger.
@@ -430,14 +407,16 @@ export async function POST(request: NextRequest) {
       let cardAvailable = 0;
       let totalAvailable = 0;
 
-      if (!stripe && cardPayments.length) {
+      // A cash refund never touches the gateway, so a server without Stripe can
+      // still give cash back.
+      if (!stripe && cardPayments.length && tender !== "cash") {
         return NextResponse.json(
           { error: "Card money cannot be returned right now: Stripe is not configured." },
           { status: 503 }
         );
       }
 
-      if (stripe) {
+      if (stripe && tender !== "cash") {
         const seen = new Set<string>();
         for (const row of cardPayments) {
           const intent = String(row.payment_intent_id);
@@ -523,8 +502,8 @@ export async function POST(request: NextRequest) {
       });
       if (error) return NextResponse.json({ error: error.message }, { status: 400 });
 
-      const balance = await recomputeBalance(booking.id);
-      await writeAudit(booking.id, actor, {
+      const balance = await recomputeBookingBalance(booking.id);
+      await writeJobConsoleAudit(booking.id, actor, {
         action: "Refund",
         detail: `$${amount.toFixed(2)} via ${refundedViaStripe ? "Stripe" : "cash"}${body.reason ? ` · ${body.reason}` : ""}`,
         metadata: {
@@ -570,7 +549,7 @@ export async function POST(request: NextRequest) {
 
       if (error) return NextResponse.json({ error: error.message }, { status: 400 });
 
-      await writeAudit(booking.id, actor, {
+      await writeJobConsoleAudit(booking.id, actor, {
         action: body.mode === "gift_card" ? "Gift card issued" : "Credit code issued",
         detail: `${promo.code} for $${amount.toFixed(2)}${body.reason ? ` · ${body.reason}` : ""}`,
         metadata: {
@@ -629,7 +608,7 @@ export async function POST(request: NextRequest) {
         .eq("id", booking.id);
       if (error) return NextResponse.json({ error: error.message }, { status: 400 });
 
-      await writeAudit(booking.id, actor, {
+      await writeJobConsoleAudit(booking.id, actor, {
         action: "Rescheduled",
         detail: `${booking.booking_date || "unscheduled"} ${booking.scheduled_time} → ${date} ${time}`,
         metadata: {
@@ -662,7 +641,7 @@ export async function POST(request: NextRequest) {
             paymentIntentId: charged.paymentIntentId,
             alreadyCharged: charged.alreadyCharged,
           };
-          await writeAudit(booking.id, actor, {
+          await writeJobConsoleAudit(booking.id, actor, {
             action: "Late-reschedule fee charged",
             detail: `$${charged.amount.toFixed(2)} · ${
               charged.alreadyCharged ? "already charged" : `intent ${charged.paymentIntentId}`
@@ -677,7 +656,7 @@ export async function POST(request: NextRequest) {
           fee = { ok: false, error: charged.error };
           // The move still happened. The failed fee stays visible on the job so
           // an operator can retry it from the appointments queue.
-          await writeAudit(booking.id, actor, {
+          await writeJobConsoleAudit(booking.id, actor, {
             action: "Late-reschedule fee failed",
             detail: charged.error,
             metadata: { requires_action: charged.requiresAction || false },
@@ -712,7 +691,7 @@ export async function POST(request: NextRequest) {
         .eq("id", booking.id);
       if (error) return NextResponse.json({ error: error.message }, { status: 400 });
 
-      await writeAudit(booking.id, actor, {
+      await writeJobConsoleAudit(booking.id, actor, {
         action: "Installer assigned",
         detail: tech.full_name || tech.id,
         metadata: { technician_id: tech.id, technician_name: tech.full_name || null },
@@ -734,7 +713,7 @@ export async function POST(request: NextRequest) {
       const { error } = await supabase.from("bookings").update({ metadata }).eq("id", booking.id);
       if (error) return NextResponse.json({ error: error.message }, { status: 400 });
 
-      await writeAudit(booking.id, actor, {
+      await writeJobConsoleAudit(booking.id, actor, {
         action: "Sale details updated",
         detail: `${metadata.salesman || "no salesman"} · ${metadata.sale_channel || "no channel"}`,
         metadata: {

@@ -54,7 +54,7 @@ export async function POST(request: NextRequest) {
 
     const { data: booking, error: bookingError } = await supabase
       .from('bookings')
-      .select('total_amount, paid_amount, technician_notes')
+      .select('total_amount, paid_amount, payment_status, technician_notes')
       .eq('id', bookingId)
       .single();
 
@@ -81,6 +81,9 @@ export async function POST(request: NextRequest) {
     }
 
     const newTotalAmount = Number(booking.total_amount) + paymentAmount;
+    // The customer has already paid this extra charge, so the paid total has to
+    // rise with the job total or the job shows a balance that does not exist.
+    const newPaidAmount = Number(booking.paid_amount || 0) + paymentAmount;
     const existingNotes = booking.technician_notes || '';
     const timestamp = new Date().toLocaleString();
     const updatedNotes = existingNotes 
@@ -91,6 +94,8 @@ export async function POST(request: NextRequest) {
       .from('bookings')
       .update({ 
         total_amount: newTotalAmount,
+        paid_amount: newPaidAmount,
+        payment_status: newPaidAmount >= newTotalAmount ? 'paid' : booking.payment_status,
         technician_notes: updatedNotes,
       })
       .eq('id', bookingId);

@@ -94,6 +94,9 @@ export const CONSOLE_SECTIONS: Record<StaffRole, string[] | null> = {
     "/admin/products",
     "/admin/customers",
     "/admin/appointments",
+    // A salesperson runs the counter, so the job console is the place they
+    // take an in-store card + cash split payment.
+    "/admin/job-console",
     "/admin/promos",
     "/admin/messages",
     "/admin/erp",

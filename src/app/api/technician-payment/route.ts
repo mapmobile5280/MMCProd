@@ -1,13 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { stripe, stripeGatewayBlocked } from '@/lib/stripe';
-import { createClient } from '@supabase/supabase-js';
+import { supabaseAdmin as supabase } from '@/lib/supabase-admin';
 import { fetchBookingWithRelations } from '@/lib/booking-relations';
 import { requireStaff } from '@/lib/api-auth';
-
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!
-);
 
 export async function POST(request: NextRequest) {
   // Only a signed-in staff member may start a charge on a job.

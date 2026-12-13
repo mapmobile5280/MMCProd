@@ -6,7 +6,20 @@ const supabase = createClient(
   process.env.SUPABASE_SERVICE_ROLE_KEY!
 );
 
+/** Office roles whose default reach is the whole operator surface. */
 export const OPERATOR_ROLES = ["admin", "manager"] as const;
+
+/**
+ * Roles that may run an in-store sale. A salesperson works the counter, so the
+ * job console and the split-payment flow are open to them; HR and technicians
+ * are not part of a sale and stay out.
+ */
+export const IN_STORE_OPERATOR_ROLES = [
+  "admin",
+  "manager",
+  "executive",
+  "salesperson",
+] as const;
 
 export type Operator = { id: string; email: string | null; role: string };
 
@@ -15,11 +28,15 @@ export type OperatorCheck =
   | { ok: false; response: NextResponse };
 
 /**
- * Every operator route is gated here: a valid session whose profile role is
- * admin or manager. Technicians and customers get 403, not a redirect, because
- * these are JSON endpoints.
+ * Every operator route is gated here: a valid session whose profile role is in
+ * the allowed list (admin and manager unless the route asks for more).
+ * Technicians and customers get 403, not a redirect, because these are JSON
+ * endpoints.
  */
-export async function requireOperator(request: Request): Promise<OperatorCheck> {
+export async function requireOperator(
+  request: Request,
+  options: { roles?: readonly string[] } = {}
+): Promise<OperatorCheck> {
   const header = request.headers.get("authorization") || "";
   if (!header.toLowerCase().startsWith("bearer ")) {
     return {
@@ -41,10 +58,14 @@ export async function requireOperator(request: Request): Promise<OperatorCheck> 
     .maybeSingle();
 
   const role = profile?.role || "";
-  if (!(OPERATOR_ROLES as readonly string[]).includes(role)) {
+  const allowed = options.roles ?? OPERATOR_ROLES;
+  if (!allowed.includes(role)) {
     return {
       ok: false,
-      response: NextResponse.json({ error: "Admin or manager access required" }, { status: 403 }),
+      response: NextResponse.json(
+        { error: options.roles ? "This action needs a higher staff role" : "Admin or manager access required" },
+        { status: 403 }
+      ),
     };
   }
 

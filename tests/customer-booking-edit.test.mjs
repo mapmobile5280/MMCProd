@@ -85,7 +85,13 @@ const fakeStripe = {
   },
 };
 
-mock.module("@/lib/stripe", () => ({ stripe: fakeStripe }));
+mock.module("@/lib/stripe", () => ({
+  stripe: fakeStripe,
+  // Bun keeps a module mock for the rest of the run, so this mock must carry
+  // the whole surface that other test files' route imports expect.
+  stripeGatewayBlocked: () => null,
+  stripeMode: () => "test",
+}));
 mock.module("@/lib/supabase-admin", () => ({ supabaseAdmin: fakeSupabase }));
 mock.module("@/lib/stripe-customer", () => ({
   findOrCreateStripeCustomer: async () => ({

@@ -24,6 +24,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent } from "@/components/ui/card";
 import { TechTracking } from "@/components/customer/TechTracking";
+import { SplitPaymentPanel } from "@/components/admin/SplitPaymentPanel";
 
 type JobRow = {
   id: string;
@@ -119,7 +120,7 @@ export default function JobConsolePage() {
   const [busy, setBusy] = useState<string | null>(null);
 
   const [payment, setPayment] = useState({ amount: "", method: "cash", salesman: "", note: "" });
-  const [adjust, setAdjust] = useState({ amount: "", mode: "refund", reason: "" });
+  const [adjust, setAdjust] = useState({ amount: "", mode: "refund", tender: "auto", reason: "" });
   const [schedule, setSchedule] = useState({ date: "", time: "" });
   const [sale, setSale] = useState({ salesman: "", channel: "in_store_cash", reference: "" });
 
@@ -240,9 +241,11 @@ export default function JobConsolePage() {
     const job = detail.job.id.slice(0, 8);
     const held = Number(detail.job.paid_amount || 0);
     const label = adjust.mode === "gift_card" ? "gift card" : "credit code";
+    const tenderLabel =
+      adjust.tender === "card" ? " to the card through Stripe" : adjust.tender === "cash" ? " as cash" : "";
     const message =
       adjust.mode === "refund"
-        ? `Refund $${amount.toFixed(2)} on job ${job}? ${
+        ? `Refund $${amount.toFixed(2)}${tenderLabel} on job ${job}? ${
             held > 0 ? `The job currently holds $${held.toFixed(2)}.` : "Nothing has been collected on this job."
           }`
         : `Issue a ${label} for $${amount.toFixed(2)} on job ${job}? The code is one-use and tied to this customer.`;
@@ -250,11 +253,15 @@ export default function JobConsolePage() {
     if (!confirm(message)) return;
 
     if (adjust.mode === "refund") {
-      void act("refund", { amount: adjust.amount, reason: adjust.reason }, "Refund recorded");
+      void act("refund", { amount: adjust.amount, reason: adjust.reason, tender: adjust.tender }, "Refund recorded");
     } else {
       void act("credit", { amount: adjust.amount, reason: adjust.reason, mode: adjust.mode }, "Code issued");
     }
   };
+
+  const outstanding = detail
+    ? Math.max(0, Number(detail.job.total_amount || 0) - Number(detail.job.paid_amount || 0))
+    : 0;
 
   useEffect(() => {
     // keep the result row in sync after an action
@@ -431,6 +438,12 @@ export default function JobConsolePage() {
               </CardContent>
             </Card>
 
+            <SplitPaymentPanel
+              bookingId={detail.job.id}
+              outstanding={outstanding}
+              onDone={() => void open(detail.job.id)}
+            />
+
             <Card className="glass-card border-white/10">
               <CardContent className="space-y-3 p-6">
                 <h3 className="flex items-center gap-2 text-xs font-black uppercase tracking-widest"><RotateCcw className="h-4 w-4 text-primary" /> Refund or credit</h3>
@@ -441,6 +454,17 @@ export default function JobConsolePage() {
                     <option value="credit">Credit code</option>
                     <option value="gift_card">Gift card code</option>
                   </select>
+                  {adjust.mode === "refund" && (
+                    <select
+                      value={adjust.tender}
+                      onChange={(e) => setAdjust({ ...adjust, tender: e.target.value })}
+                      className="h-10 rounded-md border border-white/10 bg-white/5 px-3 text-sm font-bold"
+                    >
+                      <option value="auto">Refund original tender</option>
+                      <option value="card">Refund card (Stripe)</option>
+                      <option value="cash">Refund as cash</option>
+                    </select>
+                  )}
                   <Input value={adjust.reason} onChange={(e) => setAdjust({ ...adjust, reason: e.target.value })} placeholder="Reason" className="h-10 bg-white/5 font-bold sm:col-span-2" />
                 </div>
                 <Button
@@ -459,7 +483,7 @@ export default function JobConsolePage() {
                   )}
                 </Button>
                 <p className="text-[9px] uppercase tracking-widest text-foreground/40">
-                  Card refunds go through Stripe and can't exceed what was captured; cash refunds are recorded in the ledger. Codes are one-use and tied to this customer.
+                  Card refunds go through Stripe and can't exceed what was captured; cash refunds are recorded in the ledger and can't exceed the cash taken. A split sale can be refunded card or cash. Codes are one-use and tied to this customer.
                 </p>
               </CardContent>
             </Card>

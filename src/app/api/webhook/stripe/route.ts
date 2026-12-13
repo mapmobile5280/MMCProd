@@ -89,9 +89,15 @@ export async function POST(request: NextRequest) {
 
 async function processPayment(metadata: Stripe.Metadata, paymentId: string, amountCents: number, email?: string) {
   // These intents settle through their own route and already hold a ledger row:
-  // a card authorization is never captured here, and a technician charge is
-  // recorded by its confirm step.
-  if (metadata.type === 'card_hold' || metadata.type === 'technician_additional_charge') return;
+  // a card authorization is never captured here, a technician charge is
+  // recorded by its confirm step, and the card part of an in-store split is
+  // written by the split route with its tender, salesman and note.
+  if (
+    metadata.type === 'card_hold' ||
+    metadata.type === 'technician_additional_charge' ||
+    metadata.type === 'in_store_split_card'
+  )
+    return;
 
   // Handle Booking
   if (metadata.booking_id) {
