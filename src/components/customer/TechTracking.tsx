@@ -6,23 +6,27 @@ import mapboxgl from "mapbox-gl";
 import "mapbox-gl/dist/mapbox-gl.css";
 import {
   Car,
+  Check,
   ChevronDown,
+  ChevronUp,
+  Layers,
   Loader2,
+  LocateFixed,
   MapPin,
   MessageSquare,
-  Minus,
   Navigation,
   Phone,
-  Plus,
   RefreshCw,
   Share2,
+  Sparkles,
   X,
 } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import { staffFetch } from "@/lib/staff-fetch";
+import { createCar3DLayer, type Car3DLayer } from "@/lib/car3d-layer";
 import { LIVE_FIX_POLL_MS, useLiveFix } from "@/lib/use-live-fix";
 import { slideMarker } from "@/lib/map-slide";
-import { routeProgress, snapToRoute } from "@/lib/route-plan";
+import { routeProgress } from "@/lib/route-plan";
 import { TechProfileSheet } from "@/components/customer/TechProfileSheet";
 import { WalkieTalkie } from "@/components/WalkieTalkie";
 import { DevGeoJoystick } from "@/components/customer/DevGeoJoystick";
@@ -30,9 +34,7 @@ import {
   ARRIVAL_RADIUS_MILES,
   CARD_POLL_MS,
   MAP_POLL_MS,
-  TECH_RING_RADIUS_MILES,
   distanceMiles,
-  circlePolygon,
   formatCountdown,
   formatFixAge,
   phaseLabel,
@@ -45,25 +47,49 @@ const MAPBOX_TOKEN = process.env.NEXT_PUBLIC_MAPBOX_ACCESS_TOKEN || "";
 /** The server refuses the walkie-talkie once a job is in these states. */
 const CLOSED_STATUSES = ["completed", "cancelled"];
 
-/**
- * Inside this many miles of the address the map follows the car closely. The
- * reference is a street-level view with the car big in the middle, so the map
- * stays zoomed in for the last half mile instead of fitting the whole trip.
- */
+/** Inside this many miles of the address the camera rides with the car. */
 const CLOSE_TO_DESTINATION_MILES = 0.5;
-/** Never so far out that street names stop being readable; crop the trip instead. */
-const TRIP_MIN_ZOOM = 13.5;
 /** The street-level follow once the technician is nearly there. */
-const FOLLOW_ZOOM = 16;
+const FOLLOW_ZOOM = 16.2;
+/** Never wider than this when fitting the trip, so streets stay readable. */
+const TRIP_MAX_ZOOM = 16.2;
+/** Tilted like the ride-hailing reference; the toggle flattens it to 2D. */
+const MAP_PITCH = 52;
 
 /** Satisfies the library's required-token check for a non-Mapbox raster style. */
 const PLACEHOLDER_TOKEN = "pk.no-mapbox-token";
 
 /**
+ * Mapbox Standard, set to a dark night look with 3D buildings and trees so the
+ * brand route, the 3D car and the pin are the brightest things on the map.
+ */
+const STANDARD_CONFIG = {
+  basemap: {
+    lightPreset: "night",
+    show3dObjects: true,
+    show3dBuildings: true,
+    show3dTrees: true,
+    showPlaceLabels: true,
+    showRoadLabels: true,
+    showTransitLabels: false,
+    showPointOfInterestLabels: false,
+    showAdminBoundaries: false,
+    colorLand: "#0a151c",
+    colorWater: "#0a2335",
+    colorGreenspace: "#11392b",
+    colorBuildings: "#1b2a33",
+    colorRoads: "#283a45",
+    colorTrunks: "#2d414d",
+    colorMotorways: "#334956",
+    colorPlaceLabels: "#b9c7ce",
+    colorRoadLabels: "#c7d4da",
+    roadsBrightness: 0.65,
+  },
+};
+
+/**
  * Raster basemap used when no Mapbox key is configured, crushed toward dark so
- * the brand route and the vehicle stay the brightest things on the map and the
- * screen still reads like the branded style rather than a "map not configured"
- * dead end.
+ * the brand route and the vehicle stay the brightest things on the map.
  */
 function fallbackStyle(): mapboxgl.StyleSpecification {
   return {
@@ -122,13 +148,13 @@ async function authHeader(): Promise<Record<string, string>> {
 /**
  * The customer's live view of an installation on its way.
  *
- * Layout follows the ride-hailing pattern: full-bleed dark map, a glowing route
- * from the technician to the address, the vehicle drawn on the map, an arrival
- * card, and a bottom sheet with who is coming and how to reach them.
+ * Layout follows the ride-hailing pattern: full-bleed dark 3D map, a glowing
+ * route from the technician to the address, a 3D vehicle drawn on the map, an
+ * arrival card, and a bottom sheet with who is coming and how to reach them.
  *
  * Two cadences: the inline card refreshes every two minutes; the full-screen map
- * polls every fifteen seconds while it is open, which is what makes the car and
- * its ring feel live without a websocket.
+ * polls every few seconds while it is open, which is what makes the car and
+ * its route feel live without a websocket.
  */
 export function TechTracking({ bookingId }: { bookingId: string }) {
   const [data, setData] = useState<TrackingResponse | null>(null);
@@ -258,6 +284,9 @@ export function TechTracking({ bookingId }: { bookingId: string }) {
   const { trafficAware, approximate } = routeFlags(data.route?.source);
   const stale = data.fix?.stale ?? false;
   const cardCadenceMinutes = Math.max(1, Math.round(CARD_POLL_MS / 60_000));
+  const tick = countdown !== null ? formatCountdown(countdown) : null;
+  const arrivalText =
+    data.arrived ? "On site" : tick && approximate && countdown !== null && countdown > 60 ? `~${tick}` : tick || "Locating";
 
   return (
     <>
@@ -336,6 +365,9 @@ export function TechTracking({ bookingId }: { bookingId: string }) {
                   : "Copy link"}
           </span>
         </button>
+        <p className="border-t border-white/10 px-5 py-2 text-[9px] font-bold uppercase tracking-widest text-foreground/35">
+          Arriving in {arrivalText}
+        </p>
       </div>
 
       {/* Portalled to <body>: a fixed overlay inside a transformed ancestor is
@@ -357,16 +389,16 @@ export function TechTracking({ bookingId }: { bookingId: string }) {
 
 /**
  * Counts down to the arrival time the server computed from the technician's
- * latest position. The API is polled every 15 s, but a number that only moves on
- * poll looks frozen; this ticks every second and is reset by each new payload.
+ * latest position. The API is polled periodically, but a number that only moves
+ * on poll looks frozen; this ticks every second and is reset by each new payload.
  */
 function useArrivalCountdown(arrivalAt: string | null | undefined) {
-  const [now, setNow] = useState(() => Date.now());
+  const [, setNow] = useState(() => Date.now());
   useEffect(() => {
     const id = window.setInterval(() => setNow(Date.now()), 1_000);
     return () => window.clearInterval(id);
   }, [arrivalAt]);
-  return secondsUntil(arrivalAt, now);
+  return secondsUntil(arrivalAt, Date.now());
 }
 
 export function TrackingScreen({
@@ -386,30 +418,25 @@ export function TrackingScreen({
   /** Where the fast position loop reads from (token view vs signed-in view). */
   livePath?: string;
 }) {
-  // The countdown is anchored to the newest GPS fix, not to the payload: the
-  // payload can be two minutes old on the card, and an ETA that ignores a car
-  // which has just moved half a mile is the thing customers notice.
-  // The joystick (dev only) moves the car through the same table the phone
-  // writes to; bumping this counter makes the map read the new fix at once.
   const [fixRefresh, setFixRefresh] = useState(0);
   const [profileOpen, setProfileOpen] = useState(false);
   const liveFix = useLiveFix(data.bookingId, Boolean(MAPBOX_TOKEN), livePath, fixRefresh);
   const { arrived, distanceLeft, countdown, countdownLabel, trafficAware, approximate, stale } =
     useLiveTracking(data, liveFix);
   const mapCadenceSeconds = Math.max(1, Math.round(LIVE_FIX_POLL_MS / 1_000));
-  // One wording for the places the screen states the same thing.
   const statusText = arrived ? "On site" : countdown !== null ? countdownLabel : "Locating";
-  const stripStatus = arrived ? "On site" : countdown !== null ? countdownLabel : "—";
   const distanceText = distanceLeft !== null ? `${distanceLeft.toFixed(1)} mi` : "measuring";
   const [shared, setShared] = useState(false);
-  // The job details start folded away: this screen is a live map, and the sheet
-  // used to cover more than half of it before the customer asked for anything.
+  // Collapsed by default: the live map gets the screen, and the sheet opens for
+  // the technician's details when the customer asks for them.
   const [detailsOpen, setDetailsOpen] = useState(false);
   const destination = data.destination;
   const mapsHref =
     destination.latitude !== null && destination.longitude !== null
       ? `https://www.google.com/maps/dir/?api=1&destination=${destination.latitude},${destination.longitude}`
       : "https://www.google.com/maps";
+  const radioEnabled =
+    !standalone && Boolean(data.tech) && !arrived && !CLOSED_STATUSES.includes(String(data.status));
 
   const share = async () => {
     try {
@@ -423,76 +450,78 @@ export function TrackingScreen({
 
   return (
     <div className="fixed inset-0 z-[9999] overflow-hidden bg-[#050d12] text-white">
-      <LiveTrackMap data={data} liveFix={liveFix} detailsOpen={detailsOpen} />
+      <LiveTrackMap
+        data={data}
+        liveFix={liveFix}
+        detailsOpen={detailsOpen}
+        label={label}
+        arrived={arrived}
+      />
 
       {/* Scrims keep the map readable under the floating cards. */}
-      <div className="pointer-events-none absolute inset-x-0 top-0 h-64 bg-gradient-to-b from-black/90 via-black/50 to-transparent" />
-      <div className="pointer-events-none absolute inset-x-0 bottom-0 h-72 bg-gradient-to-t from-black/95 to-transparent" />
+      <div className="pointer-events-none absolute inset-x-0 top-0 h-40 bg-gradient-to-b from-black/80 via-black/30 to-transparent" />
+      <div className="pointer-events-none absolute inset-x-0 bottom-0 h-56 bg-gradient-to-t from-black/90 to-transparent" />
 
-      {/* Destination bar */}
-      <div className="absolute inset-x-3 top-3 flex items-start gap-2">
-        <a
-          href={mapsHref}
-          target="_blank"
-          rel="noreferrer"
-          className="flex min-w-0 flex-1 items-center gap-3 rounded-3xl border border-white/10 bg-black/70 px-4 py-3 backdrop-blur-md transition-colors hover:border-primary/40"
-        >
-          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary/15 text-primary">
-            <MapPin className="h-4 w-4" />
-          </span>
-          <span className="min-w-0 flex-1">
-            <span className="block text-[9px] font-black uppercase tracking-widest text-white/45">
-              Installing at
-            </span>
-            <span className="mt-0.5 block truncate text-sm font-black uppercase tracking-tight">
-              {destination.label || "Your address"}
-            </span>
-          </span>
-          <ChevronDown className="h-4 w-4 shrink-0 text-white/35" />
-        </a>
-        {!standalone && (
-          <button
-            type="button"
-            onClick={onClose}
-            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-white/10 bg-black/70 text-white/70 backdrop-blur-md transition-colors hover:text-primary"
-            aria-label="Close tracking map"
-          >
-            <X className="h-5 w-5" />
-          </button>
-        )}
-      </div>
-
-      {/* Arrival card */}
-      <div className="absolute right-3 top-[6.75rem] rounded-3xl border border-white/10 bg-black/70 px-4 py-3 text-right backdrop-blur-md">
-        <p className="text-[9px] font-black uppercase tracking-widest text-white/45">
-          {arrived ? "Status" : "Arriving in"}
-        </p>
-        {arrived ? (
-          <p className="text-2xl font-black uppercase leading-none tracking-tight text-emerald-300">On site</p>
-        ) : countdown !== null ? (
-          <>
-            <p className="text-[2rem] font-black leading-none text-primary">{countdownLabel}</p>
-            <p className="mt-1 text-[10px] font-bold uppercase tracking-widest text-white/45">
-              {distanceText} away
-              {trafficAware ? "" : " · estimate, no live traffic"}
-            </p>
-          </>
-        ) : (
-          <p className="text-xl font-black uppercase leading-none tracking-tight text-white/60">Locating</p>
-        )}
-      </div>
-
-      {/* Status bubble */}
-      <div
-        className={`absolute left-3 z-20 flex max-w-[calc(100%-6rem)] items-center gap-2.5 rounded-2xl border border-white/10 bg-black/75 px-3 py-2 backdrop-blur-md ${
-          detailsOpen ? "bottom-[calc(56dvh+1rem)]" : "bottom-[9.5rem]"
-        }`}
+      {/* Destination card, top right, like the ride-hailing reference */}
+      <a
+        href={mapsHref}
+        target="_blank"
+        rel="noreferrer"
+        className="absolute right-3 top-3 z-20 flex w-[48vw] max-w-[215px] flex-col gap-1.5 rounded-3xl border border-white/10 bg-[#0a151b]/90 p-3.5 shadow-2xl backdrop-blur-xl transition-colors hover:border-primary/40"
       >
-        <Car className="h-4 w-4 shrink-0 text-primary" />
-        <p className="max-w-[9rem] text-[11px] font-bold leading-snug text-white/80">
-          {arrived ? "Your technician is on site" : label}
-        </p>
-      </div>
+        <span className="flex h-8 w-8 items-center justify-center rounded-full bg-primary/20 text-primary">
+          <MapPin className="h-4 w-4" />
+        </span>
+        <span className="text-[9px] font-black uppercase tracking-widest text-white/45">
+          Installing at
+        </span>
+        <span className="line-clamp-2 text-[13px] font-black leading-tight text-white">
+          {destination.label || "Your address"}
+        </span>
+        <span className="mt-0.5 flex items-center gap-1.5 text-[8px] font-bold uppercase tracking-widest text-white/35">
+          <Navigation className="h-3 w-3" /> Tap for directions
+        </span>
+      </a>
+
+      {!standalone && (
+        <button
+          type="button"
+          onClick={onClose}
+          className="absolute left-3 top-3 z-20 flex h-11 w-11 items-center justify-center rounded-full border border-white/10 bg-[#0a151b]/85 text-white/75 shadow-2xl backdrop-blur-xl transition-colors hover:text-primary"
+          aria-label="Close tracking map"
+        >
+          <X className="h-5 w-5" />
+        </button>
+      )}
+
+      {/* Arrival card, bottom right above the sheet */}
+      {!detailsOpen && (
+        <div
+          className="absolute right-3 z-20 rounded-3xl border border-white/10 bg-[#0a151b]/90 px-4 py-3 text-right shadow-2xl backdrop-blur-xl"
+          style={{ bottom: "calc(6.75rem + env(safe-area-inset-bottom))" }}
+        >
+          <p className="text-[9px] font-black uppercase tracking-widest text-white/45">
+            {arrived ? "Status" : "Arriving in"}
+          </p>
+          {arrived ? (
+            <p className="text-2xl font-black uppercase leading-none tracking-tight text-emerald-300">
+              On site
+            </p>
+          ) : countdown !== null ? (
+            <>
+              <p className="text-[2rem] font-black leading-none text-primary">{countdownLabel}</p>
+              <p className="mt-1 text-[10px] font-bold uppercase tracking-widest text-white/45">
+                {distanceText} away
+                {trafficAware ? "" : " · est."}
+              </p>
+            </>
+          ) : (
+            <p className="text-xl font-black uppercase leading-none tracking-tight text-white/60">
+              Locating
+            </p>
+          )}
+        </div>
+      )}
 
       <DevGeoJoystick
         bookingId={data.bookingId}
@@ -513,162 +542,253 @@ export function TrackingScreen({
         />
       )}
 
-      {/* Bottom sheet */}
-      <div className="absolute inset-x-0 bottom-0 max-h-[76dvh] overflow-y-auto rounded-t-[2rem] border-t border-white/10 bg-[#0a141a] pb-[calc(0.75rem+env(safe-area-inset-bottom))] backdrop-blur-xl">
-        <div className="mx-auto mt-2 h-1 w-10 rounded-full bg-white/20" />
-
-        {/* Who is coming, and how to reach them */}
-        <div className="flex items-center justify-between gap-3 px-5 pt-3">
-          <button
-            type="button"
-            onClick={() => setProfileOpen(true)}
-            aria-label={`Open profile for ${data.tech?.name || "your technician"}`}
-            className="flex min-w-0 items-center gap-3 rounded-full text-left transition-opacity hover:opacity-80"
-          >
-            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-primary/20 text-sm font-black uppercase text-primary">
-              {data.tech?.initials || <Car className="h-5 w-5" />}
-            </div>
-            <div className="min-w-0">
-              <p className="truncate text-base font-black uppercase leading-tight tracking-tight">
-                {data.tech?.name || "Technician assigned"}
-              </p>
-              <p className="truncate text-[10px] font-bold uppercase tracking-widest text-white/45">
-                {data.vehicle?.label || "Mobile install crew"}
-                {data.vehicle?.type ? ` · ${data.vehicle.type}` : ""}
-              </p>
-              {!detailsOpen && (
-                <p className="truncate text-[10px] font-black uppercase tracking-widest text-primary">
+      {/* Bottom sheet: compact bar, or the technician's details when opened */}
+      <div
+        className={`absolute inset-x-0 bottom-0 z-30 rounded-t-[2rem] border-t border-white/10 bg-[#0a141a]/95 shadow-[0_-18px_50px_rgba(0,0,0,0.55)] backdrop-blur-xl ${
+          detailsOpen ? "overflow-hidden" : ""
+        }`}
+      >
+        <button
+          type="button"
+          onClick={() => setDetailsOpen((open) => !open)}
+          aria-expanded={detailsOpen}
+          aria-label={detailsOpen ? "Hide technician details" : "Show technician details"}
+          className="block w-full"
+        >
+          <span className="mx-auto mt-2 block h-1 w-10 rounded-full bg-white/20" />
+          {!detailsOpen ? (
+            <span className="flex items-center gap-3 px-4 pb-3 pt-2 text-left">
+              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-primary/20 text-sm font-black uppercase text-primary">
+                {data.tech?.initials || <Car className="h-5 w-5" />}
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-base font-black uppercase leading-tight tracking-tight">
+                  {data.tech?.name || "Technician assigned"}
+                </span>
+                <span className="block truncate text-[10px] font-bold uppercase tracking-widest text-white/45">
+                  {data.vehicle?.label || "Mobile install crew"}
+                  {data.vehicle?.type ? ` · ${data.vehicle.type}` : ""}
+                </span>
+                <span className="block truncate text-[10px] font-black uppercase tracking-widest text-primary">
                   {statusText}
                   {countdown !== null && !arrived ? ` · ${distanceText}` : ""}
-                  <span className="text-white/40"> · View profile</span>
-                </p>
-              )}
-            </div>
-          </button>
-
-          <div className="flex shrink-0 items-center gap-2">
-            {data.contact.call && (
-              <a
-                href={data.contact.call}
-                className="flex h-11 w-11 items-center justify-center rounded-full bg-primary text-primary-foreground transition-opacity hover:opacity-90"
-                aria-label="Call technician"
-              >
-                <Phone className="h-4 w-4" />
-              </a>
-            )}
-            {data.contact.sms && (
-              <a
-                href={data.contact.sms}
-                className="flex h-11 w-11 items-center justify-center rounded-full border border-white/15 text-white/75 transition-colors hover:border-primary/50 hover:text-primary"
-                aria-label="Message technician"
-              >
-                <MessageSquare className="h-4 w-4" />
-              </a>
-            )}
-            {/* Hold to talk: the crew hears the gate code instead of reading it
-                on the road. Only while a crew member is driving to this job —
-                before that there is nobody to talk to, and on site the chat
-                takes over. The public token view has no session to send with. */}
-            {!standalone && data.tech && !arrived && !CLOSED_STATUSES.includes(String(data.status)) && (
-              <WalkieTalkie bookingId={data.bookingId} />
-            )}
-            <button
-              type="button"
-              onClick={() => setDetailsOpen((open) => !open)}
-              aria-expanded={detailsOpen}
-              aria-label={detailsOpen ? "Hide job details" : "Show job details"}
-              className="flex h-11 w-11 items-center justify-center rounded-full border border-white/15 text-white/75 transition-colors hover:border-primary/50 hover:text-primary"
-            >
-              <ChevronDown className={`h-4 w-4 transition-transform ${detailsOpen ? "rotate-180" : ""}`} />
-            </button>
-          </div>
-        </div>
-
-        {!detailsOpen && <div className="h-2" />}
+                  <span className="text-white/40"> · Tap for details</span>
+                </span>
+              </span>
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-white/15 text-white/70">
+                <ChevronUp className="h-4 w-4" />
+              </span>
+            </span>
+          ) : (
+            <span className="block px-4 pb-1 pt-2" />
+          )}
+        </button>
 
         {detailsOpen && (
-          <>
-        {/* Vehicle strip */}
-        <div className="mx-5 mt-3 flex items-center gap-3 rounded-2xl border border-white/10 bg-white/[0.03] px-3 py-2.5">
-          <Car className="h-5 w-5 shrink-0 text-primary" />
-          <div className="min-w-0">
-            <p className="truncate text-[11px] font-black uppercase tracking-wide text-white/85">
-              {data.vehicle?.label || "Vehicle on file"}
-            </p>
-            <p className="text-[9px] font-bold uppercase tracking-widest text-white/40">
-              {data.job?.service || "Mobile installation"}
-              {data.vehicle?.type ? ` · ${data.vehicle.type}` : ""}
-            </p>
-          </div>
-        </div>
+          <div className="max-h-[72dvh] overflow-y-auto px-4 pb-[calc(1rem+env(safe-area-inset-bottom))]">
+            {/* Stops and ETA, like the top of the reference sheet */}
+            <div className="flex items-start justify-between gap-3 pb-3">
+              <div className="min-w-0 flex-1 space-y-2.5">
+                <div className="flex items-start gap-2.5">
+                  <span className="mt-1 flex h-3 w-3 shrink-0 items-center justify-center rounded-full border-[3px] border-primary" />
+                  <div className="min-w-0">
+                    <p className="text-[9px] font-black uppercase tracking-widest text-white/40">
+                      Live location
+                    </p>
+                    <p className="truncate text-[13px] font-black leading-tight">
+                      {arrived ? "At your address" : data.fix ? "Technician en route" : "Locating technician"}
+                    </p>
+                    <p className="text-[9px] font-bold uppercase tracking-widest text-white/35">
+                      {stale ? "Last known" : "Live"} · {formatFixAge(data.fix?.updatedAt)}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-start gap-2.5">
+                  <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
+                  <div className="min-w-0">
+                    <p className="text-[9px] font-black uppercase tracking-widest text-white/40">
+                      Installing at
+                    </p>
+                    <p className="truncate text-[13px] font-black leading-tight">
+                      {destination.label || "Your address"}
+                    </p>
+                    <p className="truncate text-[9px] font-bold uppercase tracking-widest text-white/35">
+                      {data.appointment?.window || "Confirmed"}
+                      {data.job?.number ? ` · Job #${data.job.number}` : ""}
+                    </p>
+                  </div>
+                </div>
+              </div>
 
-        {/* The three numbers a waiting customer checks */}
-        <div className="mx-5 mt-3 flex divide-x divide-white/10 border-y border-white/10 py-2.5">
-          <div className="min-w-0 flex-1 pr-2">
-            <p className="text-[8px] font-black uppercase tracking-widest text-white/35">Appointment</p>
-            <p className="truncate text-[11px] font-black uppercase text-white/85">
-              {data.appointment?.window || "Confirmed"}
-            </p>
-          </div>
-          <div className="min-w-0 flex-1 px-2">
-            <p className="text-[8px] font-black uppercase tracking-widest text-white/35">Arriving</p>
-            <p className="truncate text-[11px] font-black uppercase text-white/85">
-              {stripStatus}
-            </p>
-          </div>
-          <div className="min-w-0 flex-1 pl-2">
-            <p className="text-[8px] font-black uppercase tracking-widest text-white/35">Distance</p>
-            <p className="truncate text-[11px] font-black uppercase text-white/85">
-              {distanceLeft !== null ? distanceText : "—"}
-            </p>
-          </div>
-        </div>
+              <div className="shrink-0 text-right">
+                {arrived ? (
+                  <p className="text-xl font-black uppercase leading-none text-emerald-300">On site</p>
+                ) : countdown !== null ? (
+                  <>
+                    <p className="text-2xl font-black leading-none text-primary">{countdownLabel}</p>
+                    <p className="mt-1 text-[9px] font-bold uppercase tracking-widest text-white/45">
+                      {distanceText} away
+                    </p>
+                  </>
+                ) : (
+                  <p className="text-[10px] font-bold uppercase tracking-widest text-white/50">
+                    Locating
+                  </p>
+                )}
+                <span className="mt-2 inline-flex h-8 w-8 items-center justify-center rounded-full border border-white/15 text-white/60">
+                  <ChevronDown className="h-4 w-4" />
+                </span>
+              </div>
+            </div>
 
-        {/* Job details */}
-        <div className="mx-5 mt-3 space-y-1 rounded-2xl border border-white/10 bg-white/[0.03] px-3 py-2.5">
-          <p className="text-[8px] font-black uppercase tracking-widest text-white/35">Job details</p>
-          <JobDetail label="Service" value={data.job?.service || "Mobile installation"} />
-          <JobDetail label="Job no." value={data.job?.number ? `#${data.job.number}` : "—"} />
-        </div>
+            {/* Technician: avatar, name, vehicle, call / chat / walkie */}
+            <div className="flex items-center gap-3 rounded-3xl border border-white/10 bg-white/[0.04] p-3">
+              <button
+                type="button"
+                onClick={() => setProfileOpen(true)}
+                aria-label={`Open profile for ${data.tech?.name || "your technician"}`}
+                className="relative shrink-0 rounded-full transition-opacity hover:opacity-85"
+              >
+                <span className="flex h-14 w-14 items-center justify-center rounded-full bg-gradient-to-br from-primary/45 to-primary/10 text-base font-black uppercase text-primary ring-2 ring-primary/40">
+                  {data.tech?.initials || <Car className="h-6 w-6" />}
+                </span>
+                <span className="absolute -bottom-0.5 -right-0.5 flex h-6 w-6 items-center justify-center rounded-full border-2 border-[#0a141a] bg-primary text-primary-foreground">
+                  <Check className="h-3 w-3" strokeWidth={3.2} />
+                </span>
+              </button>
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-base font-black uppercase leading-tight tracking-tight">
+                  {data.tech?.name || "Technician assigned"}
+                </p>
+                <p className="truncate text-[10px] font-bold uppercase tracking-widest text-white/45">
+                  {data.vehicle?.label || "Mobile install crew"}
+                  {data.vehicle?.type ? ` · ${data.vehicle.type}` : ""}
+                </p>
+                <p className="truncate text-[9px] font-black uppercase tracking-widest text-primary/85">
+                  {data.tech?.mapId ? `Tech ${data.tech.mapId}` : "Mobile install crew"}
+                  {data.vehicle?.type ? "" : " · Verified"}
+                </p>
+              </div>
+              <div className="flex shrink-0 items-center gap-1.5">
+                {data.contact.call && (
+                  <a
+                    href={data.contact.call}
+                    aria-label="Call technician"
+                    className="flex h-10 w-10 items-center justify-center rounded-full border border-white/15 bg-black/40 text-white/80 transition-colors hover:border-primary/50 hover:text-primary"
+                  >
+                    <Phone className="h-4 w-4" />
+                  </a>
+                )}
+                {!standalone && (
+                  <button
+                    type="button"
+                    onClick={() => setProfileOpen(true)}
+                    aria-label="Message technician"
+                    className="flex h-10 w-10 items-center justify-center rounded-full border border-white/15 bg-black/40 text-white/80 transition-colors hover:border-primary/50 hover:text-primary"
+                  >
+                    <MessageSquare className="h-4 w-4" />
+                  </button>
+                )}
+                {radioEnabled && <WalkieTalkie bookingId={data.bookingId} />}
+              </div>
+            </div>
+            {radioEnabled && (
+              <p className="mt-1.5 px-1 text-[8px] font-bold uppercase tracking-widest text-white/35">
+                Walkie-talkie is live only. Nothing is recorded. If the other side is not on the
+                radio, they miss it.
+              </p>
+            )}
 
-        {/* Actions */}
-        <div className="mx-5 mt-3 grid grid-cols-2 gap-2">
-          <a
-            href={mapsHref}
-            target="_blank"
-            rel="noreferrer"
-            className="flex h-11 items-center justify-center gap-2 rounded-xl border border-white/12 text-[10px] font-black uppercase tracking-widest text-white/75 transition-colors hover:border-primary/50 hover:text-primary"
-          >
-            <Navigation className="h-3.5 w-3.5" />
-            Open in maps
-          </a>
-          <button
-            type="button"
-            onClick={share}
-            className="flex h-11 items-center justify-center gap-2 rounded-xl bg-primary text-[10px] font-black uppercase tracking-widest text-primary-foreground transition-opacity hover:opacity-90"
-          >
-            <Share2 className="h-3.5 w-3.5" />
-            {shared ? "Link copied" : "Share live map"}
-          </button>
-        </div>
+            {/* Vehicle strip */}
+            <div className="mt-3 flex items-center gap-3 rounded-3xl border border-white/10 bg-white/[0.04] p-3">
+              <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl bg-black/35 text-primary">
+                <VehicleGlyph className="h-12 w-9" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-[12px] font-black uppercase tracking-wide text-white/90">
+                  {data.vehicle?.label || "Vehicle on file"}
+                </p>
+                <p className="text-[9px] font-bold uppercase tracking-widest text-white/40">
+                  {data.job?.service || "Mobile installation"}
+                  {data.vehicle?.type ? ` · ${data.vehicle.type}` : ""}
+                </p>
+                <div className="mt-1.5 flex flex-wrap gap-1.5">
+                  <span className="rounded-full border border-white/10 px-2 py-0.5 text-[8px] font-black uppercase tracking-widest text-white/60">
+                    Mobile install crew
+                  </span>
+                  {data.appointment?.window && (
+                    <span className="rounded-full border border-white/10 px-2 py-0.5 text-[8px] font-black uppercase tracking-widest text-white/60">
+                      {data.appointment.window}
+                    </span>
+                  )}
+                </div>
+              </div>
+            </div>
 
-        <div className="mt-3 flex items-center justify-between px-5">
-          <span className="flex items-center gap-1.5 text-[9px] font-bold uppercase tracking-widest text-white/35">
-            <span
-              className={`h-1.5 w-1.5 rounded-full ${stale ? "bg-amber-400" : "animate-pulse bg-emerald-400"}`}
-            />
-            {stale ? "Last known position" : "Live"} · {formatFixAge(data.fix?.updatedAt)} · refreshes every {mapCadenceSeconds}s
-          </span>
-          <button
-            type="button"
-            onClick={onRefresh}
-            className="flex items-center gap-1.5 rounded-lg px-2 py-1 text-[9px] font-bold uppercase tracking-widest text-white/45 transition-colors hover:text-primary"
-          >
-            <RefreshCw className="h-3 w-3" />
-            Refresh
-          </button>
-        </div>
-          </>
+            {/* Three numbers a waiting customer checks */}
+            <div className="mt-3 grid grid-cols-3 gap-2">
+              <DetailTile label="Appointment" value={data.appointment?.window || "Confirmed"} />
+              <DetailTile label="Arriving" value={arrived ? "On site" : statusText} />
+              <DetailTile label="Distance" value={distanceLeft !== null ? distanceText : "—"} />
+            </div>
+
+            {data.tech?.funFact ? (
+              <div className="mt-3 rounded-2xl border border-primary/25 bg-primary/[0.07] p-3">
+                <p className="flex items-center gap-1.5 text-[8px] font-black uppercase tracking-widest text-primary">
+                  <Sparkles className="h-3 w-3" /> About {firstName(data.tech.name)}
+                </p>
+                <p className="mt-1 text-[12px] font-semibold leading-snug text-white/80">
+                  {data.tech.funFact}
+                </p>
+              </div>
+            ) : null}
+
+            <div className="mt-3 space-y-1 rounded-2xl border border-white/10 bg-white/[0.03] px-3 py-2.5">
+              <p className="text-[8px] font-black uppercase tracking-widest text-white/35">Job details</p>
+              <JobDetail label="Service" value={data.job?.service || "Mobile installation"} />
+              <JobDetail label="Job no." value={data.job?.number ? `#${data.job.number}` : "—"} />
+              <JobDetail label="Status" value={label} />
+            </div>
+
+            {/* Actions, like the bottom of the reference sheet */}
+            <div className="mt-3 grid grid-cols-2 gap-2">
+              <a
+                href={mapsHref}
+                target="_blank"
+                rel="noreferrer"
+                className="flex h-12 items-center justify-center gap-2 rounded-2xl border border-white/12 text-[10px] font-black uppercase tracking-widest text-white/80 transition-colors hover:border-primary/50 hover:text-primary"
+              >
+                <Navigation className="h-3.5 w-3.5" />
+                Open in maps
+              </a>
+              <button
+                type="button"
+                onClick={share}
+                className="flex h-12 items-center justify-center gap-2 rounded-2xl bg-primary text-[10px] font-black uppercase tracking-widest text-primary-foreground transition-opacity hover:opacity-90"
+              >
+                <Share2 className="h-3.5 w-3.5" />
+                {shared ? "Link copied" : "Share live location"}
+              </button>
+            </div>
+
+            <div className="mt-3 flex items-center justify-between px-1">
+              <span className="flex items-center gap-1.5 text-[9px] font-bold uppercase tracking-widest text-white/35">
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${stale ? "bg-amber-400" : "animate-pulse bg-emerald-400"}`}
+                />
+                {stale ? "Last known position" : "Live"} · {formatFixAge(data.fix?.updatedAt)} · refreshes every{" "}
+                {mapCadenceSeconds}s
+              </span>
+              <button
+                type="button"
+                onClick={onRefresh}
+                className="flex items-center gap-1.5 rounded-lg px-2 py-1 text-[9px] font-bold uppercase tracking-widest text-white/45 transition-colors hover:text-primary"
+              >
+                <RefreshCw className="h-3 w-3" />
+                Refresh
+              </button>
+            </div>
+          </div>
         )}
       </div>
     </div>
@@ -678,10 +798,6 @@ export function TrackingScreen({
 /**
  * The numbers the tracking screen shows, measured from the newest fix when one
  * exists and from the payload otherwise.
- *
- * A payload can be two minutes old on the card while the car has moved half a
- * mile, so the live fix wins: it sets the arrival fence, the miles left and the
- * countdown the sheet ticks. One hook so the card, the sheet and the map agree.
  */
 function useLiveTracking(data: TrackingResponse, liveFix: ReturnType<typeof useLiveFix>) {
   const liveEstimate = useMemo(() => {
@@ -744,123 +860,128 @@ function useLiveTracking(data: TrackingResponse, liveFix: ReturnType<typeof useL
 }
 
 /**
- * Full-bleed 2D map.
+ * Full-bleed 3D map.
  *
- * Drawn layers, in order: the arrival fence at the address, a ring that travels
- * with the technician, a glowing route between them, then two markers — a
- * vehicle rotated to its heading and a pin on the destination.
+ * Drawn layers, in order: the glowing route ahead of the car, the pulsing pin
+ * at the address, then the 3D vehicle marker rotated to its heading. The camera
+ * stays zoomed in and tilted like a ride-hailing app: it fits the trip when the
+ * technician is still far, and rides with the car at street level once close.
  */
 function LiveTrackMap({
   data,
   liveFix,
   detailsOpen,
+  label,
+  arrived,
 }: {
   data: TrackingResponse;
   /** Position feed shared with the overlay, so both count down from one fix. */
   liveFix: ReturnType<typeof useLiveFix>;
-  /** Whether the bottom sheet is expanded, so the fit pads for what it covers. */
+  /** Whether the bottom sheet is expanded, so the map hides its controls. */
   detailsOpen: boolean;
+  label: string;
+  arrived: boolean;
 }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<mapboxgl.Map | null>(null);
   const techMarkerRef = useRef<mapboxgl.Marker | null>(null);
   const destMarkerRef = useRef<mapboxgl.Marker | null>(null);
-  /** Which camera rule is currently applied: the whole trip, or the car. */
-  const cameraRef = useRef<"trip" | "follow" | null>(null);
+  const carLayerRef = useRef<Car3DLayer | null>(null);
+  const cameraRef = useRef<"follow" | "trip" | "free" | null>(null);
+  const carPosRef = useRef<[number, number] | null>(null);
+  const fixRef = useRef<TrackingResponse["fix"]>(null);
   const [ready, setReady] = useState(false);
   const [mapError, setMapError] = useState<string | null>(null);
-  // The crew is told to follow the frozen line, so the car is drawn on it. A
-  // raw fix would hop off the road at every corner; a clear detour keeps its
-  // real position because the line is then no longer where the car is.
-  const snappedFix = useMemo(() => {
-    const geometry = data.route?.geometry;
-    const raw = liveFix ?? data.fix;
-    if (!geometry || !raw) return null;
-    return snapToRoute(geometry, raw);
-  }, [data.route, data.fix, liveFix]);
+  const [tilted, setTilted] = useState(true);
+  const [bubble, setBubble] = useState<{ x: number; y: number } | null>(null);
+
+  const baseFix = liveFix ?? data.fix;
 
   useEffect(() => {
     if (!containerRef.current) return;
-    // Mapbox GL refuses to construct without a token even for a plain raster
-    // style, so a placeholder is set when the branded tiles are not configured.
     mapboxgl.accessToken = MAPBOX_TOKEN || PLACEHOLDER_TOKEN;
     const brand = brandColor();
 
     const map = new mapboxgl.Map({
       container: containerRef.current,
-      // Branded dark tiles when the key is present; otherwise a plain raster
-      // basemap so a customer still sees the car, the route and the address
-      // instead of a dead "map not configured" panel.
-      style: MAPBOX_TOKEN ? "mapbox://styles/mapbox/dark-v11" : fallbackStyle(),
-      center: [data.destination.longitude ?? -104.99, data.destination.latitude ?? 39.74],
-      zoom: 12.5,
-      pitch: 0,
+      ...(MAPBOX_TOKEN
+        ? { style: "mapbox://styles/mapbox/standard", config: STANDARD_CONFIG }
+        : { style: fallbackStyle() }),
+      center: [
+        baseFix?.longitude ?? data.destination.longitude ?? -104.99,
+        baseFix?.latitude ?? data.destination.latitude ?? 39.74,
+      ],
+      zoom: 15.4,
+      pitch: MAP_PITCH,
       bearing: 0,
+      antialias: true,
       attributionControl: false,
       logoPosition: "bottom-left",
       dragRotate: false,
       pitchWithRotate: false,
       touchPitch: false,
-    });
+      maxPitch: 65,
+    } as mapboxgl.MapOptions);
     mapRef.current = map;
     map.dragRotate.disable();
     map.touchZoomRotate.disableRotation();
 
+    map.on("dragstart", () => {
+      cameraRef.current = "free";
+    });
+
+    const updateBubble = () => {
+      const pos = carPosRef.current;
+      if (!pos) return;
+      const point = map.project(pos);
+      const width = map.getContainer().clientWidth;
+      setBubble({
+        x: Math.max(76, Math.min(width - 76, point.x)),
+        y: Math.max(96, point.y - 82),
+      });
+    };
+    map.on("move", updateBubble);
+
     map.on("load", () => {
       const empty: GeoJSON.FeatureCollection = { type: "FeatureCollection", features: [] };
 
-      map.addSource("arrival-zone", { type: "geojson", data: empty });
-      map.addLayer({
-        id: "arrival-zone-fill",
-        type: "fill",
-        source: "arrival-zone",
-        paint: { "fill-color": brand, "fill-opacity": 0.08 },
-      });
-      map.addLayer({
-        id: "arrival-zone-line",
-        type: "line",
-        source: "arrival-zone",
-        paint: { "line-color": brand, "line-width": 1.25, "line-dasharray": [2, 2], "line-opacity": 0.7 },
-      });
-
-      map.addSource("tech-zone", { type: "geojson", data: empty });
-      map.addLayer({
-        id: "tech-zone-fill",
-        type: "fill",
-        source: "tech-zone",
-        paint: { "fill-color": brand, "fill-opacity": 0.07 },
-      });
-      map.addLayer({
-        id: "tech-zone-line",
-        type: "line",
-        source: "tech-zone",
-        paint: { "line-color": brand, "line-width": 1.25, "line-opacity": 0.55 },
-      });
+      // Real 3D car drawn by Three.js in a Mapbox custom layer.
+      const startLng = baseFix?.longitude ?? data.destination.longitude ?? -104.99;
+      const startLat = baseFix?.latitude ?? data.destination.latitude ?? 39.74;
+      const startHeading =
+        baseFix?.heading !== null && baseFix?.heading !== undefined && Number.isFinite(Number(baseFix.heading))
+          ? Number(baseFix.heading)
+          : 0;
+      const carLayer = createCar3DLayer(
+        { lng: startLng, lat: startLat, heading: startHeading },
+        brand
+      );
+      carLayerRef.current = carLayer;
+      map.addLayer(carLayer);
 
       map.addSource("route", { type: "geojson", data: empty });
       // Three passes make the light in the reference: a wide soft bloom, a
-      // saturated halo around the road, then a near-white core. A single stroke
-      // reads as a flat coloured line instead of a lit route.
+      // saturated halo around the road, then a near-white core.
       map.addLayer({
         id: "route-glow",
         type: "line",
         source: "route",
         layout: { "line-cap": "round", "line-join": "round" },
-        paint: { "line-color": brand, "line-width": 30, "line-blur": 26, "line-opacity": 0.5 },
+        paint: { "line-color": brand, "line-width": 36, "line-blur": 28, "line-opacity": 0.5 },
       });
       map.addLayer({
         id: "route-halo",
         type: "line",
         source: "route",
         layout: { "line-cap": "round", "line-join": "round" },
-        paint: { "line-color": brand, "line-width": 13, "line-blur": 6, "line-opacity": 0.9 },
+        paint: { "line-color": brand, "line-width": 15, "line-blur": 7, "line-opacity": 0.92 },
       });
       map.addLayer({
         id: "route-line",
         type: "line",
         source: "route",
         layout: { "line-cap": "round", "line-join": "round" },
-        paint: { "line-color": "#effdff", "line-width": 4.5, "line-opacity": 1 },
+        paint: { "line-color": "#f4feff", "line-width": 5, "line-opacity": 1 },
       });
 
       // The Mapbox badge belongs to Mapbox tiles; on the raster fallback it
@@ -887,10 +1008,12 @@ function LiveTrackMap({
       destMarkerRef.current?.remove();
       techMarkerRef.current = null;
       destMarkerRef.current = null;
+      carLayerRef.current = null;
       map.remove();
       mapRef.current = null;
       cameraRef.current = null;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
@@ -898,28 +1021,24 @@ function LiveTrackMap({
     if (!map || !ready) return;
     const brand = brandColor();
     const { destination } = data;
-    const baseFix = liveFix ?? data.fix;
-    const fix = snappedFix && baseFix
-      ? { ...baseFix, latitude: snappedFix.latitude, longitude: snappedFix.longitude }
-      : baseFix;
+    const fix = baseFix;
+    fixRef.current = fix;
     const hasDest = destination.latitude !== null && destination.longitude !== null;
 
     if (hasDest) {
-      (map.getSource("arrival-zone") as mapboxgl.GeoJSONSource | undefined)?.setData(
-        circlePolygon(destination.longitude!, destination.latitude!, ARRIVAL_RADIUS_MILES)
-      );
-
       if (!destMarkerRef.current) {
         const el = document.createElement("div");
-        el.className = "mmc-dest-marker";
-        el.style.cssText = "color:#04121f";
+        el.className = "mmc-pin-marker";
         el.style.setProperty("--mmc-brand", brand);
         el.innerHTML = `
-          <span class="mmc-dest-ring"></span>
-          <span class="mmc-dest-core" style="background:${brand}">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M6 21V9l6-5 6 5v12"/><path d="M10 21v-5h4v5"/></svg>
-          </span>`;
-        destMarkerRef.current = new mapboxgl.Marker({ element: el, anchor: "center" })
+          <span class="mmc-pin-ring"></span>
+          <span class="mmc-pin-ring mmc-pin-ring-2"></span>
+          <svg class="mmc-pin-icon" viewBox="0 0 38 48" fill="none" aria-hidden="true">
+            <path d="M19 46.5C19 46.5 5 30.3 5 18.5C5 10.7 11.3 4.5 19 4.5C26.7 4.5 33 10.7 33 18.5C33 30.3 19 46.5 19 46.5Z" fill="${brand}" stroke="#04121f" stroke-opacity="0.4" stroke-width="1.6"/>
+            <circle cx="19" cy="18.5" r="6.4" fill="#06141c"/>
+            <circle cx="19" cy="18.5" r="2.4" fill="${brand}" fill-opacity="0.65"/>
+          </svg>`;
+        destMarkerRef.current = new mapboxgl.Marker({ element: el, anchor: "bottom" })
           .setLngLat([destination.longitude!, destination.latitude!])
           .addTo(map);
       } else {
@@ -928,22 +1047,14 @@ function LiveTrackMap({
     }
 
     if (fix) {
-      (map.getSource("tech-zone") as mapboxgl.GeoJSONSource | undefined)?.setData(
-        circlePolygon(fix.longitude, fix.latitude, TECH_RING_RADIUS_MILES)
-      );
-
       if (hasDest) {
-        // The route dispatch handed the technician is the line on screen: it is
-        // frozen on the job, so it stays put while the car moves along it. Only a
-        // job with no plan on file falls back to a straight line from the car.
-        const planned = data.route?.geometry;
         // Only the road still ahead is drawn. The stretch the car has already
-        // passed over is erased from the line rather than dimmed, so the map
-        // reads as "this much left" the moment the marker crosses it.
+        // passed over is erased from the line so the map reads "this much left".
         let coordinates: [number, number][] = [
           [fix.longitude, fix.latitude],
           [destination.longitude!, destination.latitude!],
         ];
+        const planned = data.route?.geometry;
         if (planned && planned.length > 1) {
           const progress = routeProgress(planned, fix);
           const from = progress ? Math.max(0, Math.min(planned.length - 2, progress.index - 1)) : 0;
@@ -957,163 +1068,229 @@ function LiveTrackMap({
         });
       }
 
+      // The glow that travels under the 3D car is a DOM marker; the car
+      // itself is the Three.js custom layer added on map load.
       if (!techMarkerRef.current) {
         const el = document.createElement("div");
-        el.className = "mmc-car-marker";
+        el.className = "mmc-vehicle-marker";
         el.style.setProperty("--mmc-brand", brand);
-        // A top-down car, so the icon reads as a vehicle from above like the
-        // reference: body, dark glass at the front and back, four wheels, and
-        // two headlights. The whole element rotates with the heading.
-        el.innerHTML = `
-          <span class="mmc-car-halo"></span>
-          <span class="mmc-car-ping"></span>
-          <svg class="mmc-car-icon" width="44" height="44" viewBox="0 0 32 32" fill="none" aria-hidden="true">
-            <rect x="5.2" y="7.4" width="3.2" height="5.6" rx="1.5" fill="${brand}"/>
-            <rect x="23.6" y="7.4" width="3.2" height="5.6" rx="1.5" fill="${brand}"/>
-            <rect x="5.2" y="19" width="3.2" height="5.6" rx="1.5" fill="${brand}"/>
-            <rect x="23.6" y="19" width="3.2" height="5.6" rx="1.5" fill="${brand}"/>
-            <rect x="9.4" y="2.6" width="13.2" height="26.8" rx="4" fill="${brand}"/>
-            <rect x="11.4" y="4.4" width="9.2" height="7.4" rx="2.2" fill="#04121f" fill-opacity="0.85"/>
-            <rect x="11.4" y="14.2" width="9.2" height="6.4" rx="1.8" fill="#04121f" fill-opacity="0.35"/>
-            <rect x="11.4" y="22.6" width="9.2" height="4.6" rx="1.8" fill="#04121f" fill-opacity="0.8"/>
-            <rect x="11.6" y="1.9" width="3.2" height="1.6" rx="0.8" fill="#effdff"/>
-            <rect x="17.2" y="1.9" width="3.2" height="1.6" rx="0.8" fill="#effdff"/>
-          </svg>`;
-        // The marker API owns the element's transform: it positions the icon and,
-        // with rotationAlignment "map", turns it too. The heading goes through
-        // `rotation` so the two never overwrite each other — writing the
-        // transform by hand is what froze the car at its first fix.
-        techMarkerRef.current = new mapboxgl.Marker({
-          element: el,
-          anchor: "center",
-          rotationAlignment: "map",
-          rotation: Number(fix.heading) || 0,
-        })
+        el.innerHTML = `<span class="mmc-vehicle-halo"></span>`;
+        techMarkerRef.current = new mapboxgl.Marker({ element: el, anchor: "center" })
           .setLngLat([fix.longitude, fix.latitude])
           .addTo(map);
       }
 
-      // A technician is a person, not a train. Real fixes wander off the drawn
-      // line at a turn, a driveway, a detour or a parking spot, and snapping the
-      // car onto the route would show a trip the crew never drove. The marker
-      // follows the fix itself; the route stays as the planned line only.
       if (techMarkerRef.current) {
         slideMarker(techMarkerRef.current, [fix.longitude, fix.latitude]);
-        const heading = Number(fix.heading);
-        if (Number.isFinite(heading)) techMarkerRef.current.setRotation(heading);
       }
+      const heading =
+        fix.heading !== null && Number.isFinite(Number(fix.heading)) ? Number(fix.heading) : null;
+      carLayerRef.current?.update(fix.longitude, fix.latitude, heading);
+
+      carPosRef.current = [fix.longitude, fix.latitude];
+      const point = map.project([fix.longitude, fix.latitude]);
+      const width = map.getContainer().clientWidth;
+      setBubble({
+        x: Math.max(76, Math.min(width - 76, point.x)),
+        y: Math.max(96, point.y - 82),
+      });
     }
 
-    if (hasDest && fix) {
+    if (hasDest && fix && cameraRef.current !== "free") {
       const car: [number, number] = [fix.longitude, fix.latitude];
       const address: [number, number] = [destination.longitude!, destination.latitude!];
-      const { clientWidth: width, clientHeight: height } = map.getContainer();
-      // The folded sheet covers far less of the screen, so the trip fits into
-      // more of the map instead of being squeezed above a tall panel.
-      const sheetPadding = detailsOpen ? 260 : 120;
-      // Measured from the live fix, not the slower payload, so the camera drops
-      // to street level as soon as the car crosses the half mile — not up to a
-      // poll later.
       const nearAddress =
         distanceMiles(fix.latitude, fix.longitude, address[1], address[0]) <=
         CLOSE_TO_DESTINATION_MILES;
+      const pitch = tilted ? MAP_PITCH : 0;
 
-      if (nearAddress) {
-        // Nearly there: the customer wants the street the car is on, so the
-        // camera rides with the technician at street level.
-        // Dead centre, both axes: the details are folded away, so the car is the
-        // middle of the screen and the map slides underneath it.
-        map.easeTo({ center: car, zoom: FOLLOW_ZOOM, duration: 700 });
+      if (nearAddress || cameraRef.current === "follow") {
+        // Street level: the camera rides with the car, zoomed right in.
+        map.easeTo({
+          center: car,
+          zoom: FOLLOW_ZOOM,
+          pitch,
+          bearing: 0,
+          duration: 850,
+          padding: { top: 0, bottom: detailsOpen ? 220 : 110, left: 0, right: 0 },
+        });
         cameraRef.current = "follow";
       } else {
-        // Still on the way: both ends of the trip in one view. The zoom is
-        // capped so street names stay readable — a whole-city view with
-        // unreadable labels helps nobody — which crops the view when the drive
-        // is long instead of shrinking it past legibility.
+        // Still on the way: fit both ends but stay much closer than a city
+        // overview, so streets stay readable.
         const bounds = new mapboxgl.LngLatBounds(address, address);
         bounds.extend(car);
         const camera = map.cameraForBounds(bounds, {
-          padding: { top: 150, bottom: sheetPadding, left: 60, right: 60 },
+          padding: { top: 165, bottom: detailsOpen ? 300 : 185, left: 64, right: 64 },
         });
-        // A cap, not a floor: a short drive would otherwise be zoomed in past the
-        // address and the destination marker would sit off the screen. Long
-        // drives crop instead of shrinking the labels past legibility.
-        const zoom = Math.min(camera?.zoom ?? TRIP_MIN_ZOOM, TRIP_MIN_ZOOM);
+        const zoom = Math.min(camera?.zoom ?? TRIP_MAX_ZOOM, TRIP_MAX_ZOOM);
         const center = camera?.center ?? {
           lng: (car[0] + address[0]) / 2,
           lat: (car[1] + address[1]) / 2,
         };
-        const carPoint = map.project(car);
-        const addressPoint = map.project(address);
-        const outOfView = (p: { x: number; y: number }) =>
-          p.x < 48 || p.y < 110 || p.x > width - 48 || p.y > height - 48;
-        if (cameraRef.current !== "trip" || outOfView(carPoint) || outOfView(addressPoint)) {
-          map.easeTo({ center, zoom, duration: 700 });
-          cameraRef.current = "trip";
-        }
+        map.easeTo({ center, zoom, pitch, bearing: 0, duration: 850 });
+        cameraRef.current = "trip";
       }
     }
-  }, [data, ready, liveFix, snappedFix]);
+  }, [data, ready, liveFix, baseFix, tilted, detailsOpen]);
+
+  const recenter = () => {
+    const map = mapRef.current;
+    const fix = fixRef.current;
+    const { destination } = data;
+    if (!map) return;
+    cameraRef.current = null;
+    const pitch = tilted ? MAP_PITCH : 0;
+    if (destination.latitude !== null && destination.longitude !== null && fix) {
+      const nearAddress =
+        distanceMiles(fix.latitude, fix.longitude, destination.latitude, destination.longitude) <=
+        CLOSE_TO_DESTINATION_MILES;
+      if (nearAddress) {
+        map.easeTo({ center: [fix.longitude, fix.latitude], zoom: FOLLOW_ZOOM, pitch, bearing: 0, duration: 700 });
+        cameraRef.current = "follow";
+        return;
+      }
+      const bounds = new mapboxgl.LngLatBounds(
+        [destination.longitude, destination.latitude],
+        [destination.longitude, destination.latitude]
+      );
+      bounds.extend([fix.longitude, fix.latitude]);
+      const camera = map.cameraForBounds(bounds, {
+        padding: { top: 165, bottom: detailsOpen ? 300 : 185, left: 64, right: 64 },
+      });
+      map.easeTo({
+        center: camera?.center ?? [fix.longitude, fix.latitude],
+        zoom: Math.min(camera?.zoom ?? TRIP_MAX_ZOOM, TRIP_MAX_ZOOM),
+        pitch,
+        bearing: 0,
+        duration: 700,
+      });
+      cameraRef.current = "trip";
+    } else if (destination.latitude !== null && destination.longitude !== null) {
+      map.easeTo({ center: [destination.longitude, destination.latitude], zoom: 15.5, pitch, bearing: 0, duration: 600 });
+    } else if (fix) {
+      map.easeTo({ center: [fix.longitude, fix.latitude], zoom: FOLLOW_ZOOM, pitch, bearing: 0, duration: 600 });
+    }
+  };
+
+  const fitTrip = () => {
+    const map = mapRef.current;
+    const fix = fixRef.current;
+    const { destination } = data;
+    if (!map) return;
+    const pitch = tilted ? MAP_PITCH : 0;
+    if (destination.latitude !== null && destination.longitude !== null && fix) {
+      const bounds = new mapboxgl.LngLatBounds(
+        [destination.longitude, destination.latitude],
+        [destination.longitude, destination.latitude]
+      );
+      bounds.extend([fix.longitude, fix.latitude]);
+      const camera = map.cameraForBounds(bounds, {
+        padding: { top: 165, bottom: detailsOpen ? 300 : 185, left: 64, right: 64 },
+      });
+      map.easeTo({
+        center: camera?.center ?? [fix.longitude, fix.latitude],
+        zoom: Math.min(camera?.zoom ?? TRIP_MAX_ZOOM, TRIP_MAX_ZOOM),
+        pitch,
+        bearing: 0,
+        duration: 700,
+      });
+      cameraRef.current = "trip";
+    } else if (destination.latitude !== null && destination.longitude !== null) {
+      map.easeTo({ center: [destination.longitude, destination.latitude], zoom: 15.5, pitch, bearing: 0, duration: 600 });
+    }
+  };
+
+  const toggleTilt = () => {
+    const next = !tilted;
+    setTilted(next);
+    mapRef.current?.easeTo({ pitch: next ? MAP_PITCH : 0, duration: 500 });
+  };
 
   return (
     <div className="absolute inset-0">
       <div ref={containerRef} className="h-full w-full" />
 
-      <div className="absolute right-3 top-[15.5rem] flex flex-col gap-2">
-        <MapControl
-          label="Recenter"
-          onClick={() => {
-            const map = mapRef.current;
-            const { destination, fix } = data;
-            if (!map) return;
-            if (destination.latitude !== null && destination.longitude !== null && fix) {
-              const nearAddress =
-                distanceMiles(fix.latitude, fix.longitude, destination.latitude, destination.longitude) <=
-                CLOSE_TO_DESTINATION_MILES;
-              if (nearAddress) {
-                map.easeTo({ center: [fix.longitude, fix.latitude], zoom: FOLLOW_ZOOM, duration: 700 });
-              } else {
-                const bounds = new mapboxgl.LngLatBounds(
-                  [destination.longitude, destination.latitude],
-                  [destination.longitude, destination.latitude]
-                );
-                bounds.extend([fix.longitude, fix.latitude]);
-                const camera = map.cameraForBounds(bounds, {
-                  padding: { top: 150, bottom: detailsOpen ? 260 : 120, left: 60, right: 60 },
-                });
-                map.easeTo({
-                  center: camera?.center ?? [fix.longitude, fix.latitude],
-                  zoom: Math.min(camera?.zoom ?? TRIP_MIN_ZOOM, TRIP_MIN_ZOOM),
-                  duration: 700,
-                });
-              }
-              cameraRef.current = nearAddress ? "follow" : "trip";
-            } else if (destination.latitude !== null && destination.longitude !== null) {
-              map.easeTo({ center: [destination.longitude, destination.latitude], zoom: 14, duration: 600 });
-            }
-          }}
+      {/* Status bubble pinned near the car, like the reference */}
+      {bubble && !detailsOpen && (
+        <div
+          className="pointer-events-none absolute z-10 -translate-x-1/2 -translate-y-full"
+          style={{ left: bubble.x, top: bubble.y }}
         >
-          <Navigation className="h-4 w-4" />
-        </MapControl>
-        <MapControl label="Zoom in" onClick={() => mapRef.current?.zoomIn()}>
-          <Plus className="h-4 w-4" />
-        </MapControl>
-        <MapControl label="Zoom out" onClick={() => mapRef.current?.zoomOut()}>
-          <Minus className="h-4 w-4" />
-        </MapControl>
-      </div>
+          <div className="relative flex flex-col items-center gap-1 rounded-2xl border border-white/10 bg-[#0a151b]/92 px-3 py-2 text-center shadow-2xl backdrop-blur-md">
+            <span className="flex h-7 w-7 items-center justify-center rounded-full bg-primary/20 text-primary">
+              <MessageSquare className="h-3.5 w-3.5" />
+            </span>
+            <p className="max-w-[8.5rem] text-[10px] font-black leading-tight text-white">
+              {arrived ? "Your technician is on site" : label}
+            </p>
+            <span className="absolute -bottom-1.5 left-1/2 h-3 w-3 -translate-x-1/2 rotate-45 border-b border-r border-white/10 bg-[#0a151b]/92" />
+          </div>
+        </div>
+      )}
 
-      <div className="pointer-events-none absolute left-3 bottom-[calc(56dvh+4.25rem)] rounded-xl border border-white/10 bg-black/70 px-2.5 py-1.5 text-[8px] font-black uppercase tracking-widest text-white/50 backdrop-blur">
-        2D · arrival zone {ARRIVAL_RADIUS_MILES} mi
-        {MAPBOX_TOKEN ? "" : " · © OpenStreetMap"}
-      </div>
+      {/* Map controls, bottom left above the compact sheet */}
+      {!detailsOpen && (
+        <div
+          className="absolute left-3 z-20 flex items-center gap-2"
+          style={{ bottom: "calc(6.75rem + env(safe-area-inset-bottom))" }}
+        >
+          <MapControl label="Follow the technician" onClick={recenter}>
+            <Navigation className="h-4 w-4" />
+          </MapControl>
+          <MapControl label={tilted ? "Switch to 2D map" : "Switch to 3D map"} onClick={toggleTilt}>
+            <Layers className="h-4 w-4" />
+          </MapControl>
+          <MapControl label="Show the whole trip" onClick={fitTrip}>
+            <LocateFixed className="h-4 w-4" />
+          </MapControl>
+        </div>
+      )}
 
       {mapError && (
-        <p className="absolute bottom-[calc(56dvh+1rem)] left-1/2 -translate-x-1/2 rounded-lg bg-background/80 px-2 py-1 text-[9px] font-bold uppercase tracking-widest text-amber-300">
+        <p className="absolute left-1/2 top-20 z-20 -translate-x-1/2 rounded-lg bg-background/80 px-2 py-1 text-[9px] font-bold uppercase tracking-widest text-amber-300">
           {mapError}
         </p>
       )}
     </div>
+  );
+}
+
+/** The 3D car glyph, reused in the technician sheet. */
+function VehicleGlyph({ className = "" }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 56 88" fill="none" aria-hidden="true">
+      <ellipse cx="28" cy="58" rx="23" ry="26" fill="#000000" opacity="0.35" />
+      <rect x="2" y="18" width="8" height="16" rx="3.6" fill="#0a1014" />
+      <rect x="46" y="18" width="8" height="16" rx="3.6" fill="#0a1014" />
+      <rect x="2" y="57" width="8" height="16" rx="3.6" fill="#0a1014" />
+      <rect x="46" y="57" width="8" height="16" rx="3.6" fill="#0a1014" />
+      <path
+        d="M14 9C14 4.6 17.8 2.5 22 2.5L34 2.5C38.2 2.5 42 4.6 42 9L47 29L48 62C48 74 42 84.5 28 84.5C14 84.5 8 74 8 62L9 29Z"
+        fill="currentColor"
+      />
+      <path d="M16 11C16 7.6 18.8 5.6 22 5.6L34 5.6C37.2 5.6 40 7.6 40 11L43.4 25L12.6 25Z" fill="#ffffff" opacity="0.32" />
+      <path
+        d="M15 26L41 26L39.2 38.5C39 40.4 37.4 41.4 35.6 41.4L20.4 41.4C18.6 41.4 17 40.4 16.8 38.5Z"
+        fill="#0b1a22"
+      />
+      <path d="M17 27.5L24.5 27.5L21.5 40L18.5 40Z" fill="#8fd9ef" opacity="0.35" />
+      <path
+        d="M17.5 40.5L38.5 40.5L41 55C41.3 57.8 39.2 59.4 36.8 59.4L19.2 59.4C16.8 59.4 14.7 57.8 15 55Z"
+        fill="currentColor"
+      />
+      <path d="M17.5 40.5L38.5 40.5L39 44.4L17 44.4Z" fill="#ffffff" opacity="0.22" />
+      <path
+        d="M16.5 60.4L39.5 60.4L41.4 70.5C41.6 72.6 39.8 74 37.6 74L18.4 74C16.2 74 14.4 72.6 14.6 70.5Z"
+        fill="#0b1a22"
+      />
+      <rect x="4.6" y="27.5" width="6.4" height="4" rx="2" fill="currentColor" />
+      <rect x="45" y="27.5" width="6.4" height="4" rx="2" fill="currentColor" />
+      <rect x="14.5" y="4.8" width="7.4" height="3.4" rx="1.7" fill="#fff8d6" />
+      <rect x="34.1" y="4.8" width="7.4" height="3.4" rx="1.7" fill="#fff8d6" />
+      <rect x="15.5" y="79.5" width="6" height="2.6" rx="1.3" fill="#ff5a4d" />
+      <rect x="34.5" y="79.5" width="6" height="2.6" rx="1.3" fill="#ff5a4d" />
+    </svg>
   );
 }
 
@@ -1124,6 +1301,19 @@ function JobDetail({ label, value }: { label: string; value: string }) {
       <span className="truncate text-[11px] font-black uppercase text-white/85">{value}</span>
     </div>
   );
+}
+
+function DetailTile({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="rounded-2xl border border-white/10 bg-white/[0.04] px-2.5 py-2">
+      <p className="text-[8px] font-black uppercase tracking-widest text-white/35">{label}</p>
+      <p className="mt-0.5 truncate text-[11px] font-black uppercase text-white/85">{value}</p>
+    </div>
+  );
+}
+
+function firstName(name: string) {
+  return name.split(/\s+/)[0] || "the crew";
 }
 
 function MapControl({
@@ -1140,7 +1330,8 @@ function MapControl({
       type="button"
       onClick={onClick}
       aria-label={label}
-      className="flex h-10 w-10 items-center justify-center rounded-full border border-white/10 bg-black/70 text-white/75 backdrop-blur-md transition-colors hover:border-primary/50 hover:text-primary"
+      title={label}
+      className="flex h-10 w-10 items-center justify-center rounded-full border border-white/10 bg-[#0a151b]/85 text-white/80 backdrop-blur-xl transition-colors hover:border-primary/50 hover:text-primary"
     >
       {children}
     </button>

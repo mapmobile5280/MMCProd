@@ -617,3 +617,117 @@
     animation: none;
   }
 }
+
+/*
+ * Live tracking map: 3D vehicle marker and pulsing destination pin.
+ * The vehicle is drawn as a 3D car that rotates with its heading; the pin is a
+ * teardrop with two staggered ripple rings, like the ride-hailing reference.
+ */
+.mmc-vehicle-marker {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 126px;
+  height: 126px;
+}
+
+.mmc-vehicle-halo {
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  background: radial-gradient(
+    circle,
+    color-mix(in srgb, var(--mmc-brand) 58%, transparent) 0%,
+    color-mix(in srgb, var(--mmc-brand) 26%, transparent) 44%,
+    transparent 72%
+  );
+  animation: mmc-car-breathe 2.8s ease-in-out infinite;
+}
+
+.mmc-vehicle-icon {
+  position: relative;
+  width: 80px;
+  height: 126px;
+  filter: drop-shadow(0 0 13px color-mix(in srgb, var(--mmc-brand) 95%, transparent))
+    drop-shadow(0 8px 14px rgb(0 0 0 / 0.65));
+}
+
+.mmc-pin-marker {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  width: 64px;
+  height: 72px;
+}
+
+.mmc-pin-icon {
+  position: relative;
+  z-index: 1;
+  width: 44px;
+  height: 56px;
+  filter: drop-shadow(0 0 14px color-mix(in srgb, var(--mmc-brand) 100%, transparent))
+    drop-shadow(0 5px 10px rgb(0 0 0 / 0.6));
+}
+
+.mmc-pin-ring {
+  position: absolute;
+  left: 50%;
+  top: 38px;
+  width: 52px;
+  height: 52px;
+  border-radius: 9999px;
+  border: 2px solid color-mix(in srgb, var(--mmc-brand) 70%, transparent);
+  animation: mmc-pin-ripple 2.6s ease-out infinite;
+}
+
+.mmc-pin-ring-2 {
+  animation-delay: 1.3s;
+}
+
+@keyframes mmc-pin-ripple {
+  0% {
+    transform: translate(-50%, -50%) scale(0.4);
+    opacity: 0.95;
+  }
+  75%,
+  100% {
+    transform: translate(-50%, -50%) scale(1.7);
+    opacity: 0;
+  }
+}
+
+@media (min-width: 1024px) {
+  .mmc-vehicle-marker {
+    width: 178px;
+    height: 178px;
+  }
+
+  .mmc-vehicle-icon {
+    width: 120px;
+    height: 184px;
+  }
+
+  .mmc-pin-marker {
+    width: 82px;
+    height: 92px;
+  }
+
+  .mmc-pin-icon {
+    width: 58px;
+    height: 74px;
+  }
+
+  .mmc-pin-ring {
+    top: 47px;
+    width: 66px;
+    height: 66px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mmc-vehicle-halo,
+  .mmc-pin-ring {
+    animation: none;
+  }
+}
