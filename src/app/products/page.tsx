@@ -113,16 +113,28 @@ export default function ProductsPage() {
 
   async function fetchProducts() {
     setLoading(true);
-    const { data, error } = await supabase
-      .from("products")
-      .select("*")
-      .order("name", { ascending: true });
+    // Supabase sends at most 1000 rows per request, so page through the catalog.
+    const pageSize = 1000;
+    const rows: Product[] = [];
 
-    if (error) {
-      toast.error("Failed to load products");
-    } else {
-      setProducts(data || []);
+    for (let from = 0; ; from += pageSize) {
+      const { data, error } = await supabase
+        .from("products")
+        .select("*")
+        .order("name", { ascending: true })
+        .range(from, from + pageSize - 1);
+
+      if (error) {
+        toast.error("Failed to load products");
+        setLoading(false);
+        return;
+      }
+
+      rows.push(...(data || []));
+      if (!data || data.length < pageSize) break;
     }
+
+    setProducts(rows);
     setLoading(false);
   }
 
