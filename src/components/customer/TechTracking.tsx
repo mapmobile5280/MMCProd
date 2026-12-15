@@ -272,7 +272,8 @@ export function TechTracking({ bookingId }: { bookingId: string }) {
   // thing the customer sees is whether the number is traffic-aware.
   const { trafficAware, approximate } = routeFlags(data.route?.source);
   const stale = data.fix?.stale ?? false;
-  const cardCadenceMinutes = Math.max(1, Math.round(CARD_POLL_MS / 60_000));
+  const cardCadenceLabel =
+    CARD_POLL_MS < 60_000 ? `${Math.round(CARD_POLL_MS / 1_000)} sec` : `${Math.max(1, Math.round(CARD_POLL_MS / 60_000))} min`;
   const tick = countdown !== null ? formatCountdown(countdown) : null;
   const arrivalText =
     data.arrived ? "On site" : tick && approximate && countdown !== null && countdown > 60 ? `~${tick}` : tick || "Locating";
@@ -307,7 +308,7 @@ export function TechTracking({ bookingId }: { bookingId: string }) {
                   {approximate ? `~${eta}` : eta} min
                 </p>
                 <p className="text-[9px] font-bold uppercase tracking-widest text-foreground/45">
-                  {trafficAware ? `away · refreshed every ${cardCadenceMinutes} min` : "estimate · no live traffic"}
+                  {trafficAware ? `away · refreshed every ${cardCadenceLabel}` : "estimate · no live traffic"}
                 </p>
               </>
             ) : (
@@ -1193,7 +1194,6 @@ function LiveTrackMap({
       maxPitch: 65,
     } as mapboxgl.MapOptions);
     mapRef.current = map;
-    (window as unknown as { __mmcMap?: mapboxgl.Map }).__mmcMap = map;
     map.dragRotate.disable();
     map.touchZoomRotate.disableRotation();
 
@@ -1245,21 +1245,41 @@ function LiveTrackMap({
         type: "line",
         source: "route",
         layout: { "line-cap": "round", "line-join": "round" },
-        paint: { "line-color": ROUTE_BLUE, "line-width": 44, "line-blur": 22, "line-opacity": 0.6 },
+        // Standard's night lighting dims custom layers unless they emit light
+        // themselves; without emissive strength the blue route renders almost
+        // black. 1 keeps the brand blue at full brightness.
+        paint: {
+          "line-color": ROUTE_BLUE,
+          "line-width": 44,
+          "line-blur": 22,
+          "line-opacity": 0.6,
+          "line-emissive-strength": 1,
+        },
       });
       map.addLayer({
         id: "route-halo",
         type: "line",
         source: "route",
         layout: { "line-cap": "round", "line-join": "round" },
-        paint: { "line-color": ROUTE_BLUE_HALO, "line-width": 16, "line-blur": 5, "line-opacity": 0.95 },
+        paint: {
+          "line-color": ROUTE_BLUE_HALO,
+          "line-width": 16,
+          "line-blur": 5,
+          "line-opacity": 0.95,
+          "line-emissive-strength": 1,
+        },
       });
       map.addLayer({
         id: "route-line",
         type: "line",
         source: "route",
         layout: { "line-cap": "round", "line-join": "round" },
-        paint: { "line-color": ROUTE_CORE, "line-width": 5, "line-opacity": 1 },
+        paint: {
+          "line-color": ROUTE_CORE,
+          "line-width": 5,
+          "line-opacity": 1,
+          "line-emissive-strength": 1,
+        },
       });
 
       // The Mapbox badge belongs to Mapbox tiles; on the raster fallback it

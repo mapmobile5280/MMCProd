@@ -90,21 +90,38 @@ export function TechJobMap({
         type: "line",
         source: "route",
         layout: { "line-cap": "round", "line-join": "round" },
-        paint: { "line-color": ROUTE_BLUE, "line-width": 34, "line-blur": 18, "line-opacity": 0.6 },
+        paint: {
+          "line-color": ROUTE_BLUE,
+          "line-width": 34,
+          "line-blur": 18,
+          "line-opacity": 0.6,
+          "line-emissive-strength": 1,
+        },
       });
       map.addLayer({
         id: "route-halo",
         type: "line",
         source: "route",
         layout: { "line-cap": "round", "line-join": "round" },
-        paint: { "line-color": ROUTE_BLUE_HALO, "line-width": 12, "line-blur": 4, "line-opacity": 0.95 },
+        paint: {
+          "line-color": ROUTE_BLUE_HALO,
+          "line-width": 12,
+          "line-blur": 4,
+          "line-opacity": 0.95,
+          "line-emissive-strength": 1,
+        },
       });
       map.addLayer({
         id: "route-line",
         type: "line",
         source: "route",
         layout: { "line-cap": "round", "line-join": "round" },
-        paint: { "line-color": ROUTE_CORE, "line-width": 4, "line-opacity": 1 },
+        paint: {
+          "line-color": ROUTE_CORE,
+          "line-width": 4,
+          "line-opacity": 1,
+          "line-emissive-strength": 1,
+        },
       });
       setReady(true);
     });
