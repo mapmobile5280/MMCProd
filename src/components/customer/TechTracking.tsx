@@ -131,11 +131,9 @@ function fallbackStyle(): mapboxgl.StyleSpecification {
   };
 }
 
-/** The brand colour comes from the theme token, so the map matches the site. */
+/** The tracking map is always dark, so use the bright brand cyan token for the route. */
 function brandColor() {
-  if (typeof window === "undefined") return "#22d3ee";
-  const raw = getComputedStyle(document.documentElement).getPropertyValue("--primary").trim();
-  return /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(raw) ? raw : "#22d3ee";
+  return "#50ceeb";
 }
 
 type TrackingResponse = TrackingPayload & { phaseLabel?: string };
@@ -935,7 +933,6 @@ function LiveTrackMap({
       maxPitch: 65,
     } as mapboxgl.MapOptions);
     mapRef.current = map;
-    (window as unknown as { __mmcMap?: mapboxgl.Map }).__mmcMap = map;
     map.dragRotate.disable();
     map.touchZoomRotate.disableRotation();
 
@@ -975,31 +972,26 @@ function LiveTrackMap({
       map.addSource("route", { type: "geojson", data: empty });
       // Three passes make the light in the reference: a wide soft bloom, a
       // saturated halo around the road, then a near-white core.
-      // Standard style puts custom layers under the basemap unless they name a
-      // slot. "middle" sits above roads and 3D buildings, below the labels.
       map.addLayer({
         id: "route-glow",
         type: "line",
         source: "route",
-        slot: "middle",
         layout: { "line-cap": "round", "line-join": "round" },
-        paint: { "line-color": brand, "line-width": 36, "line-blur": 28, "line-opacity": 0.5 },
+        paint: { "line-color": brand, "line-width": 30, "line-blur": 14, "line-opacity": 0.45 },
       });
       map.addLayer({
         id: "route-halo",
         type: "line",
         source: "route",
-        slot: "middle",
         layout: { "line-cap": "round", "line-join": "round" },
-        paint: { "line-color": brand, "line-width": 15, "line-blur": 7, "line-opacity": 0.92 },
+        paint: { "line-color": brand, "line-width": 12, "line-blur": 4, "line-opacity": 0.95 },
       });
       map.addLayer({
         id: "route-line",
         type: "line",
         source: "route",
-        slot: "middle",
         layout: { "line-cap": "round", "line-join": "round" },
-        paint: { "line-color": "#f4feff", "line-width": 5, "line-opacity": 1 },
+        paint: { "line-color": "#f4feff", "line-width": 4, "line-opacity": 1 },
       });
 
       // The Mapbox badge belongs to Mapbox tiles; on the raster fallback it
@@ -1016,8 +1008,7 @@ function LiveTrackMap({
     // A single missing tile is normal (edge of the world, a hiccup); only say
     // the basemap failed when errors keep coming.
     let tileErrors = 0;
-    map.on("error", (event) => {
-      console.warn("tracking map error:", (event as { error?: Error })?.error?.message);
+    map.on("error", () => {
       tileErrors += 1;
       if (tileErrors >= 6) setMapError("Map tiles could not load");
     });
