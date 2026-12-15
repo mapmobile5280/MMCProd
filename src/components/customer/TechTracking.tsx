@@ -65,7 +65,9 @@ const DESTINATION_FIT_MILES = 1.2;
 /** The street-level follow once the technician is nearly there. */
 const FOLLOW_ZOOM = 16.2;
 /** While still far away, stay zoomed in around the car instead of a city view. */
-const TRIP_FOLLOW_ZOOM = 14.8;
+const TRIP_FOLLOW_ZOOM = 16.0;
+/** The live map never loads more than the route plus this radius around it. */
+const TRACK_RADIUS_MILES = 0.3;
 /** Never wider than this when fitting the trip, so streets stay readable. */
 const TRIP_MAX_ZOOM = 16.2;
 /** Tilted like the ride-hailing reference; the toggle flattens it to 2D. */
@@ -109,6 +111,25 @@ function fallbackStyle(): mapboxgl.StyleSpecification {
 /** The tracking map is always dark, so use the bright brand cyan for car and pin. */
 function brandColor() {
   return MAP_BRAND;
+}
+
+/**
+ * The map is limited to the current route plus a 0.3 mile margin, so the live
+ * view loads only the streets the customer needs, not the whole city.
+ */
+function trackingBounds(points: [number, number][]): mapboxgl.LngLatBounds | null {
+  if (points.length === 0) return null;
+  const bounds = new mapboxgl.LngLatBounds(points[0], points[0]);
+  for (const point of points) bounds.extend(point);
+  const southWest = bounds.getSouthWest();
+  const northEast = bounds.getNorthEast();
+  const latPad = TRACK_RADIUS_MILES / 69;
+  const midLat = (southWest.lat + northEast.lat) / 2;
+  const lngPad = TRACK_RADIUS_MILES / (69 * Math.max(0.2, Math.cos((midLat * Math.PI) / 180)));
+  return new mapboxgl.LngLatBounds(
+    [southWest.lng - lngPad, southWest.lat - latPad],
+    [northEast.lng + lngPad, northEast.lat + latPad]
+  );
 }
 
 type TrackingResponse = TrackingPayload & { phaseLabel?: string };
@@ -1362,6 +1383,7 @@ function LiveTrackMap({
     }
 
     if (fix) {
+      let routeCoordinates: [number, number][] | null = null;
       if (hasDest) {
         // Only the road still ahead is drawn. The stretch the car has already
         // passed over is erased from the line so the map reads "this much left".
@@ -1376,12 +1398,21 @@ function LiveTrackMap({
           const ahead = planned.slice(from);
           coordinates = ahead.length > 1 ? ahead : planned;
         }
+        routeCoordinates = coordinates;
         (map.getSource("route") as mapboxgl.GeoJSONSource | undefined)?.setData({
           type: "Feature",
           properties: {},
           geometry: { type: "LineString", coordinates },
         });
       }
+
+      // Keep the live map to the route corridor and a 0.3 mile margin. Panning
+      // away from the drive is not possible, and only those tiles load.
+      const bounds = trackingBounds([
+        ...(routeCoordinates ?? []),
+        [fix.longitude, fix.latitude],
+      ]);
+      if (bounds) map.setMaxBounds(bounds);
 
       // The glow that travels under the 3D car is a DOM marker; the car
       // itself is the Three.js custom layer added on map load.
@@ -1588,35 +1619,20 @@ function VehicleGlyph({ className = "" }: { className?: string }) {
   return (
     <svg className={className} viewBox="0 0 56 88" fill="none" aria-hidden="true">
       <ellipse cx="28" cy="58" rx="23" ry="26" fill="#000000" opacity="0.35" />
-      <rect x="2" y="18" width="8" height="16" rx="3.6" fill="#0a1014" />
-      <rect x="46" y="18" width="8" height="16" rx="3.6" fill="#0a1014" />
-      <rect x="2" y="57" width="8" height="16" rx="3.6" fill="#0a1014" />
-      <rect x="46" y="57" width="8" height="16" rx="3.6" fill="#0a1014" />
       <path
-        d="M14 9C14 4.6 17.8 2.5 22 2.5L34 2.5C38.2 2.5 42 4.6 42 9L47 29L48 62C48 74 42 84.5 28 84.5C14 84.5 8 74 8 62L9 29Z"
+        d="M28 3C36.5 3 42.5 8.5 44.5 17L48 34L48 66C48 78 39.5 85 28 85C16.5 85 8 78 8 66L8 34L11.5 17C13.5 8.5 19.5 3 28 3Z"
         fill="currentColor"
       />
-      <path d="M16 11C16 7.6 18.8 5.6 22 5.6L34 5.6C37.2 5.6 40 7.6 40 11L43.4 25L12.6 25Z" fill="#ffffff" opacity="0.32" />
-      <path
-        d="M15 26L41 26L39.2 38.5C39 40.4 37.4 41.4 35.6 41.4L20.4 41.4C18.6 41.4 17 40.4 16.8 38.5Z"
-        fill="#0b1a22"
-      />
-      <path d="M17 27.5L24.5 27.5L21.5 40L18.5 40Z" fill="#8fd9ef" opacity="0.35" />
-      <path
-        d="M17.5 40.5L38.5 40.5L41 55C41.3 57.8 39.2 59.4 36.8 59.4L19.2 59.4C16.8 59.4 14.7 57.8 15 55Z"
-        fill="currentColor"
-      />
-      <path d="M17.5 40.5L38.5 40.5L39 44.4L17 44.4Z" fill="#ffffff" opacity="0.22" />
-      <path
-        d="M16.5 60.4L39.5 60.4L41.4 70.5C41.6 72.6 39.8 74 37.6 74L18.4 74C16.2 74 14.4 72.6 14.6 70.5Z"
-        fill="#0b1a22"
-      />
-      <rect x="4.6" y="27.5" width="6.4" height="4" rx="2" fill="currentColor" />
-      <rect x="45" y="27.5" width="6.4" height="4" rx="2" fill="currentColor" />
-      <rect x="14.5" y="4.8" width="7.4" height="3.4" rx="1.7" fill="#fff8d6" />
-      <rect x="34.1" y="4.8" width="7.4" height="3.4" rx="1.7" fill="#fff8d6" />
-      <rect x="15.5" y="79.5" width="6" height="2.6" rx="1.3" fill="#ff5a4d" />
-      <rect x="34.5" y="79.5" width="6" height="2.6" rx="1.3" fill="#ff5a4d" />
+      <path d="M14 22C15.5 13.5 20.5 8.5 28 8.5C35.5 8.5 40.5 13.5 42 22L44 33L12 33Z" fill="#ffffff" opacity="0.28" />
+      <path d="M13 35H43L41.5 51C41.2 54 38.8 56 35.8 56H20.2C17.2 56 14.8 54 14.5 51Z" fill="#0b1a22" />
+      <path d="M18 36H38L37 46H19Z" fill="currentColor" opacity="0.9" />
+      <path d="M17 20L39 20L40 28L16 28Z" fill="#ffffff" opacity="0.08" />
+      <rect x="4.5" y="27" width="6" height="4" rx="2" fill="currentColor" />
+      <rect x="45.5" y="27" width="6" height="4" rx="2" fill="currentColor" />
+      <rect x="14.5" y="5.5" width="8" height="3" rx="1.5" fill="#fff8d6" />
+      <rect x="33.5" y="5.5" width="8" height="3" rx="1.5" fill="#fff8d6" />
+      <rect x="15" y="79" width="7" height="2.6" rx="1.3" fill="#ff5a4d" />
+      <rect x="34" y="79" width="7" height="2.6" rx="1.3" fill="#ff5a4d" />
     </svg>
   );
 }

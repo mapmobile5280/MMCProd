@@ -16,6 +16,7 @@ import {
   RotateCcw,
   Gift,
   ArrowLeft,
+  X,
 } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/lib/supabase";
@@ -264,6 +265,16 @@ export default function JobConsolePage() {
     : 0;
 
   useEffect(() => {
+    // Escape is the usual way out of a detail view; the button is the visible one.
+    if (!detail) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setDetail(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [detail]);
+
+  useEffect(() => {
     // keep the result row in sync after an action
     if (!detail) return;
     setResults((rows) =>
@@ -316,9 +327,19 @@ export default function JobConsolePage() {
 
       {detail ? (
         <div className="space-y-5">
-          <Button variant="outline" onClick={() => setDetail(null)} className="h-9 border-white/10 text-[10px] font-black uppercase tracking-widest">
-            <ArrowLeft className="mr-1.5 h-3.5 w-3.5" /> Back to results
-          </Button>
+          <div className="flex items-center justify-between gap-3">
+            <Button variant="outline" onClick={() => setDetail(null)} className="h-9 border-white/10 text-[10px] font-black uppercase tracking-widest">
+              <ArrowLeft className="mr-1.5 h-3.5 w-3.5" /> Back to results
+            </Button>
+            <Button
+              variant="outline"
+              onClick={() => setDetail(null)}
+              aria-label="Close job"
+              className="h-9 border-white/10 text-[10px] font-black uppercase tracking-widest"
+            >
+              <X className="mr-1.5 h-3.5 w-3.5" /> Close
+            </Button>
+          </div>
 
           <Card className="glass-card border-white/10">
             <CardContent className="space-y-4 p-6">
