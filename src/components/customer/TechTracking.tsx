@@ -18,7 +18,6 @@ import {
   MapPin,
   MessageSquare,
   Navigation,
-  Phone,
   RefreshCw,
   Share2,
   Sparkles,
@@ -39,6 +38,7 @@ import {
 } from "@/lib/map-style";
 import { routeMiles, routeProgress } from "@/lib/route-plan";
 import { TechProfileSheet } from "@/components/customer/TechProfileSheet";
+import { InternetCallButton } from "@/components/InternetCall";
 import { WalkieTalkie } from "@/components/WalkieTalkie";
 import { DevGeoJoystick } from "@/components/customer/DevGeoJoystick";
 import {
@@ -477,16 +477,13 @@ function TrackingNoticeCard({ data, label }: { data: TrackingResponse; label: st
           )}
         </div>
       </div>
-      {stalled && data.contact?.call && (
-        <a
-          href={data.contact.call}
-          className="flex items-center justify-between gap-2 border-t border-white/10 px-5 py-3 text-[10px] font-black uppercase tracking-widest text-red-200 transition-colors hover:bg-red-400/10"
-        >
-          <span className="flex items-center gap-2">
-            <Phone className="h-3.5 w-3.5" /> Call technician
-          </span>
-          <span className="text-foreground/40">Phone</span>
-        </a>
+      {stalled && data.tech && (
+        <InternetCallButton
+          bookingId={data.bookingId}
+          peerLabel={data.tech.name || "your technician"}
+          label="Internet call technician"
+          className="flex w-full items-center justify-center gap-2 border-t border-white/10 px-5 py-3 text-[10px] font-black uppercase tracking-widest text-red-200 transition-colors hover:bg-red-400/10"
+        />
       )}
     </div>
   );
@@ -499,11 +496,13 @@ function TrackingNoticeCard({ data, label }: { data: TrackingResponse; label: st
 function TrackingStatusScreen({
   data,
   standalone,
+  callPath,
   onClose,
   onRefresh,
 }: {
   data: TrackingResponse;
   standalone: boolean;
+  callPath?: string;
   onClose: () => void;
   onRefresh: () => void;
 }) {
@@ -607,13 +606,14 @@ function TrackingStatusScreen({
           </div>
 
           <div className="mt-4 flex flex-col gap-2">
-            {stalled && data.contact?.call && (
-              <a
-                href={data.contact.call}
+            {stalled && data.tech && (
+              <InternetCallButton
+                bookingId={data.bookingId}
+                callPath={callPath}
+                peerLabel={data.tech.name || "your technician"}
+                label="Internet call technician"
                 className="flex h-12 items-center justify-center gap-2 rounded-2xl bg-primary text-[10px] font-black uppercase tracking-widest text-primary-foreground transition-opacity hover:opacity-90"
-              >
-                <Phone className="h-4 w-4" /> Call technician
-              </a>
+              />
             )}
             {stalled && (
               <button
@@ -665,6 +665,7 @@ export function TrackingScreen({
   onRefresh,
   standalone = false,
   livePath,
+  callPath,
 }: {
   data: TrackingResponse;
   label: string;
@@ -674,6 +675,8 @@ export function TrackingScreen({
   standalone?: boolean;
   /** Where the fast position loop reads from (token view vs signed-in view). */
   livePath?: string;
+  /** Where the internet call gets its channel (token view vs signed-in view). */
+  callPath?: string;
 }) {
   const [fixRefresh, setFixRefresh] = useState(0);
   const [profileOpen, setProfileOpen] = useState(false);
@@ -718,6 +721,7 @@ export function TrackingScreen({
       <TrackingStatusScreen
         data={data}
         standalone={standalone}
+        callPath={callPath}
         onClose={onClose}
         onRefresh={onRefresh}
       />
@@ -814,6 +818,7 @@ export function TrackingScreen({
           distanceText={arrived ? "0.0 mi" : distanceLeft !== null ? distanceText : null}
           bookingId={data.bookingId}
           messagesEnabled={!standalone}
+          callPath={callPath}
           onClose={() => setProfileOpen(false)}
         />
       )}
@@ -946,14 +951,15 @@ export function TrackingScreen({
                 </p>
               </div>
               <div className="flex shrink-0 items-center gap-1.5">
-                {data.contact.call && (
-                  <a
-                    href={data.contact.call}
-                    aria-label="Call technician"
+                {data.tech && (
+                  <InternetCallButton
+                    bookingId={data.bookingId}
+                    callPath={callPath}
+                    peerLabel={data.tech.name || "your technician"}
+                    iconOnly
+                    ariaLabel="Internet call technician"
                     className="flex h-10 w-10 items-center justify-center rounded-full border border-white/15 bg-black/40 text-white/80 transition-colors hover:border-primary/50 hover:text-primary"
-                  >
-                    <Phone className="h-4 w-4" />
-                  </a>
+                  />
                 )}
                 {!standalone && (
                   <button

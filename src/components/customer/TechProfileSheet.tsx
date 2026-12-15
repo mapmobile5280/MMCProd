@@ -3,10 +3,11 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { supabase } from "@/lib/supabase";
-import { Car, Loader2, Lock, MessageSquare, Phone, Send, Sparkles, X } from "lucide-react";
+import { Car, Loader2, Lock, MessageSquare, Send, Sparkles, X } from "lucide-react";
 import { formatFixAge, type TrackingPayload } from "@/lib/tech-tracking";
 import { parseVoiceBody } from "@/lib/voice-notes";
 import { VoiceNote } from "@/components/VoiceNote";
+import { InternetCallButton } from "@/components/InternetCall";
 
 type Message = {
   id: string;
@@ -32,6 +33,7 @@ export function TechProfileSheet({
   distanceText,
   bookingId,
   messagesEnabled,
+  callPath,
   onClose,
 }: {
   data: TrackingPayload;
@@ -41,6 +43,8 @@ export function TechProfileSheet({
   bookingId: string;
   /** The public token view has no session, so it can call but not chat. */
   messagesEnabled: boolean;
+  /** Public tracking link: the token is the call credential instead of a session. */
+  callPath?: string;
   onClose: () => void;
 }) {
   const [messages, setMessages] = useState<Message[]>([]);
@@ -50,6 +54,8 @@ export function TechProfileSheet({
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
+  const chatRef = useRef<HTMLDivElement | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
 
   const tech = data.tech;
 
@@ -192,35 +198,36 @@ export function TechProfileSheet({
             </div>
           ) : null}
 
+          {/* Reach the technician: an internet call inside the app, or the chat. */}
           <div className="mt-3 grid grid-cols-2 gap-2">
-            {data.contact.call ? (
-              <a
-                href={data.contact.call}
-                className="flex h-12 items-center justify-center gap-2 rounded-2xl bg-primary text-[10px] font-black uppercase tracking-widest text-primary-foreground"
-              >
-                <Phone className="h-4 w-4" /> Call
-              </a>
+            {tech ? (
+              <InternetCallButton
+                bookingId={bookingId}
+                callPath={callPath}
+                peerLabel={tech.name || "your technician"}
+                label="Internet call"
+                className="flex h-12 items-center justify-center gap-2 rounded-2xl bg-primary text-[10px] font-black uppercase tracking-widest text-primary-foreground transition-opacity hover:opacity-90"
+              />
             ) : (
               <span className="flex h-12 items-center justify-center rounded-2xl border border-white/10 text-[10px] font-black uppercase tracking-widest text-white/30">
-                No number
+                Call unavailable
               </span>
             )}
-            {data.contact.sms ? (
-              <a
-                href={data.contact.sms}
-                className="flex h-12 items-center justify-center gap-2 rounded-2xl border border-white/15 text-[10px] font-black uppercase tracking-widest text-white/80"
-              >
-                <MessageSquare className="h-4 w-4" /> Text
-              </a>
-            ) : (
-              <span className="flex h-12 items-center justify-center rounded-2xl border border-white/10 text-[10px] font-black uppercase tracking-widest text-white/30">
-                No number
-              </span>
-            )}
+            <button
+              type="button"
+              disabled={!messagesEnabled}
+              onClick={() => {
+                chatRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+                if (!archived) inputRef.current?.focus();
+              }}
+              className="flex h-12 items-center justify-center gap-2 rounded-2xl border border-white/15 text-[10px] font-black uppercase tracking-widest text-white/80 transition-colors hover:border-primary/50 hover:text-primary disabled:opacity-40"
+            >
+              <MessageSquare className="h-4 w-4" /> Message
+            </button>
           </div>
 
           {messagesEnabled ? (
-            <div className="mt-4 rounded-2xl border border-white/10 bg-white/[0.03]">
+            <div ref={chatRef} className="mt-4 rounded-2xl border border-white/10 bg-white/[0.03]">
               <div className="flex items-center justify-between gap-2 border-b border-white/10 px-3 py-2">
                 <p className="flex items-center gap-1.5 text-[9px] font-black uppercase tracking-widest text-white/50">
                   {archived ? <Lock className="h-3 w-3" /> : <MessageSquare className="h-3 w-3" />}
@@ -280,6 +287,7 @@ export function TechProfileSheet({
                   }}
                 >
                   <input
+                    ref={inputRef}
                     value={draft}
                     onChange={(event) => setDraft(event.target.value)}
                     placeholder="Write a message"
@@ -305,7 +313,7 @@ export function TechProfileSheet({
             </div>
           ) : (
             <p className="mt-4 rounded-2xl border border-white/10 bg-white/[0.03] p-3 text-[11px] text-white/45">
-              Sign in to message from here, or use Call and Text above.
+              Sign in to message from here, or use the internet call button above.
             </p>
           )}
 

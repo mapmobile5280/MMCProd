@@ -87,6 +87,7 @@ export default function PublicTrackPage() {
       onRefresh={() => void load()}
       standalone
       livePath={`/api/track/${token}/location`}
+      callPath={`/api/track/${token}/call`}
     />
   );
 }

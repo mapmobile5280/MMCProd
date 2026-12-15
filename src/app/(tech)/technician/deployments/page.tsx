@@ -17,6 +17,7 @@ import { describePlan } from "@/lib/route-plan";
 import { parseVoiceBody } from "@/lib/voice-notes";
 import { VoiceNote } from "@/components/VoiceNote";
 import { WalkieTalkie } from "@/components/WalkieTalkie";
+import { IncomingCallHost } from "@/components/InternetCall";
 
 /** Minimum gap between automatic arrival attempts while the geofence watches. */
 const AUTO_ARRIVE_RETRY_MS = 15_000;
@@ -996,6 +997,15 @@ export default function DeploymentsHub() {
       {/* New Deployment Pop-up */}
       {showLiveMap && activeJob && (
         <TechLiveMapModal bookingId={activeJob.id} onClose={() => setShowLiveMap(false)} />
+      )}
+
+      {/* Incoming internet calls from the customer while the drive is live. */}
+      {activeJob && activeJob.status === "confirmed" && activePhase !== "arrived" && activePhase !== "in_progress" && (
+        <IncomingCallHost
+          bookingId={activeJob.id}
+          authorized={staffFetch}
+          peerLabel={activeJob.customer_preferred_name || activeJob.customer_legal_name || "The customer"}
+        />
       )}
 
       {/* Customer messages: live while driving, archived on arrival. */}

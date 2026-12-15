@@ -1,8 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import { createHmac } from "crypto";
 import { requireStaff } from "@/lib/api-auth";
 import { supabaseAdmin } from "@/lib/supabase-admin";
-import { ARRIVAL_RADIUS_MILES, distanceMiles } from "@/lib/tech-tracking";
+import { radioChannelFor, radioIsArchived } from "@/lib/job-radio";
 
 /**
  * The live walkie-talkie channel for one job.
@@ -13,25 +12,6 @@ import { ARRIVAL_RADIUS_MILES, distanceMiles } from "@/lib/tech-tracking";
  * booking id so the public channel cannot be guessed by another signed-in user,
  * and the route refuses once the job is closed or the technician has arrived.
  */
-const ARCHIVED_PHASES = ["arrived", "in_progress", "completed"];
-
-function signingSecret() {
-  return (
-    process.env.BOOKING_ACCESS_SECRET ||
-    process.env.TECH_SESSION_SECRET ||
-    process.env.SUPABASE_SERVICE_ROLE_KEY ||
-    ""
-  );
-}
-
-function channelFor(bookingId: string) {
-  const signature = createHmac("sha256", signingSecret())
-    .update(`job-radio:${bookingId}`)
-    .digest("hex")
-    .slice(0, 24);
-  return `job-radio-${bookingId.slice(0, 8)}-${signature}`;
-}
-
 async function viewerFor(request: NextRequest): Promise<{ id: string } | null> {
   const staff = await requireStaff(request);
   if ("session" in staff) return { id: staff.session.userId };
@@ -79,31 +59,23 @@ export async function GET(
   }
 
   const phase = String(((booking.metadata || {}) as Record<string, unknown>).job_phase || "");
-  let archived =
-    ARCHIVED_PHASES.includes(phase) ||
-    ["completed", "cancelled"].includes(String(booking.status));
-
-  if (
-    !archived &&
-    booking.latitude !== null &&
-    booking.longitude !== null
-  ) {
-    const { data: fix } = await supabaseAdmin
+  let fix: { latitude: number | null; longitude: number | null; booking_id?: string | null } | null = null;
+  if (booking.latitude !== null && booking.longitude !== null) {
+    const { data } = await supabaseAdmin
       .from("tech_locations")
       .select("latitude, longitude, booking_id")
       .eq("tech_id", booking.assigned_tech_id)
       .maybeSingle();
-
-    if (fix && (!fix.booking_id || fix.booking_id === booking.id)) {
-      const miles = distanceMiles(
-        Number(fix.latitude),
-        Number(fix.longitude),
-        Number(booking.latitude),
-        Number(booking.longitude)
-      );
-      if (miles <= ARRIVAL_RADIUS_MILES) archived = true;
-    }
+    fix = data ?? null;
   }
+
+  const archived = radioIsArchived({
+    phase,
+    status: booking.status,
+    bookingId: booking.id,
+    destination: { latitude: booking.latitude, longitude: booking.longitude },
+    fix,
+  });
 
   if (archived) {
     return NextResponse.json(
@@ -113,7 +85,7 @@ export async function GET(
   }
 
   return NextResponse.json(
-    { channel: channelFor(booking.id), role },
+    { channel: radioChannelFor(booking.id), role },
     { headers: { "Cache-Control": "no-store" } }
   );
 }
