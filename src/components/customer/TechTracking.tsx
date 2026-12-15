@@ -935,6 +935,7 @@ function LiveTrackMap({
       maxPitch: 65,
     } as mapboxgl.MapOptions);
     mapRef.current = map;
+    (window as unknown as { __mmcMap?: mapboxgl.Map }).__mmcMap = map;
     map.dragRotate.disable();
     map.touchZoomRotate.disableRotation();
 
@@ -1015,7 +1016,8 @@ function LiveTrackMap({
     // A single missing tile is normal (edge of the world, a hiccup); only say
     // the basemap failed when errors keep coming.
     let tileErrors = 0;
-    map.on("error", () => {
+    map.on("error", (event) => {
+      console.warn("tracking map error:", (event as { error?: Error })?.error?.message);
       tileErrors += 1;
       if (tileErrors >= 6) setMapError("Map tiles could not load");
     });
