@@ -420,7 +420,7 @@ function TrackingNoticeCard({ data, label }: { data: TrackingResponse; label: st
         : "Live tracking opens when your technician heads your way.";
 
   return (
-    <div className={`overflow-hidden rounded-3xl border ${tone}`}>
+    <div className={`dark-surface overflow-hidden rounded-3xl border ${tone}`}>
       <div className="flex items-start gap-3 p-5">
         <div className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl ${iconTone}`}>
           {stalled ? (
@@ -508,7 +508,7 @@ function TrackingStatusScreen({
       : "border-primary/25 bg-primary/10 text-primary";
 
   return (
-    <div className="fixed inset-0 z-[9999] overflow-y-auto bg-[#050d12] text-white">
+    <div className="dark-surface fixed inset-0 z-[9999] overflow-y-auto bg-[#050d12] text-white">
       <div className="pointer-events-none absolute inset-x-0 top-0 h-40 bg-gradient-to-b from-black/80 via-black/30 to-transparent" />
       {!standalone && (
         <button
