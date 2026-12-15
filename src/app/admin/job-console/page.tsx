@@ -328,14 +328,14 @@ export default function JobConsolePage() {
       {detail ? (
         <div className="space-y-5">
           <div className="flex items-center justify-between gap-3">
-            <Button variant="outline" onClick={() => setDetail(null)} className="h-9 border-white/10 text-[10px] font-black uppercase tracking-widest">
+            <Button variant="outline" onClick={() => setDetail(null)} className="h-9 border-white/20 bg-white/5 text-[10px] font-black uppercase tracking-widest text-white hover:bg-white/10 hover:text-white">
               <ArrowLeft className="mr-1.5 h-3.5 w-3.5" /> Back to results
             </Button>
             <Button
               variant="outline"
               onClick={() => setDetail(null)}
               aria-label="Close job"
-              className="h-9 border-white/10 text-[10px] font-black uppercase tracking-widest"
+              className="h-9 border-white/20 bg-white/5 text-[10px] font-black uppercase tracking-widest text-white hover:bg-white/10 hover:text-white"
             >
               <X className="mr-1.5 h-3.5 w-3.5" /> Close
             </Button>
