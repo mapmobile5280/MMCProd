@@ -11,10 +11,12 @@ import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, Loader2 } from "luci
  * A press moves the car about 110 m; the number is a walking-size demo step, not
  * a claim about driving speed.
  *
- * The whole control is hidden unless NEXT_PUBLIC_DEV_GEO_JOYSTICK=1, and the
- * endpoint behind it answers 404 without DEV_GEO_JOYSTICK=1 on the server.
+ * The whole control only exists on a local development server with
+ * NEXT_PUBLIC_DEV_GEO_JOYSTICK=1; deployed builds hide it and the endpoint
+ * behind it answers 404.
  */
-export const DEV_JOYSTICK_ENABLED = process.env.NEXT_PUBLIC_DEV_GEO_JOYSTICK === "1";
+export const DEV_JOYSTICK_ENABLED =
+  process.env.NODE_ENV === "development" && process.env.NEXT_PUBLIC_DEV_GEO_JOYSTICK === "1";
 
 const STEP_METERS = 110;
 

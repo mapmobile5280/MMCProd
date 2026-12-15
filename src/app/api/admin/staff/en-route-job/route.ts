@@ -128,6 +128,13 @@ export async function POST(req: Request) {
           ...(booking.metadata || {}),
           job_phase: "en_route",
           en_route_at: now,
+          // Movement clock starts at the moment the drive begins; a parked tech
+          // who never moves is flagged after two minutes.
+          track_anchor: {
+            latitude: validStart ? fromLat : null,
+            longitude: validStart ? fromLon : null,
+            at: now,
+          },
           route_plan: routePlan,
           route_planned_at: routePlan?.plannedAt ?? null,
         },

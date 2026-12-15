@@ -5,8 +5,11 @@ import { createPortal } from "react-dom";
 import mapboxgl from "mapbox-gl";
 import "mapbox-gl/dist/mapbox-gl.css";
 import {
+  AlertTriangle,
+  CalendarDays,
   Car,
   Check,
+  CheckCircle2,
   ChevronDown,
   ChevronUp,
   Layers,
@@ -26,7 +29,15 @@ import { staffFetch } from "@/lib/staff-fetch";
 import { createCar3DLayer, type Car3DLayer } from "@/lib/car3d-layer";
 import { LIVE_FIX_POLL_MS, useLiveFix } from "@/lib/use-live-fix";
 import { slideMarker } from "@/lib/map-slide";
-import { routeProgress } from "@/lib/route-plan";
+import {
+  MAP_BRAND,
+  ROUTE_BLUE,
+  ROUTE_BLUE_HALO,
+  ROUTE_CORE,
+  SIMPLE_MAP_CONFIG,
+  SIMPLE_MAP_STYLE,
+} from "@/lib/map-style";
+import { routeMiles, routeProgress } from "@/lib/route-plan";
 import { TechProfileSheet } from "@/components/customer/TechProfileSheet";
 import { WalkieTalkie } from "@/components/WalkieTalkie";
 import { DevGeoJoystick } from "@/components/customer/DevGeoJoystick";
@@ -64,42 +75,6 @@ const MAP_PITCH = 52;
 const PLACEHOLDER_TOKEN = "pk.no-mapbox-token";
 
 /**
- * Mapbox Standard, set to a dark night look with 3D buildings and trees so the
- * brand route, the 3D car and the pin are the brightest things on the map.
- */
-const STANDARD_CONFIG = {
-  basemap: {
-    lightPreset: "night",
-    // Streets only: no shops, gas stations, landmarks, transit icons or place
-    // names. Roads, street names, water, parks and 3D buildings stay.
-    show3dObjects: false,
-    show3dBuildings: false,
-    show3dFacades: false,
-    show3dTrees: false,
-    show3dLandmarks: false,
-    showLandmarkIcons: false,
-    showLandmarkIconLabels: false,
-    showPlaceLabels: false,
-    showRoadLabels: true,
-    showTransitLabels: false,
-    showPointOfInterestLabels: false,
-    showIndoor: false,
-    showIndoorLabels: false,
-    showAdminBoundaries: false,
-    colorLand: "#16242e",
-    colorWater: "#123a54",
-    colorGreenspace: "#19493a",
-    colorBuildings: "#2b3f4c",
-    colorRoads: "#3d5463",
-    colorTrunks: "#496575",
-    colorMotorways: "#547386",
-    colorPlaceLabels: "#cbd8de",
-    colorRoadLabels: "#dbe6eb",
-    roadsBrightness: 0.9,
-  },
-};
-
-/**
  * Raster basemap used when no Mapbox key is configured, crushed toward dark so
  * the brand route and the vehicle stay the brightest things on the map.
  */
@@ -131,9 +106,9 @@ function fallbackStyle(): mapboxgl.StyleSpecification {
   };
 }
 
-/** The tracking map is always dark, so use the bright brand cyan token for the route. */
+/** The tracking map is always dark, so use the bright brand cyan for car and pin. */
 function brandColor() {
-  return "#50ceeb";
+  return MAP_BRAND;
 }
 
 type TrackingResponse = TrackingPayload & { phaseLabel?: string };
@@ -233,13 +208,9 @@ export function TechTracking({ bookingId }: { bookingId: string }) {
   }, [open]);
 
   const label = useMemo(() => {
-    const base = data?.phaseLabel || phaseLabel(data?.phase, data?.status);
-    if (!data?.arrived) return base;
-    // Arrival can come from the geofence while the stored phase is still
-    // "en_route". The caption must then agree with the "On site" beside it
-    // instead of reading "Technician on the way" next to it.
-    const arrivedPhases = ["arrived", "in_progress", "completed"];
-    return arrivedPhases.includes(String(data.phase)) ? base : "Technician has arrived";
+    // The server decides what the tracking state is: scheduled before the drive,
+    // on the way while live, paused on a stall, arrived on site.
+    return data?.tracking?.label || data?.phaseLabel || phaseLabel(data?.phase, data?.status);
   }, [data]);
 
   // Declared before the early returns below: a hook after them would change the
@@ -285,6 +256,14 @@ export function TechTracking({ bookingId }: { bookingId: string }) {
         </div>
       </div>
     );
+  }
+
+  // Tracking is only available while the technician is deployed on the drive.
+  // Before that, after arrival, or when the drive has stalled, show a plain
+  // status card instead of a map button or a countdown that cannot be trusted.
+  const trackingState = data.tracking?.state ?? "live";
+  if (trackingState !== "live") {
+    return <TrackingNoticeCard data={data} label={label} />;
   }
 
   // The card shows the arrival time from its own poll; only the map ticks faster.
@@ -397,6 +376,235 @@ export function TechTracking({ bookingId }: { bookingId: string }) {
   );
 }
 
+/** Inline card for a job that is not in a live drive: scheduled, arrived or stalled. */
+function TrackingNoticeCard({ data, label }: { data: TrackingResponse; label: string }) {
+  const tracking = data.tracking;
+  const state = tracking?.state ?? "scheduled";
+  const stalled = state === "stalled";
+  const arrived = state === "arrived";
+  const closed = state === "closed";
+  const tone = stalled
+    ? "border-red-400/35 bg-red-400/[0.07]"
+    : arrived
+      ? "border-emerald-400/25 bg-emerald-400/[0.05]"
+      : "border-white/10 bg-white/[0.03]";
+  const iconTone = stalled
+    ? "bg-red-400/15 text-red-300"
+    : arrived
+      ? "bg-emerald-400/15 text-emerald-300"
+      : "bg-primary/15 text-primary";
+  const body = stalled
+    ? tracking?.error || "Live tracking paused because the vehicle stopped moving."
+    : arrived
+      ? `${tracking?.label || "Technician has arrived"}. Live tracking has ended.`
+      : closed
+        ? `${tracking?.label || "This job is closed"}.`
+        : "Live tracking opens when your technician heads your way.";
+
+  return (
+    <div className={`overflow-hidden rounded-3xl border ${tone}`}>
+      <div className="flex items-start gap-3 p-5">
+        <div className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl ${iconTone}`}>
+          {stalled ? (
+            <AlertTriangle className="h-5 w-5" />
+          ) : arrived ? (
+            <CheckCircle2 className="h-5 w-5" />
+          ) : (
+            <CalendarDays className="h-5 w-5" />
+          )}
+        </div>
+        <div className="min-w-0 flex-1">
+          <p
+            className={`text-[10px] font-black uppercase tracking-widest ${
+              stalled ? "text-red-300/85" : arrived ? "text-emerald-300/85" : "text-primary/80"
+            }`}
+          >
+            {stalled ? "Live tracking paused" : arrived ? "On site" : label}
+          </p>
+          <h3 className="truncate text-lg font-black uppercase leading-tight tracking-tight">
+            {data.tech?.name || "Technician assigned"}
+          </h3>
+          <p className="mt-1 text-xs text-foreground/55">{body}</p>
+          {!stalled && !closed && data.appointment?.window && (
+            <p className="mt-1 text-[10px] font-bold uppercase tracking-widest text-foreground/40">
+              Appointment {data.appointment.day ? `· ${data.appointment.day} · ` : "· "}
+              {data.appointment.window}
+            </p>
+          )}
+          {stalled && data.destination?.label && (
+            <p className="mt-1 truncate text-[10px] font-bold uppercase tracking-widest text-foreground/40">
+              {data.destination.label}
+            </p>
+          )}
+        </div>
+      </div>
+      {stalled && data.contact?.call && (
+        <a
+          href={data.contact.call}
+          className="flex items-center justify-between gap-2 border-t border-white/10 px-5 py-3 text-[10px] font-black uppercase tracking-widest text-red-200 transition-colors hover:bg-red-400/10"
+        >
+          <span className="flex items-center gap-2">
+            <Phone className="h-3.5 w-3.5" /> Call technician
+          </span>
+          <span className="text-foreground/40">Phone</span>
+        </a>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Full-screen state for a job with no live drive: scheduled, arrived, closed or
+ * stalled after the two-minute no-movement error. No map and no countdown.
+ */
+function TrackingStatusScreen({
+  data,
+  standalone,
+  onClose,
+  onRefresh,
+}: {
+  data: TrackingResponse;
+  standalone: boolean;
+  onClose: () => void;
+  onRefresh: () => void;
+}) {
+  const tracking = data.tracking;
+  const state = tracking?.state ?? "scheduled";
+  const stalled = state === "stalled";
+  const arrived = state === "arrived";
+  const closed = state === "closed";
+  const title = stalled
+    ? "Live tracking paused"
+    : tracking?.label || (arrived ? "Technician has arrived" : "Scheduled");
+  const description = stalled
+    ? tracking?.error || "Live tracking paused because the vehicle stopped moving."
+    : arrived
+      ? "Your technician is on site. Live tracking has ended."
+      : closed
+        ? "This job is no longer live."
+        : "Live tracking opens when your technician heads your way.";
+  const tone = stalled
+    ? "border-red-400/35 bg-red-400/10 text-red-300"
+    : arrived
+      ? "border-emerald-400/25 bg-emerald-400/10 text-emerald-300"
+      : "border-primary/25 bg-primary/10 text-primary";
+
+  return (
+    <div className="fixed inset-0 z-[9999] overflow-y-auto bg-[#050d12] text-white">
+      <div className="pointer-events-none absolute inset-x-0 top-0 h-40 bg-gradient-to-b from-black/80 via-black/30 to-transparent" />
+      {!standalone && (
+        <button
+          type="button"
+          onClick={onClose}
+          className="absolute left-3 top-3 z-20 flex h-11 w-11 items-center justify-center rounded-full border border-white/10 bg-[#0a151b]/85 text-white/75 shadow-2xl backdrop-blur-xl transition-colors hover:text-primary"
+          aria-label="Close tracking map"
+        >
+          <X className="h-5 w-5" />
+        </button>
+      )}
+
+      <div className="relative mx-auto flex min-h-full w-full max-w-md flex-col justify-center px-5 py-20">
+        <div className="rounded-[2rem] border border-white/10 bg-[#0a151b] p-6 shadow-2xl">
+          <span className={`flex h-14 w-14 items-center justify-center rounded-2xl border ${tone}`}>
+            {stalled ? (
+              <AlertTriangle className="h-6 w-6" />
+            ) : arrived ? (
+              <CheckCircle2 className="h-6 w-6" />
+            ) : (
+              <CalendarDays className="h-6 w-6" />
+            )}
+          </span>
+          <p className="mt-5 text-[10px] font-black uppercase tracking-widest text-white/40">
+            {stalled ? "Error" : arrived ? "Arrived" : closed ? "Closed" : "Live tracking"}
+          </p>
+          <h2 className="mt-2 text-2xl font-black uppercase leading-tight tracking-tight">
+            {title}
+          </h2>
+          <p className="mt-2 text-sm leading-relaxed text-white/60">{description}</p>
+          {stalled && (
+            <p className="mt-2 text-xs leading-relaxed text-white/45">
+              Tracking resumes automatically when the vehicle moves again. If you need an update now,
+              call your technician.
+            </p>
+          )}
+
+          <div className="mt-5 space-y-2 rounded-2xl border border-white/10 bg-white/[0.04] p-4">
+            <div className="flex items-center justify-between gap-3">
+              <span className="text-[9px] font-bold uppercase tracking-widest text-white/35">Technician</span>
+              <span className="truncate text-[11px] font-black uppercase text-white/85">
+                {data.tech?.name || "Technician assigned"}
+              </span>
+            </div>
+            {data.tech?.mapId && (
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-[9px] font-bold uppercase tracking-widest text-white/35">Tech ID</span>
+                <span className="text-[11px] font-black uppercase text-white/85">{data.tech.mapId}</span>
+              </div>
+            )}
+            {data.appointment?.window && (
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-[9px] font-bold uppercase tracking-widest text-white/35">Appointment</span>
+                <span className="text-[11px] font-black uppercase text-white/85">
+                  {data.appointment.window}
+                </span>
+              </div>
+            )}
+            {data.job?.service && (
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-[9px] font-bold uppercase tracking-widest text-white/35">Service</span>
+                <span className="truncate text-[11px] font-black uppercase text-white/85">
+                  {data.job.service}
+                </span>
+              </div>
+            )}
+            {stalled && data.destination?.label && (
+              <div className="flex items-start justify-between gap-3">
+                <span className="text-[9px] font-bold uppercase tracking-widest text-white/35">Installing at</span>
+                <span className="max-w-[65%] text-right text-[11px] font-black uppercase leading-snug text-white/85">
+                  {data.destination.label}
+                </span>
+              </div>
+            )}
+          </div>
+
+          <div className="mt-4 flex flex-col gap-2">
+            {stalled && data.contact?.call && (
+              <a
+                href={data.contact.call}
+                className="flex h-12 items-center justify-center gap-2 rounded-2xl bg-primary text-[10px] font-black uppercase tracking-widest text-primary-foreground transition-opacity hover:opacity-90"
+              >
+                <Phone className="h-4 w-4" /> Call technician
+              </a>
+            )}
+            {stalled && (
+              <button
+                type="button"
+                onClick={onRefresh}
+                className="flex h-12 items-center justify-center gap-2 rounded-2xl border border-white/15 text-[10px] font-black uppercase tracking-widest text-white/80 transition-colors hover:border-primary/50 hover:text-primary"
+              >
+                <RefreshCw className="h-4 w-4" /> Refresh status
+              </button>
+            )}
+            {!standalone && (
+              <button
+                type="button"
+                onClick={onClose}
+                className="flex h-12 items-center justify-center gap-2 rounded-2xl border border-white/15 text-[10px] font-black uppercase tracking-widest text-white/80 transition-colors hover:border-primary/50 hover:text-primary"
+              >
+                <ChevronDown className="h-4 w-4" /> Back to job
+              </button>
+            )}
+          </div>
+
+          <p className="mt-4 text-center text-[9px] font-bold uppercase tracking-widest text-white/30">
+            This screen refreshes automatically.
+          </p>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 /**
  * Counts down to the arrival time the server computed from the technician's
  * latest position. The API is polled periodically, but a number that only moves
@@ -430,8 +638,14 @@ export function TrackingScreen({
 }) {
   const [fixRefresh, setFixRefresh] = useState(0);
   const [profileOpen, setProfileOpen] = useState(false);
-  const liveFix = useLiveFix(data.bookingId, Boolean(MAPBOX_TOKEN), livePath, fixRefresh);
-  const { arrived, distanceLeft, countdown, countdownLabel, trafficAware, approximate, stale } =
+  const trackingState = data.tracking?.state ?? "live";
+  const liveFix = useLiveFix(
+    data.bookingId,
+    Boolean(MAPBOX_TOKEN) && trackingState === "live",
+    livePath,
+    fixRefresh
+  );
+  const { arrived, distanceLeft, countdown, countdownLabel, trafficAware, approximate, stale, fix } =
     useLiveTracking(data, liveFix);
   const mapCadenceSeconds = Math.max(1, Math.round(LIVE_FIX_POLL_MS / 1_000));
   const statusText = arrived ? "On site" : countdown !== null ? countdownLabel : "Locating";
@@ -448,7 +662,7 @@ export function TrackingScreen({
   const radioEnabled =
     !standalone && Boolean(data.tech) && !arrived && !CLOSED_STATUSES.includes(String(data.status));
 
-  const share = async () => {
+    const share = async () => {
     try {
       await navigator.clipboard.writeText(window.location.href);
       setShared(true);
@@ -457,6 +671,19 @@ export function TrackingScreen({
       /* clipboard blocked: the address bar still holds the link */
     }
   };
+
+  // No live drive, no map: scheduled jobs, arrivals, closed jobs and stalled
+  // drives all get a clear status screen instead of a fake countdown.
+  if (trackingState !== "live") {
+    return (
+      <TrackingStatusScreen
+        data={data}
+        standalone={standalone}
+        onClose={onClose}
+        onRefresh={onRefresh}
+      />
+    );
+  }
 
   return (
     <div className="fixed inset-0 z-[9999] overflow-hidden bg-[#050d12] text-white">
@@ -606,10 +833,10 @@ export function TrackingScreen({
                       Live location
                     </p>
                     <p className="truncate text-[13px] font-black leading-tight">
-                      {arrived ? "At your address" : data.fix ? "Technician en route" : "Locating technician"}
+                      {arrived ? "At your address" : fix ? "Technician en route" : "Locating technician"}
                     </p>
                     <p className="text-[9px] font-bold uppercase tracking-widest text-white/35">
-                      {stale ? "Last known" : "Live"} · {formatFixAge(data.fix?.updatedAt)}
+                      {stale ? "Last known" : "Live"} · {formatFixAge(fix?.updatedAt)}
                     </p>
                   </div>
                 </div>
@@ -786,7 +1013,7 @@ export function TrackingScreen({
                 <span
                   className={`h-1.5 w-1.5 rounded-full ${stale ? "bg-amber-400" : "animate-pulse bg-emerald-400"}`}
                 />
-                {stale ? "Last known position" : "Live"} · {formatFixAge(data.fix?.updatedAt)} · refreshes every{" "}
+                {stale ? "Last known position" : "Live"} · {formatFixAge(fix?.updatedAt)} · refreshes every{" "}
                 {mapCadenceSeconds}s
               </span>
               <button
@@ -810,46 +1037,78 @@ export function TrackingScreen({
  * exists and from the payload otherwise.
  */
 function useLiveTracking(data: TrackingResponse, liveFix: ReturnType<typeof useLiveFix>) {
+  const live = (data.tracking?.state ?? "live") === "live";
+  // The fast fix and the slower payload describe the same technician; always
+  // read age and position from the newest one so "last updated" and the ETA
+  // never disagree.
+  const currentFix = live ? liveFix ?? data.fix : null;
+
   const liveEstimate = useMemo(() => {
     const geometry = data.route?.geometry;
     const duration = data.route?.durationSeconds;
-    if (!liveFix || !geometry || !duration) return null;
-    const progress = routeProgress(geometry, liveFix);
+    if (!live || !currentFix || !geometry || !duration) return null;
+    const progress = routeProgress(geometry, currentFix);
     if (!progress) return null;
-    const seconds = Math.max(30, Math.round(duration * (1 - progress.fraction)));
+    // Use the same arithmetic as the server: a traffic re-price holds the time
+    // for the rest of the frozen line from the mile it was priced at. A naive
+    // fraction of the original duration disagreed with the server's ETA after a
+    // refresh, so the sheet and the map showed two different countdowns.
+    const total = routeMiles(geometry) || data.route?.distanceMiles || 0;
+    const repriced = data.route?.repriced;
+    let seconds: number;
+    if (repriced && total > repriced.atMiles + 0.01) {
+      const share = (progress.milesDriven - repriced.atMiles) / (total - repriced.atMiles);
+      seconds = Math.max(30, Math.round(repriced.durationSeconds * (1 - Math.min(1, Math.max(0, share)))));
+    } else {
+      seconds = Math.max(30, Math.round(duration * (1 - progress.fraction)));
+    }
+    // Count down to a fixed clock time measured from when this position was
+    // reported. Anchoring to "now" would reset the minutes on every poll and
+    // leave the countdown out of step with the position update.
+    const fixMs = new Date(currentFix.updatedAt).getTime();
+    const anchor = Number.isFinite(fixMs) ? Math.min(fixMs, Date.now()) : Date.now();
     return {
-      arrivalAt: new Date(Date.now() + seconds * 1_000).toISOString(),
+      arrivalAt: new Date(anchor + seconds * 1_000).toISOString(),
       seconds,
       miles: progress.milesRemaining,
     };
-  }, [liveFix, data.route]);
+  }, [live, currentFix, data.route]);
 
   // Arrival is a geofence around the newest fix too: a payload computed while the
   // car was at the address must not keep saying "on site" after it moved away.
   const liveMiles =
-    liveFix && data.destination.latitude !== null && data.destination.longitude !== null
+    live && currentFix && data.destination.latitude !== null && data.destination.longitude !== null
       ? distanceMiles(
-          liveFix.latitude,
-          liveFix.longitude,
+          currentFix.latitude,
+          currentFix.longitude,
           data.destination.latitude,
           data.destination.longitude
         )
       : null;
-  const arrived = liveMiles !== null ? liveMiles <= ARRIVAL_RADIUS_MILES : data.arrived;
+  const arrived = live
+    ? liveMiles !== null
+      ? liveMiles <= ARRIVAL_RADIUS_MILES
+      : data.arrived
+    : data.tracking?.state === "arrived";
   // A car that is briefly off the drawn line (a detour, a bad fix) has no route
   // progress, and the payload's arrival time would then be minutes old. The
   // straight-line estimate keeps the countdown honest until it rejoins.
   const straightEstimate =
-    !liveEstimate && liveMiles !== null
+    live && !liveEstimate && liveMiles !== null
       ? travelEstimate({
           arrived,
           remainingSeconds: null,
           remainingMiles: null,
           straightMiles: liveMiles,
+          anchorAt: currentFix?.updatedAt ?? null,
         })
       : null;
   const countdown = useArrivalCountdown(
-    arrived ? data.arrivalAt : liveEstimate?.arrivalAt ?? straightEstimate?.arrivalAt ?? data.arrivalAt
+    live
+      ? arrived
+        ? data.arrivalAt
+        : liveEstimate?.arrivalAt ?? straightEstimate?.arrivalAt ?? data.arrivalAt
+      : null
   );
   const { trafficAware, approximate } = routeFlags(data.route?.source);
   // "~" only on a real count: "~Arriving now" would read as a bug.
@@ -865,7 +1124,8 @@ function useLiveTracking(data: TrackingResponse, liveFix: ReturnType<typeof useL
     distanceLeft: arrived ? 0 : liveEstimate?.miles ?? liveMiles ?? data.distanceMiles,
     trafficAware,
     approximate,
-    stale: data.fix?.stale ?? false,
+    stale: !live || (currentFix?.stale ?? false),
+    fix: currentFix,
   };
 }
 
@@ -915,7 +1175,7 @@ function LiveTrackMap({
     const map = new mapboxgl.Map({
       container: containerRef.current,
       ...(MAPBOX_TOKEN
-        ? { style: "mapbox://styles/mapbox/standard", config: STANDARD_CONFIG }
+        ? { style: SIMPLE_MAP_STYLE, config: SIMPLE_MAP_CONFIG }
         : { style: fallbackStyle() }),
       center: [
         baseFix?.longitude ?? data.destination.longitude ?? -104.99,
@@ -953,6 +1213,13 @@ function LiveTrackMap({
     map.on("move", updateBubble);
 
     map.on("load", () => {
+      // Standard's night atmosphere fades distant layers on a tilted zoomed-out
+      // view; turning it off keeps the whole route the same bright glow.
+      try {
+        map.setFog(null);
+      } catch {
+        /* basemap has no fog to clear */
+      }
       const empty: GeoJSON.FeatureCollection = { type: "FeatureCollection", features: [] };
 
       // Real 3D car drawn by Three.js in a Mapbox custom layer.
@@ -970,28 +1237,28 @@ function LiveTrackMap({
       map.addLayer(carLayer);
 
       map.addSource("route", { type: "geojson", data: empty });
-      // Three passes make the light in the reference: a wide soft bloom, a
-      // saturated halo around the road, then a near-white core.
+      // Three passes make a glowing blue route: a wide soft bloom, a brighter
+      // halo around the road, then a near-white core.
       map.addLayer({
         id: "route-glow",
         type: "line",
         source: "route",
         layout: { "line-cap": "round", "line-join": "round" },
-        paint: { "line-color": brand, "line-width": 30, "line-blur": 14, "line-opacity": 0.45 },
+        paint: { "line-color": ROUTE_BLUE, "line-width": 44, "line-blur": 22, "line-opacity": 0.6 },
       });
       map.addLayer({
         id: "route-halo",
         type: "line",
         source: "route",
         layout: { "line-cap": "round", "line-join": "round" },
-        paint: { "line-color": brand, "line-width": 12, "line-blur": 4, "line-opacity": 0.95 },
+        paint: { "line-color": ROUTE_BLUE_HALO, "line-width": 16, "line-blur": 5, "line-opacity": 0.95 },
       });
       map.addLayer({
         id: "route-line",
         type: "line",
         source: "route",
         layout: { "line-cap": "round", "line-join": "round" },
-        paint: { "line-color": "#f4feff", "line-width": 4, "line-opacity": 1 },
+        paint: { "line-color": ROUTE_CORE, "line-width": 5, "line-opacity": 1 },
       });
 
       // The Mapbox badge belongs to Mapbox tiles; on the raster fallback it

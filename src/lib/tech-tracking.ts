@@ -37,11 +37,29 @@ export const TECH_RING_RADIUS_MILES = 0.35;
 export const FIX_LIVE_SECONDS = 120;
 
 /**
- * Customer card refresh, and the tracking map refresh while it is open.
- * The two are deliberately independent: opening the map does not speed up the
- * card, and the card's slower poll does not slow the map down.
+ * How long a drive may stay in "en route" before its tracking session is
+ * treated as stale metadata (a demo row or a job nobody closed out). Legit
+ * drives open at most 2 hours before the appointment and finish on arrival; a
+ * four-hour window covers a long cross-town run with room to spare.
  */
-export const CARD_POLL_MS = 120_000;
+export const EN_ROUTE_MAX_SECONDS = 4 * 60 * 60;
+
+/**
+ * While the technician is driving to a job, no movement for this long ends the
+ * live view with an explicit error instead of a countdown that never changes.
+ */
+export const STALL_SECONDS = 120;
+
+/** Movement of at least this many metres counts as the vehicle moving. */
+export const MOVEMENT_MIN_METERS = 30;
+
+/**
+ * Customer card refresh, and the tracking map refresh while it is open.
+ * The card polls every 30 seconds so its state, last update and ETA stay in
+ * step with the drive; the map polls every 15 seconds plus its 4-second fix
+ * loop. Both are fast enough to show the two-minute stall error promptly.
+ */
+export const CARD_POLL_MS = 30_000;
 export const MAP_POLL_MS = 15_000;
 
 /**
@@ -97,6 +115,7 @@ export function travelEstimate({
   remainingMiles,
   straightMiles,
   now = Date.now(),
+  anchorAt,
 }: {
   arrived: boolean;
   /** Seconds left along the planned route, when a plan is on file. */
@@ -106,6 +125,12 @@ export function travelEstimate({
   /** Straight-line miles to the address, the last-resort measure. */
   straightMiles: number | null;
   now?: number;
+  /**
+   * When the latest position fix was recorded. The arrival stamp is measured
+   * from this moment, not from "now": polling the same stopped car then leaves
+   * the same target on the clock instead of resetting the minutes every poll.
+   */
+  anchorAt?: string | null;
 }): { distanceMiles: number | null; etaMinutes: number | null; arrivalAt: string | null } {
   if (arrived) {
     return { distanceMiles: 0, etaMinutes: 0, arrivalAt: new Date(now).toISOString() };
@@ -117,15 +142,124 @@ export function travelEstimate({
       : straightMiles === null
         ? null
         : etaMinutes(straightMiles);
+  const parsedAnchor = anchorAt ? new Date(anchorAt).getTime() : NaN;
+  const base = Number.isFinite(parsedAnchor) ? Math.min(parsedAnchor, now) : now;
+  const seconds = remainingSeconds !== null ? remainingSeconds : minutes === null ? null : minutes * 60;
 
   return {
     distanceMiles: remainingMiles ?? straightMiles,
     etaMinutes: minutes,
-    arrivalAt:
-      minutes === null
-        ? null
-        : new Date(now + (remainingSeconds !== null ? remainingSeconds * 1000 : minutes * 60_000)).toISOString(),
+    arrivalAt: seconds === null ? null : new Date(base + seconds * 1000).toISOString(),
   };
+}
+
+/** Where the vehicle was last seen to move, stored on the job metadata. */
+export type TrackAnchor = {
+  latitude?: number | null;
+  longitude?: number | null;
+  /** ISO time the vehicle last moved to this point (or started the drive). */
+  at?: string | null;
+};
+
+export type TrackingState = "scheduled" | "live" | "stalled" | "arrived" | "closed";
+
+export type TrackingStatus = {
+  /** Lifecycle of the tracking session. */
+  state: TrackingState;
+  /** True only while the live map may be shown. */
+  active: boolean;
+  /** Customer-facing reason when tracking paused with an error. */
+  error: string | null;
+  /** Headline for the card and sheet. */
+  label: string;
+};
+
+/**
+ * One decision for the whole tracking surface.
+ *
+ * Live tracking exists only while a technician is deployed on the drive: the
+ * job must be in the `en_route` phase, with an `en_route_at` from this drive,
+ * and the vehicle must still be reporting movement. Before that the customer
+ * sees the scheduled state; on arrival the map closes; and more than two
+ * minutes without a fresh fix or any movement turns into an explicit error
+ * instead of a stale "on the way" countdown.
+ */
+export function trackingStatus({
+  phase,
+  status,
+  enRouteAt,
+  fixUpdatedAt,
+  anchorAt,
+  arrivedByDistance = false,
+  now = Date.now(),
+}: {
+  phase?: string | null;
+  status?: string | null;
+  enRouteAt?: string | null;
+  fixUpdatedAt?: string | null;
+  anchorAt?: string | null;
+  arrivedByDistance?: boolean;
+  now?: number;
+}): TrackingStatus {
+  const p = String(phase || "").toLowerCase();
+  const s = String(status || "").toLowerCase();
+
+  if (s === "cancelled") {
+    return { state: "closed", active: false, error: null, label: "Cancelled" };
+  }
+  if (s === "completed" || p === "completed") {
+    return { state: "closed", active: false, error: null, label: "Installation complete" };
+  }
+  if (p === "in_progress") {
+    return { state: "arrived", active: false, error: null, label: "Installation in progress" };
+  }
+  if (p === "arrived" || arrivedByDistance) {
+    return { state: "arrived", active: false, error: null, label: "Technician has arrived" };
+  }
+
+  const enMs = enRouteAt ? new Date(enRouteAt).getTime() : NaN;
+  const inDrive = p === "en_route" && Number.isFinite(enMs) && now - enMs <= EN_ROUTE_MAX_SECONDS * 1000;
+  if (!inDrive) {
+    return {
+      state: "scheduled",
+      active: false,
+      error: null,
+      label: p === "assigned" || p === "accepted" ? "Technician assigned" : "Scheduled",
+    };
+  }
+
+  const fixMs = fixUpdatedAt ? new Date(fixUpdatedAt).getTime() : NaN;
+  if (!Number.isFinite(fixMs)) {
+    if (Number.isFinite(enMs) && now - enMs > STALL_SECONDS * 1000) {
+      return {
+        state: "stalled",
+        active: false,
+        error: "No location from the technician for more than 2 minutes.",
+        label: "Location unavailable",
+      };
+    }
+    return { state: "live", active: true, error: null, label: "Technician on the way" };
+  }
+  if (now - fixMs > STALL_SECONDS * 1000) {
+    return {
+      state: "stalled",
+      active: false,
+      error: "The technician's location has not updated for more than 2 minutes.",
+      label: "Location not updating",
+    };
+  }
+
+  const anchorMs = anchorAt ? new Date(anchorAt).getTime() : NaN;
+  if (Number.isFinite(anchorMs) && now - anchorMs > STALL_SECONDS * 1000) {
+    return {
+      state: "stalled",
+      active: false,
+      error: "The technician's vehicle has not moved for more than 2 minutes.",
+      label: "Vehicle not moving",
+    };
+  }
+
+  return { state: "live", active: true, error: null, label: "Technician on the way" };
 }
 
 export function fixAgeSeconds(updatedAt: string | null | undefined): number | null {
@@ -285,6 +419,11 @@ export type TrackingPayload = {
     durationTypicalSeconds?: number | null;
     /** Seconds the traffic at the planned departure adds to that drive. */
     trafficDelaySeconds?: number | null;
+    /**
+     * Last traffic re-price of the frozen plan, so the client can count down
+     * the same remaining time the server computed at the last poll.
+     */
+    repriced?: { atMiles: number; durationSeconds: number } | null;
   } | null;
   /** Where the technician sits along that route, for the driven/remaining split. */
   progress: {
@@ -294,6 +433,8 @@ export type TrackingPayload = {
     fraction: number;
   } | null;
   arrived: boolean;
+  /** Whether the live map may run, and why not when it cannot. */
+  tracking: TrackingStatus;
   contact: { call: string | null; sms: string | null };
   events: TrackingEvent[];
   updatedAt: string;
@@ -306,7 +447,10 @@ export function phaseLabel(phase: string | null | undefined, status: string | nu
     case "waiting":
       return "Waiting for a technician";
     case "assigned":
+    case "accepted":
+      return "Technician assigned";
     case "confirmed":
+      return "Scheduled";
     case "en_route":
       return "Technician on the way";
     case "arrived":

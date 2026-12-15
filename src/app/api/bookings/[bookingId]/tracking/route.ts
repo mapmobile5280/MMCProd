@@ -5,8 +5,9 @@ import {
   distanceMiles,
   fixAgeSeconds,
   fixIsStale,
-  phaseLabel,
+  trackingStatus,
   travelEstimate,
+  type TrackAnchor,
   type TrackingEvent,
   type TrackingPayload,
 } from "@/lib/tech-tracking";
@@ -241,6 +242,7 @@ export async function GET(
       source: "mapbox" | "osrm" | "straight";
       durationTypicalSeconds?: number | null;
       trafficDelaySeconds?: number | null;
+      repriced?: { atMiles: number; durationSeconds: number } | null;
     } | null = activePlan
       ? {
           durationSeconds: activePlan.durationSeconds,
@@ -249,6 +251,12 @@ export async function GET(
           source: activePlan.source,
           durationTypicalSeconds: activePlan.durationTypicalSeconds ?? null,
           trafficDelaySeconds: activePlan.trafficDelaySeconds ?? null,
+          repriced: activePlan.repriced
+            ? {
+                atMiles: activePlan.repriced.atMiles,
+                durationSeconds: activePlan.repriced.durationSeconds,
+              }
+            : null,
         }
       : null;
     if (!routed && fix && destination.latitude !== null && destination.longitude !== null) {
@@ -263,20 +271,6 @@ export async function GET(
       : routed?.durationSeconds ?? null;
     const remainingMiles = activePlan && progress ? progress.milesRemaining : routed?.distanceMiles ?? miles;
 
-    const arrived =
-      phase === "arrived" ||
-      phase === "in_progress" ||
-      (miles !== null && miles <= ARRIVAL_RADIUS_MILES);
-    // Arrived and "3 min away" must not coexist in one payload: the frozen plan
-    // still carries drive time once the vehicle is at the address, so the travel
-    // numbers are zeroed from the same decision the arrival flag uses.
-    const travel = travelEstimate({
-      arrived,
-      remainingSeconds,
-      remainingMiles,
-      straightMiles: miles,
-    });
-
     const paid = Number(booking.paid_amount || 0);
     const scheduled = Boolean(booking.scheduled_time) && booking.scheduled_time !== "No Installation";
     const waitingForTech =
@@ -284,6 +278,31 @@ export async function GET(
       paid > 0 &&
       scheduled &&
       !["completed", "cancelled"].includes(String(booking.status));
+
+    const arrivedByDistance = miles !== null && miles <= ARRIVAL_RADIUS_MILES;
+    const tracking = trackingStatus({
+      phase: waitingForTech ? "waiting" : phase,
+      status: booking.status,
+      enRouteAt: metadata.en_route_at ?? null,
+      fixUpdatedAt: fix?.updatedAt ?? null,
+      anchorAt: (metadata.track_anchor as TrackAnchor | undefined)?.at ?? null,
+      arrivedByDistance,
+    });
+    const arrived = tracking.state === "arrived";
+    // The live map only exists while tracking is active. Once it is not, no
+    // position, route or countdown leaves the server: a scheduled or arrived
+    // job never reads "on the way", and a stalled drive reads as an error.
+    const travel = tracking.active
+      ? travelEstimate({
+          arrived,
+          remainingSeconds,
+          remainingMiles,
+          straightMiles: miles,
+          anchorAt: fix?.updatedAt ?? null,
+        })
+      : tracking.state === "arrived"
+        ? { distanceMiles: 0, etaMinutes: 0, arrivalAt: null }
+        : { distanceMiles: null, etaMinutes: null, arrivalAt: null };
 
     const { data: auditRows } = await supabase
       .from("audits")
@@ -320,17 +339,20 @@ export async function GET(
         service: booking.install_type ? String(booking.install_type) : null,
       },
       tech,
-      fix,
-      progress,
+      fix: tracking.active ? fix : null,
+      progress: tracking.active ? progress : null,
       distanceMiles: travel.distanceMiles,
       etaMinutes: travel.etaMinutes,
       arrivalAt: travel.arrivalAt,
-      route: routed
-        ? { ...routed, planned: Boolean(activePlan) }
-        : miles === null
-          ? null
-          : { geometry: null, durationSeconds: null, distanceMiles: miles, source: "straight" as const },
+      route: !tracking.active
+        ? null
+        : routed
+          ? { ...routed, planned: Boolean(activePlan) }
+          : miles === null
+            ? null
+            : { geometry: null, durationSeconds: null, distanceMiles: miles, source: "straight" as const },
       arrived,
+      tracking,
       contact: {
         call: phone ? `tel:${phone}` : null,
         sms: phone ? `sms:${phone}` : null,
@@ -340,7 +362,7 @@ export async function GET(
     };
 
     return NextResponse.json(
-      { ...payload, phaseLabel: phaseLabel(payload.phase, payload.status) },
+      { ...payload, phaseLabel: tracking.label },
       { headers: { "Cache-Control": "no-store" } }
     );
   } catch (error) {

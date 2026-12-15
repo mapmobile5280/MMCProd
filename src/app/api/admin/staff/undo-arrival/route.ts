@@ -47,11 +47,14 @@ export async function POST(req: Request) {
     }
 
     const { arrived_at, arrival_distance_miles, ...rest } = metadata;
+    delete rest.track_anchor;
+    const now = new Date().toISOString();
     const { error } = await supabaseAdmin
       .from("bookings")
       .update({
-        metadata: { ...rest, job_phase: "en_route" },
-        updated_at: new Date().toISOString(),
+        // Back on the road: restart the drive clock so live tracking reopens.
+        metadata: { ...rest, job_phase: "en_route", en_route_at: now, track_anchor: null },
+        updated_at: now,
       })
       .eq("id", bookingId);
 

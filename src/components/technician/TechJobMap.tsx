@@ -7,14 +7,19 @@ import { MapPin } from "lucide-react";
 import type { TechJobPayload } from "@/lib/tech-tracking";
 import { useLiveFix } from "@/lib/use-live-fix";
 import { slideMarker } from "@/lib/map-slide";
+import {
+  MAP_BRAND,
+  ROUTE_BLUE,
+  ROUTE_BLUE_HALO,
+  ROUTE_CORE,
+  SIMPLE_MAP_CONFIG,
+  SIMPLE_MAP_STYLE,
+} from "@/lib/map-style";
 
 const MAPBOX_TOKEN = process.env.NEXT_PUBLIC_MAPBOX_ACCESS_TOKEN || "";
 
 function brandColor() {
-  if (typeof window === "undefined") return "#22d3ee";
-  const value = getComputedStyle(document.documentElement).getPropertyValue("--primary").trim();
-  if (!value) return "#22d3ee";
-  return value.startsWith("#") ? value : `hsl(${value})`;
+  return MAP_BRAND;
 }
 
 /**
@@ -59,7 +64,9 @@ export function TechJobMap({
 
     const map = new mapboxgl.Map({
       container: containerRef.current,
-      style: "mapbox://styles/mapbox/dark-v11",
+      ...(MAPBOX_TOKEN
+        ? { style: SIMPLE_MAP_STYLE, config: SIMPLE_MAP_CONFIG }
+        : { style: "mapbox://styles/mapbox/dark-v11" }),
       center: [destination.longitude ?? -104.99, destination.latitude ?? 39.74],
       zoom: 12.5,
       pitch: 0,
@@ -67,10 +74,15 @@ export function TechJobMap({
       attributionControl: false,
       logoPosition: "bottom-left",
       dragRotate: false,
-    });
+    } as mapboxgl.MapOptions);
     mapRef.current = map;
 
     map.on("load", () => {
+      try {
+        map.setFog(null);
+      } catch {
+        /* basemap has no fog to clear */
+      }
       const empty: GeoJSON.FeatureCollection = { type: "FeatureCollection", features: [] };
       map.addSource("route", { type: "geojson", data: empty });
       map.addLayer({
@@ -78,14 +90,21 @@ export function TechJobMap({
         type: "line",
         source: "route",
         layout: { "line-cap": "round", "line-join": "round" },
-        paint: { "line-color": brand, "line-width": 12, "line-blur": 10, "line-opacity": 0.5 },
+        paint: { "line-color": ROUTE_BLUE, "line-width": 34, "line-blur": 18, "line-opacity": 0.6 },
+      });
+      map.addLayer({
+        id: "route-halo",
+        type: "line",
+        source: "route",
+        layout: { "line-cap": "round", "line-join": "round" },
+        paint: { "line-color": ROUTE_BLUE_HALO, "line-width": 12, "line-blur": 4, "line-opacity": 0.95 },
       });
       map.addLayer({
         id: "route-line",
         type: "line",
         source: "route",
         layout: { "line-cap": "round", "line-join": "round" },
-        paint: { "line-color": brand, "line-width": 3, "line-opacity": 0.95 },
+        paint: { "line-color": ROUTE_CORE, "line-width": 4, "line-opacity": 1 },
       });
       setReady(true);
     });
@@ -107,11 +126,12 @@ export function TechJobMap({
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !hasDestination) return;
+    const brand = brandColor();
     if (!destMarker.current) {
       const el = document.createElement("div");
       el.style.cssText =
         "width:32px;height:32px;border-radius:999px;display:flex;align-items:center;justify-content:center;" +
-        "background:#050d12;border:2px solid #22d3ee;color:#22d3ee;box-shadow:0 0 18px rgba(34,211,238,.5)";
+        `background:#050d12;border:2px solid ${brand};color:${brand};box-shadow:0 0 18px ${brand}80`;
       el.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg>';
       destMarker.current = new mapboxgl.Marker({ element: el, anchor: "center" })
         .setLngLat([destination.longitude!, destination.latitude!])
@@ -125,12 +145,13 @@ export function TechJobMap({
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !activeFix) return;
+    const brand = brandColor();
     if (!techEl.current) {
       const el = document.createElement("div");
       el.style.cssText = "width:40px;height:40px;display:flex;align-items:center;justify-content:center";
       el.innerHTML =
-        '<div class="tech-arrow" style="width:34px;height:34px;border-radius:999px;background:#22d3ee;' +
-        'display:flex;align-items:center;justify-content:center;box-shadow:0 0 0 6px rgba(34,211,238,.18),0 0 22px rgba(34,211,238,.6)">' +
+        `<div class="tech-arrow" style="width:34px;height:34px;border-radius:999px;background:${brand};` +
+        `display:flex;align-items:center;justify-content:center;box-shadow:0 0 0 6px ${brand}2e,0 0 22px ${brand}99">` +
         '<svg id="heading" width="18" height="18" viewBox="0 0 24 24" fill="#050d12" ' +
         'style="transform:rotate(' + (activeFix.heading ?? 0) + 'deg)"><path d="M12 2 21 21 12 16 3 21Z"/></svg></div>';
       techEl.current = el;
@@ -149,15 +170,14 @@ export function TechJobMap({
     const map = mapRef.current;
     if (!map || !ready || !hasDestination) return;
     const source = map.getSource("route") as mapboxgl.GeoJSONSource | undefined;
-    const coordinates =
-      !liveFix && routeGeometry && routeGeometry.length > 1
-        ? routeGeometry
-        : activeFix
-          ? [
-              [activeFix.longitude, activeFix.latitude] as [number, number],
-              [destination.longitude!, destination.latitude!] as [number, number],
-            ]
-          : null;
+    const coordinates = routeGeometry && routeGeometry.length > 1
+      ? routeGeometry
+      : activeFix
+        ? [
+            [activeFix.longitude, activeFix.latitude] as [number, number],
+            [destination.longitude!, destination.latitude!] as [number, number],
+          ]
+        : null;
     if (!source || !coordinates) return;
     source.setData({ type: "Feature", properties: {}, geometry: { type: "LineString", coordinates } });
 

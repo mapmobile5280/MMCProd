@@ -5,7 +5,7 @@ import { useParams } from "next/navigation";
 import Link from "next/link";
 import { Loader2, MapPin } from "lucide-react";
 import { TrackingScreen } from "@/components/customer/TechTracking";
-import { PUBLIC_TRACK_POLL_MS, phaseLabel, type TrackingPayload } from "@/lib/tech-tracking";
+import { PUBLIC_TRACK_POLL_MS, type TrackingPayload } from "@/lib/tech-tracking";
 
 /**
  * The link a customer receives by text or email.
@@ -82,7 +82,7 @@ export default function PublicTrackPage() {
   return (
     <TrackingScreen
       data={data}
-      label={phaseLabel(data.phase, data.status)}
+      label={data.tracking.label}
       onClose={() => undefined}
       onRefresh={() => void load()}
       standalone

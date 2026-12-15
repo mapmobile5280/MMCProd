@@ -176,6 +176,7 @@ export async function GET(
       remainingSeconds,
       remainingMiles,
       straightMiles: miles,
+      anchorAt: fix?.updatedAt ?? null,
     });
 
     const payload: TechJobPayload = {

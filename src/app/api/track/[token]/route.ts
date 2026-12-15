@@ -5,7 +5,9 @@ import {
   distanceMiles,
   fixAgeSeconds,
   fixIsStale,
+  trackingStatus,
   travelEstimate,
+  type TrackAnchor,
   type TrackingPayload,
 } from "@/lib/tech-tracking";
 import { routeToAddress, routeViaOsrm } from "@/lib/tech-routing";
@@ -179,6 +181,12 @@ export async function GET(
           source: activePlan.source as "mapbox" | "osrm" | "straight",
           durationTypicalSeconds: activePlan.durationTypicalSeconds ?? null,
           trafficDelaySeconds: activePlan.trafficDelaySeconds ?? null,
+          repriced: activePlan.repriced
+            ? {
+                atMiles: activePlan.repriced.atMiles,
+                durationSeconds: activePlan.repriced.durationSeconds,
+              }
+            : null,
         }
       : hasBoth
         ? // Without a Mapbox token there is still a real road route available from
@@ -202,18 +210,32 @@ export async function GET(
     // Arrival is a geofence as well as a phase, exactly as on the signed-in
     // view: a technician parked at the address should not still read "on the
     // way" just because nobody pressed the arrive button.
-    const arrived =
-      Boolean(phase && ["arrived", "in_progress", "completed"].includes(phase)) ||
-      (miles !== null && miles <= ARRIVAL_RADIUS_MILES);
+    const arrivedByDistance = miles !== null && miles <= ARRIVAL_RADIUS_MILES;
+    const tracking = trackingStatus({
+      phase,
+      status: booking.status,
+      enRouteAt: metadata.en_route_at ?? null,
+      fixUpdatedAt: fix?.updatedAt ?? null,
+      anchorAt: (metadata.track_anchor as TrackAnchor | undefined)?.at ?? null,
+      arrivedByDistance,
+    });
+    const arrived = tracking.state === "arrived";
     // One decision for the whole payload: once arrived, the distance left, the
     // minutes left and the arrival stamp all go to zero together, so the link
-    // can never read "on site" beside a countdown to the address.
-    const travel = travelEstimate({
-      arrived,
-      remainingSeconds,
-      remainingMiles,
-      straightMiles: miles,
-    });
+    // can never read "on site" beside a countdown to the address. Before the
+    // drive starts or after it stops being live, no position or countdown is
+    // published at all.
+    const travel = tracking.active
+      ? travelEstimate({
+          arrived,
+          remainingSeconds,
+          remainingMiles,
+          straightMiles: miles,
+          anchorAt: fix?.updatedAt ?? null,
+        })
+      : tracking.state === "arrived"
+        ? { distanceMiles: 0, etaMinutes: 0, arrivalAt: null }
+        : { distanceMiles: null, etaMinutes: null, arrivalAt: null };
 
     const payload: TrackingPayload = {
       bookingId: booking.id,
@@ -232,17 +254,20 @@ export async function GET(
         service: booking.install_type ? String(booking.install_type) : null,
       },
       tech,
-      fix,
+      fix: tracking.active ? fix : null,
       distanceMiles: travel.distanceMiles,
       etaMinutes: travel.etaMinutes,
       arrivalAt: travel.arrivalAt,
-      route: routed
-        ? { ...routed, planned: Boolean(activePlan) }
-        : miles === null
-          ? null
-          : { geometry: null, durationSeconds: null, distanceMiles: miles, source: "straight" as const },
-      progress,
+      route: !tracking.active
+        ? null
+        : routed
+          ? { ...routed, planned: Boolean(activePlan) }
+          : miles === null
+            ? null
+            : { geometry: null, durationSeconds: null, distanceMiles: miles, source: "straight" as const },
+      progress: tracking.active ? progress : null,
       arrived,
+      tracking,
       // tel:/sms: — a bare number is a relative URL, so the buttons would look
       // right and do nothing on the one page a customer actually taps them.
       contact: {

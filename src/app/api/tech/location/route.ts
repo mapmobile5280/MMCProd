@@ -3,6 +3,7 @@ import { requireStaff } from "@/lib/api-auth";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { logAudit } from "@/lib/audit-logger";
 import { refreshRoutePlan } from "@/lib/route-refresh";
+import { distanceMiles, MOVEMENT_MIN_METERS, type TrackAnchor } from "@/lib/tech-tracking";
 
 /**
  * Ingest one GPS fix from the technician app.
@@ -93,23 +94,59 @@ export async function POST(request: Request) {
 
     // The customer should only start seeing a moving map once the tech is
     // actually driving to them, so the first fix against a job flips the phase.
+    // While en route, record the last time the vehicle actually moved: a phone
+    // that keeps reporting the same spot is parked, not driving, and the
+    // customer map turns that into an explicit error after two minutes.
     if (bookingId) {
       const { data: current } = await supabaseAdmin
         .from("bookings")
         .select("metadata, latitude, longitude")
         .eq("id", bookingId)
         .maybeSingle();
-      const phase = current?.metadata?.job_phase;
+      const meta = (current?.metadata || {}) as Record<string, any>;
+      const phase = meta.job_phase;
+      let nextMeta = meta;
+      let changed = false;
+      let startedDrive = false;
+
       if (!phase || phase === "assigned") {
+        startedDrive = true;
+        nextMeta = {
+          ...nextMeta,
+          job_phase: "en_route",
+          en_route_at: nextMeta.en_route_at || row.updated_at,
+        };
+        changed = true;
+      }
+
+      const anchor = nextMeta.track_anchor as TrackAnchor | undefined;
+      const anchorLat = Number(anchor?.latitude);
+      const anchorLon = Number(anchor?.longitude);
+      const hasAnchor =
+        anchor?.latitude !== null &&
+        anchor?.latitude !== undefined &&
+        anchor?.longitude !== null &&
+        anchor?.longitude !== undefined &&
+        Number.isFinite(anchorLat) &&
+        Number.isFinite(anchorLon);
+      const movedMeters = hasAnchor
+        ? distanceMiles(anchorLat, anchorLon, latitude, longitude) * 1609.34
+        : Number.POSITIVE_INFINITY;
+
+      if ((startedDrive || nextMeta.job_phase === "en_route") && movedMeters >= MOVEMENT_MIN_METERS) {
+        nextMeta = {
+          ...nextMeta,
+          track_anchor: { latitude, longitude, at: row.updated_at },
+        };
+        changed = true;
+      }
+
+      if (changed) {
         await supabaseAdmin
           .from("bookings")
           .update({
-            metadata: {
-              ...(current?.metadata || {}),
-              job_phase: "en_route",
-              en_route_at: current?.metadata?.en_route_at || row.updated_at,
-            },
-            updated_at: row.updated_at,
+            metadata: nextMeta,
+            ...(startedDrive ? { updated_at: row.updated_at } : {}),
           })
           .eq("id", bookingId);
       }

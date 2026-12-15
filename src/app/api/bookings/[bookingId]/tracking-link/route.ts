@@ -3,6 +3,7 @@ import { requireStaff } from "@/lib/api-auth";
 import { createClient } from "@supabase/supabase-js";
 import { ensureTrackingToken } from "@/lib/tracking-token";
 import { isDemoBooking } from "@/lib/seeded-jobs";
+import { trackingStatus } from "@/lib/tech-tracking";
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -60,6 +61,22 @@ export async function POST(
   }
   if (!isStaff && booking.user_id !== viewerId) {
     return NextResponse.json({ error: "This job is not yours" }, { status: 403 });
+  }
+
+  // A share link is useful only while the technician is actually on the way.
+  // Before the drive starts, or once they have arrived, there is no live map
+  // to share.
+  const metadata = (booking.metadata || {}) as Record<string, any>;
+  const tracking = trackingStatus({
+    phase: metadata.job_phase,
+    status: booking.status,
+    enRouteAt: metadata.en_route_at,
+  });
+  if (tracking.state !== "live") {
+    return NextResponse.json(
+      { error: "Live tracking is only available while your technician is on the way." },
+      { status: 409 }
+    );
   }
 
   const token = await ensureTrackingToken(bookingId);

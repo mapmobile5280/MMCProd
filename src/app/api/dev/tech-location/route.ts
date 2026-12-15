@@ -3,17 +3,17 @@ import { supabaseAdmin } from "@/lib/supabase-admin";
 
 /**
  * DEV ONLY. Places the technician's car at a coordinate so the customer map can
- * be driven with the on-screen joystick during a demo.
+ * be driven with the on-screen joystick on a local development machine.
  *
  * It is the same write the phone beacon makes, into the same table, so the map,
  * the ETA and the distance are computed exactly as they are in production. The
- * route is closed unless DEV_GEO_JOYSTICK=1 in the environment, so a deployed
- * build answers 404 here even if the client code ships.
+ * route only opens on a local development server with DEV_GEO_JOYSTICK=1, so a
+ * deployed build answers 404 here even if the client code ships.
  */
 export const dynamic = "force-dynamic";
 
 function enabled() {
-  return process.env.DEV_GEO_JOYSTICK === "1";
+  return process.env.NODE_ENV === "development" && process.env.DEV_GEO_JOYSTICK === "1";
 }
 
 export async function POST(request: NextRequest) {
@@ -83,19 +83,21 @@ export async function POST(request: NextRequest) {
 
     // A joystick that moves the car is a technician who is driving, so the job
     // shows as en route even if nobody pressed the button.
-    const phase = (booking.metadata || {}).job_phase;
-    if (phase === "accepted" || !phase) {
-      await supabaseAdmin
-        .from("bookings")
-        .update({
-          metadata: {
-            ...(booking.metadata || {}),
-            job_phase: "en_route",
-            en_route_at: (booking.metadata || {}).en_route_at || new Date().toISOString(),
-          },
-        })
-        .eq("id", bookingId);
-    }
+    const nowIso = new Date().toISOString();
+    const meta = (booking.metadata || {}) as Record<string, any>;
+    const enMs = meta.en_route_at ? new Date(meta.en_route_at).getTime() : NaN;
+    const staleDrive = !Number.isFinite(enMs) || Date.now() - enMs > 4 * 60 * 60 * 1000;
+    await supabaseAdmin
+      .from("bookings")
+      .update({
+        metadata: {
+          ...meta,
+          job_phase: "en_route",
+          en_route_at: staleDrive ? nowIso : meta.en_route_at,
+          track_anchor: { latitude, longitude, at: nowIso },
+        },
+      })
+      .eq("id", bookingId);
 
     return NextResponse.json(
       { success: true, latitude, longitude, heading },

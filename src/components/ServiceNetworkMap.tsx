@@ -5,6 +5,7 @@ import mapboxgl from "mapbox-gl";
 import "mapbox-gl/dist/mapbox-gl.css";
 import { Search, Info, Plus, Minus, X, MapPin, Compass, Car } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
+import { SIMPLE_MAP_CONFIG, SIMPLE_MAP_STYLE } from "@/lib/map-style";
 
 
 // Ring fade length, matched to the per-layer version it replaces.
@@ -746,15 +747,20 @@ const ServiceNetworkMap = forwardRef<ServiceNetworkMapHandle>((props, ref) => {
     mapboxgl.accessToken = MAPBOX_TOKEN;
     const mapInstance = new mapboxgl.Map({
       container: mapContainer.current,
-      style: "mapbox://styles/mapbox/dark-v11",
+      style: SIMPLE_MAP_STYLE,
+      config: SIMPLE_MAP_CONFIG,
       center: [-104.99, 39.73],
       zoom: 7,
       interactive: true,
       antialias: true
-    });
+    } as mapboxgl.MapOptions);
     map.current = mapInstance;
     mapInstance.on("style.load", () => {
-      mapInstance.setFog({ color: 'rgb(10, 10, 20)', 'high-color': 'rgb(80, 206, 235)', 'horizon-blend': 0.02, 'space-color': 'rgb(11, 11, 25)', 'star-intensity': 0.6 });
+      try {
+        mapInstance.setFog(null);
+      } catch {
+        /* basemap has no fog to clear */
+      }
     });
     mapInstance.on("load", () => {
       setMapLoaded(true);
