@@ -263,7 +263,24 @@ export function TechTracking({ bookingId }: { bookingId: string }) {
   // status card instead of a map button or a countdown that cannot be trusted.
   const trackingState = data.tracking?.state ?? "live";
   if (trackingState !== "live") {
-    return <TrackingNoticeCard data={data} label={label} />;
+    return (
+      <>
+        <TrackingNoticeCard data={data} label={label} />
+        {/* Keep an already-open map mounted: TrackingScreen turns itself into
+            the status/error screen instead of the overlay vanishing mid-drive. */}
+        {open &&
+          typeof document !== "undefined" &&
+          createPortal(
+            <TrackingScreen
+              data={data}
+              label={label}
+              onClose={() => setOpen(false)}
+              onRefresh={() => void load()}
+            />,
+            document.body
+          )}
+      </>
+    );
   }
 
   // The card shows the arrival time from its own poll; only the map ticks faster.
