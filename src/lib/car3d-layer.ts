@@ -26,29 +26,27 @@ export function createCar3DLayer(
   const camera = new THREE.Camera();
   const scene = new THREE.Scene();
 
-  let bodyMaterial: THREE.MeshPhysicalMaterial | null = null;
+  let bodyMaterial: THREE.MeshStandardMaterial | null = null;
   const makeBody = (color: string) => {
-    return new THREE.MeshPhysicalMaterial({
+    // MeshStandardMaterial matches the rest of the map layers: it keeps the
+    // bright brand paint under the custom layer's lighting.
+    return new THREE.MeshStandardMaterial({
       color,
-      metalness: 0.55,
-      roughness: 0.22,
-      clearcoat: 1,
-      clearcoatRoughness: 0.08,
+      metalness: 0.45,
+      roughness: 0.3,
       emissive: new THREE.Color(color),
-      emissiveIntensity: 0.4,
+      emissiveIntensity: 0.5,
       side: THREE.DoubleSide,
     });
   };
   bodyMaterial = makeBody(brand);
 
-  const glass = new THREE.MeshPhysicalMaterial({
+  const glass = new THREE.MeshStandardMaterial({
     color: 0x06141c,
-    metalness: 0.5,
-    roughness: 0.08,
-    clearcoat: 1,
-    clearcoatRoughness: 0.05,
-    emissive: 0x0a2a38,
-    emissiveIntensity: 0.5,
+    metalness: 0.6,
+    roughness: 0.12,
+    emissive: 0x0b2a38,
+    emissiveIntensity: 0.55,
     side: THREE.DoubleSide,
   });
   const tyre = new THREE.MeshStandardMaterial({ color: 0x070b0e, roughness: 0.92 });

@@ -1414,13 +1414,13 @@ function LiveTrackMap({
       ]);
       if (bounds) map.setMaxBounds(bounds);
 
-      // The glow that travels under the 3D car is a DOM marker; the car
-      // itself is the Three.js custom layer added on map load.
+      // A position anchor for the 3D car. It has no visual of its own: a DOM
+      // halo would sit on top of the WebGL canvas and wash the paint out.
       if (!techMarkerRef.current) {
         const el = document.createElement("div");
         el.className = "mmc-vehicle-marker";
         el.style.setProperty("--mmc-brand", brand);
-        el.innerHTML = `<span class="mmc-vehicle-halo"></span>`;
+        el.style.pointerEvents = "none";
         techMarkerRef.current = new mapboxgl.Marker({ element: el, anchor: "center" })
           .setLngLat([fix.longitude, fix.latitude])
           .addTo(map);
