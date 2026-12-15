@@ -35,7 +35,8 @@ export function createCar3DLayer(
       clearcoat: 1,
       clearcoatRoughness: 0.08,
       emissive: new THREE.Color(color),
-      emissiveIntensity: 0.22,
+      emissiveIntensity: 0.4,
+      side: THREE.DoubleSide,
     });
   };
   bodyMaterial = makeBody(brand);
@@ -47,7 +48,8 @@ export function createCar3DLayer(
     clearcoat: 1,
     clearcoatRoughness: 0.05,
     emissive: 0x0a2a38,
-    emissiveIntensity: 0.35,
+    emissiveIntensity: 0.5,
+    side: THREE.DoubleSide,
   });
   const tyre = new THREE.MeshStandardMaterial({ color: 0x070b0e, roughness: 0.92 });
   const rimMaterial = new THREE.MeshStandardMaterial({
@@ -76,15 +78,16 @@ export function createCar3DLayer(
 
   // Body: a low fastback profile, nose pointing to -Z (north when heading 0).
   // The shape is drawn in (length, height) and extruded across the width.
+  // Counter-clockwise so the extruded faces point outward.
   const bodyShape = new THREE.Shape();
   bodyShape.moveTo(-2.25, 0.26);
-  bodyShape.lineTo(-2.32, 0.58);
-  bodyShape.quadraticCurveTo(-2.3, 0.8, -2.05, 0.84);
-  bodyShape.lineTo(-1.15, 0.9);
-  bodyShape.lineTo(1.1, 0.9);
-  bodyShape.quadraticCurveTo(1.85, 0.86, 2.15, 0.72);
-  bodyShape.quadraticCurveTo(2.3, 0.64, 2.3, 0.44);
   bodyShape.lineTo(2.2, 0.26);
+  bodyShape.lineTo(2.3, 0.44);
+  bodyShape.quadraticCurveTo(2.3, 0.64, 2.15, 0.72);
+  bodyShape.quadraticCurveTo(1.85, 0.86, 1.1, 0.9);
+  bodyShape.lineTo(-1.15, 0.9);
+  bodyShape.lineTo(-2.05, 0.84);
+  bodyShape.quadraticCurveTo(-2.3, 0.8, -2.32, 0.58);
   bodyShape.closePath();
   const bodyGeometry = new THREE.ExtrudeGeometry(bodyShape, {
     depth: 1.86,
@@ -102,10 +105,10 @@ export function createCar3DLayer(
 
   // Raked glass canopy. A panoramic roof keeps the silhouette modern.
   const cabinShape = new THREE.Shape();
-  cabinShape.moveTo(-1.2, 0.88);
-  cabinShape.quadraticCurveTo(-1.0, 1.3, -0.5, 1.36);
-  cabinShape.lineTo(0.3, 1.38);
-  cabinShape.quadraticCurveTo(0.78, 1.32, 1.02, 0.88);
+  cabinShape.moveTo(1.02, 0.88);
+  cabinShape.quadraticCurveTo(0.78, 1.32, 0.3, 1.38);
+  cabinShape.lineTo(-0.5, 1.36);
+  cabinShape.quadraticCurveTo(-1.0, 1.3, -1.2, 0.88);
   cabinShape.closePath();
   const cabinGeometry = new THREE.ExtrudeGeometry(cabinShape, {
     depth: 1.58,
