@@ -673,6 +673,14 @@ export function IncomingCallHost({
     );
   };
 
+  const markIdle = () => {
+    const info = infoRef.current;
+    if (!info) return;
+    void channelRef.current
+      ?.track({ role: info.role, state: "idle", callId: null })
+      .catch(() => undefined);
+  };
+
   const decline = () => {
     const current = viewRef.current;
     const info = infoRef.current;
@@ -680,6 +688,7 @@ export function IncomingCallHost({
       sendEvent("decline", { callId: current.id, from: info?.role || "tech", reason: "declined" });
     }
     dropEngine();
+    markIdle();
     updateView(null);
   };
 
@@ -690,11 +699,13 @@ export function IncomingCallHost({
       sendEvent("end", { callId: current.id, from: info?.role || "tech" });
     }
     dropEngine();
+    markIdle();
     updateView(null);
   };
 
   const closeOverlay = () => {
     dropEngine();
+    markIdle();
     updateView(null);
   };
 
