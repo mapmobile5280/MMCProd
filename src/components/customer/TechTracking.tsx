@@ -1193,6 +1193,7 @@ function LiveTrackMap({
       maxPitch: 65,
     } as mapboxgl.MapOptions);
     mapRef.current = map;
+    (window as unknown as { __mmcMap?: mapboxgl.Map }).__mmcMap = map;
     map.dragRotate.disable();
     map.touchZoomRotate.disableRotation();
 
