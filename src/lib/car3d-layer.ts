@@ -129,6 +129,8 @@ export function createCar3DLayer(
   const layer: Car3DLayer = {
     id: "mmc-car-3d",
     type: "custom",
+    // Standard style needs a slot, or custom layers render under the basemap.
+    slot: "top",
     renderingMode: "3d",
     onAdd(mapInstance, gl) {
       map = mapInstance;

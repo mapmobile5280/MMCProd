@@ -38,6 +38,7 @@ export function DevGeoJoystick({
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [panelOpen, setPanelOpen] = useState(false);
 
   if (!DEV_JOYSTICK_ENABLED) return null;
 
@@ -75,12 +76,32 @@ export function DevGeoJoystick({
     }
   };
 
+  if (!panelOpen) {
+    return (
+      <div className="absolute left-3 top-16 z-20">
+        <button
+          type="button"
+          onClick={() => setPanelOpen(true)}
+          aria-label="Open dev car controls"
+          className="flex h-8 items-center gap-1 rounded-full border border-amber-300/30 bg-black/70 px-2.5 text-[8px] font-black uppercase tracking-widest text-amber-300/90 backdrop-blur-md"
+        >
+          Dev <ChevronDown className="h-3 w-3" />
+        </button>
+      </div>
+    );
+  }
+
   return (
     <div className="absolute bottom-[calc(7.5rem+env(safe-area-inset-bottom))] left-1/2 z-20 -translate-x-1/2">
       <div className="rounded-3xl border border-amber-300/30 bg-black/75 p-2 backdrop-blur-md">
-        <p className="mb-1 text-center text-[7px] font-black uppercase tracking-widest text-amber-300/80">
-          Dev · drive the car
-        </p>
+        <button
+          type="button"
+          onClick={() => setPanelOpen(false)}
+          aria-label="Close dev car controls"
+          className="mb-1 flex w-full items-center justify-center gap-1 text-center text-[7px] font-black uppercase tracking-widest text-amber-300/80"
+        >
+          Dev · drive the car <ChevronUp className="h-3 w-3" />
+        </button>
         <div className="grid grid-cols-3 grid-rows-3 gap-1">
           <span />
           <JoyButton label="Drive north" onClick={() => move(0)} busy={busy}>

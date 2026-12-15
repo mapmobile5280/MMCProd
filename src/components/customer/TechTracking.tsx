@@ -74,16 +74,16 @@ const STANDARD_CONFIG = {
     showTransitLabels: false,
     showPointOfInterestLabels: false,
     showAdminBoundaries: false,
-    colorLand: "#0a151c",
-    colorWater: "#0a2335",
-    colorGreenspace: "#11392b",
-    colorBuildings: "#1b2a33",
-    colorRoads: "#283a45",
-    colorTrunks: "#2d414d",
-    colorMotorways: "#334956",
-    colorPlaceLabels: "#b9c7ce",
-    colorRoadLabels: "#c7d4da",
-    roadsBrightness: 0.65,
+    colorLand: "#16242e",
+    colorWater: "#123a54",
+    colorGreenspace: "#19493a",
+    colorBuildings: "#2b3f4c",
+    colorRoads: "#3d5463",
+    colorTrunks: "#496575",
+    colorMotorways: "#547386",
+    colorPlaceLabels: "#cbd8de",
+    colorRoadLabels: "#dbe6eb",
+    roadsBrightness: 0.9,
   },
 };
 
@@ -962,10 +962,13 @@ function LiveTrackMap({
       map.addSource("route", { type: "geojson", data: empty });
       // Three passes make the light in the reference: a wide soft bloom, a
       // saturated halo around the road, then a near-white core.
+      // Standard style puts custom layers under the basemap unless they name a
+      // slot. "middle" sits above roads and 3D buildings, below the labels.
       map.addLayer({
         id: "route-glow",
         type: "line",
         source: "route",
+        slot: "middle",
         layout: { "line-cap": "round", "line-join": "round" },
         paint: { "line-color": brand, "line-width": 36, "line-blur": 28, "line-opacity": 0.5 },
       });
@@ -973,6 +976,7 @@ function LiveTrackMap({
         id: "route-halo",
         type: "line",
         source: "route",
+        slot: "middle",
         layout: { "line-cap": "round", "line-join": "round" },
         paint: { "line-color": brand, "line-width": 15, "line-blur": 7, "line-opacity": 0.92 },
       });
@@ -980,6 +984,7 @@ function LiveTrackMap({
         id: "route-line",
         type: "line",
         source: "route",
+        slot: "middle",
         layout: { "line-cap": "round", "line-join": "round" },
         paint: { "line-color": "#f4feff", "line-width": 5, "line-opacity": 1 },
       });
