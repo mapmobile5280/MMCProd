@@ -48,9 +48,13 @@ const MAPBOX_TOKEN = process.env.NEXT_PUBLIC_MAPBOX_ACCESS_TOKEN || "";
 const CLOSED_STATUSES = ["completed", "cancelled"];
 
 /** Inside this many miles of the address the camera rides with the car. */
-const CLOSE_TO_DESTINATION_MILES = 0.5;
+const CLOSE_TO_DESTINATION_MILES = 0.35;
+/** Show both ends together when the destination is this close, like the reference. */
+const DESTINATION_FIT_MILES = 1.2;
 /** The street-level follow once the technician is nearly there. */
 const FOLLOW_ZOOM = 16.2;
+/** While still far away, stay zoomed in around the car instead of a city view. */
+const TRIP_FOLLOW_ZOOM = 14.8;
 /** Never wider than this when fitting the trip, so streets stay readable. */
 const TRIP_MAX_ZOOM = 16.2;
 /** Tilted like the ride-hailing reference; the toggle flattens it to 2D. */
@@ -66,13 +70,21 @@ const PLACEHOLDER_TOKEN = "pk.no-mapbox-token";
 const STANDARD_CONFIG = {
   basemap: {
     lightPreset: "night",
-    show3dObjects: true,
-    show3dBuildings: true,
-    show3dTrees: true,
-    showPlaceLabels: true,
+    // Streets only: no shops, gas stations, landmarks, transit icons or place
+    // names. Roads, street names, water, parks and 3D buildings stay.
+    show3dObjects: false,
+    show3dBuildings: false,
+    show3dFacades: false,
+    show3dTrees: false,
+    show3dLandmarks: false,
+    showLandmarkIcons: false,
+    showLandmarkIconLabels: false,
+    showPlaceLabels: false,
     showRoadLabels: true,
     showTransitLabels: false,
     showPointOfInterestLabels: false,
+    showIndoor: false,
+    showIndoorLabels: false,
     showAdminBoundaries: false,
     colorLand: "#16242e",
     colorWater: "#123a54",
@@ -887,7 +899,7 @@ function LiveTrackMap({
   const techMarkerRef = useRef<mapboxgl.Marker | null>(null);
   const destMarkerRef = useRef<mapboxgl.Marker | null>(null);
   const carLayerRef = useRef<Car3DLayer | null>(null);
-  const cameraRef = useRef<"follow" | "trip" | "free" | null>(null);
+  const cameraRef = useRef<"near" | "far" | "trip" | "free" | null>(null);
   const carPosRef = useRef<[number, number] | null>(null);
   const fixRef = useRef<TrackingResponse["fix"]>(null);
   const [ready, setReady] = useState(false);
@@ -1104,12 +1116,10 @@ function LiveTrackMap({
     if (hasDest && fix && cameraRef.current !== "free") {
       const car: [number, number] = [fix.longitude, fix.latitude];
       const address: [number, number] = [destination.longitude!, destination.latitude!];
-      const nearAddress =
-        distanceMiles(fix.latitude, fix.longitude, address[1], address[0]) <=
-        CLOSE_TO_DESTINATION_MILES;
       const pitch = tilted ? MAP_PITCH : 0;
+      const milesToAddress = distanceMiles(fix.latitude, fix.longitude, address[1], address[0]);
 
-      if (nearAddress || cameraRef.current === "follow") {
+      if (milesToAddress <= CLOSE_TO_DESTINATION_MILES) {
         // Street level: the camera rides with the car, zoomed right in.
         map.easeTo({
           center: car,
@@ -1119,10 +1129,9 @@ function LiveTrackMap({
           duration: 850,
           padding: { top: 0, bottom: detailsOpen ? 220 : 110, left: 0, right: 0 },
         });
-        cameraRef.current = "follow";
-      } else {
-        // Still on the way: fit both ends but stay much closer than a city
-        // overview, so streets stay readable.
+        cameraRef.current = "near";
+      } else if (milesToAddress <= DESTINATION_FIT_MILES) {
+        // Close enough to see both: frame the car and the pin together.
         const bounds = new mapboxgl.LngLatBounds(address, address);
         bounds.extend(car);
         const camera = map.cameraForBounds(bounds, {
@@ -1135,6 +1144,18 @@ function LiveTrackMap({
         };
         map.easeTo({ center, zoom, pitch, bearing: 0, duration: 850 });
         cameraRef.current = "trip";
+      } else {
+        // Still far: keep the zoomed-in neighbourhood view on the car and let
+        // the glowing route lead toward the address off screen.
+        map.easeTo({
+          center: car,
+          zoom: TRIP_FOLLOW_ZOOM,
+          pitch,
+          bearing: 0,
+          duration: 850,
+          padding: { top: 0, bottom: detailsOpen ? 220 : 110, left: 0, right: 0 },
+        });
+        cameraRef.current = "far";
       }
     }
   }, [data, ready, liveFix, baseFix, tilted, detailsOpen]);
@@ -1147,12 +1168,15 @@ function LiveTrackMap({
     cameraRef.current = null;
     const pitch = tilted ? MAP_PITCH : 0;
     if (destination.latitude !== null && destination.longitude !== null && fix) {
-      const nearAddress =
-        distanceMiles(fix.latitude, fix.longitude, destination.latitude, destination.longitude) <=
-        CLOSE_TO_DESTINATION_MILES;
-      if (nearAddress) {
+      const miles = distanceMiles(fix.latitude, fix.longitude, destination.latitude, destination.longitude);
+      if (miles <= CLOSE_TO_DESTINATION_MILES) {
         map.easeTo({ center: [fix.longitude, fix.latitude], zoom: FOLLOW_ZOOM, pitch, bearing: 0, duration: 700 });
-        cameraRef.current = "follow";
+        cameraRef.current = "near";
+        return;
+      }
+      if (miles > DESTINATION_FIT_MILES) {
+        map.easeTo({ center: [fix.longitude, fix.latitude], zoom: TRIP_FOLLOW_ZOOM, pitch, bearing: 0, duration: 700 });
+        cameraRef.current = "far";
         return;
       }
       const bounds = new mapboxgl.LngLatBounds(
@@ -1200,7 +1224,7 @@ function LiveTrackMap({
         bearing: 0,
         duration: 700,
       });
-      cameraRef.current = "trip";
+      cameraRef.current = "free";
     } else if (destination.latitude !== null && destination.longitude !== null) {
       map.easeTo({ center: [destination.longitude, destination.latitude], zoom: 15.5, pitch, bearing: 0, duration: 600 });
     }

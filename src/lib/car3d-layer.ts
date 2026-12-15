@@ -114,8 +114,6 @@ export function createCar3DLayer(
   shadow.position.set(0, 0.03, 0);
   car.add(shadow);
 
-  // Real size × factor: about 60 m long on the map, so it reads at street zoom.
-  car.scale.setScalar(13);
   scene.add(car);
 
   scene.add(new THREE.AmbientLight(0xffffff, 1.15));
@@ -150,6 +148,13 @@ export function createCar3DLayer(
     },
     render(_gl, matrix) {
       if (!map || !renderer) return;
+      // Keep the car about the same size on screen at any zoom: bigger in
+      // metres when zoomed out, smaller when zoomed in.
+      const zoom = map.getZoom();
+      const metersPerPixel =
+        (40075017 * Math.cos((state.lat * Math.PI) / 180)) / (512 * Math.pow(2, zoom));
+      car.scale.setScalar((92 * metersPerPixel) / 4.6);
+
       const mercator = mapboxgl.MercatorCoordinate.fromLngLat([state.lng, state.lat], 0);
       const scale = mercator.meterInMercatorCoordinateUnits();
       const projection = new THREE.Matrix4().fromArray(matrix as unknown as number[]);

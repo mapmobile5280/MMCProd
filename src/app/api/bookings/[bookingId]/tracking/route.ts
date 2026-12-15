@@ -203,8 +203,12 @@ export async function GET(
     // map shows them on that line: the fix is placed on the nearest point of the
     // frozen plan. A fix clearly off the line (a detour) keeps its real position.
     const plan = readRoutePlan(metadata.route_plan);
-    if (plan && fix) {
-      const snapped = snapToRoute(plan.geometry, fix);
+    // A plan only describes the drive when the car is still on it. If the crew
+    // started far from the frozen line, fall back to a live route from the car
+    // so the customer sees a glowing road from the vehicle to the address.
+    const activePlan = plan && (!fix || routeProgress(plan.geometry, fix) !== null) ? plan : null;
+    if (activePlan && fix) {
+      const snapped = snapToRoute(activePlan.geometry, fix);
       if (snapped) {
         fix = { ...fix, latitude: snapped.latitude, longitude: snapped.longitude };
       }
@@ -237,14 +241,14 @@ export async function GET(
       source: "mapbox" | "osrm" | "straight";
       durationTypicalSeconds?: number | null;
       trafficDelaySeconds?: number | null;
-    } | null = plan
+    } | null = activePlan
       ? {
-          durationSeconds: plan.durationSeconds,
-          distanceMiles: plan.distanceMiles,
-          geometry: plan.geometry,
-          source: plan.source,
-          durationTypicalSeconds: plan.durationTypicalSeconds ?? null,
-          trafficDelaySeconds: plan.trafficDelaySeconds ?? null,
+          durationSeconds: activePlan.durationSeconds,
+          distanceMiles: activePlan.distanceMiles,
+          geometry: activePlan.geometry,
+          source: activePlan.source,
+          durationTypicalSeconds: activePlan.durationTypicalSeconds ?? null,
+          trafficDelaySeconds: activePlan.trafficDelaySeconds ?? null,
         }
       : null;
     if (!routed && fix && destination.latitude !== null && destination.longitude !== null) {
@@ -254,8 +258,10 @@ export async function GET(
     }
 
     const progress = routeProgress(routed?.geometry ?? null, fix);
-    const remainingSeconds = plan ? planRemainingSeconds(plan, progress) : routed?.durationSeconds ?? null;
-    const remainingMiles = plan && progress ? progress.milesRemaining : routed?.distanceMiles ?? miles;
+    const remainingSeconds = activePlan
+      ? planRemainingSeconds(activePlan, progress)
+      : routed?.durationSeconds ?? null;
+    const remainingMiles = activePlan && progress ? progress.milesRemaining : routed?.distanceMiles ?? miles;
 
     const arrived =
       phase === "arrived" ||
@@ -320,7 +326,7 @@ export async function GET(
       etaMinutes: travel.etaMinutes,
       arrivalAt: travel.arrivalAt,
       route: routed
-        ? { ...routed, planned: Boolean(plan) }
+        ? { ...routed, planned: Boolean(activePlan) }
         : miles === null
           ? null
           : { geometry: null, durationSeconds: null, distanceMiles: miles, source: "straight" as const },

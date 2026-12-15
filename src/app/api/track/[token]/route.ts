@@ -151,8 +151,11 @@ export async function GET(
     // can sit off the road: snap onto the frozen plan, keep the real position
     // only when the crew is clearly somewhere else.
     const plan = readRoutePlan(metadata.route_plan);
-    if (plan && fix) {
-      const snapped = snapToRoute(plan.geometry, fix);
+    // Use the frozen plan only while the car is on it; a car far off the line
+    // gets a live route so the map still draws a road from car to address.
+    const activePlan = plan && (!fix || routeProgress(plan.geometry, fix) !== null) ? plan : null;
+    if (activePlan && fix) {
+      const snapped = snapToRoute(activePlan.geometry, fix);
       if (snapped) {
         fix = { ...fix, latitude: snapped.latitude, longitude: snapped.longitude };
       }
@@ -168,14 +171,14 @@ export async function GET(
     // Read-only: whoever holds this link can watch the drive, but cannot make
     // the app buy a route or write to the job. Re-pricing belongs to the
     // technician's authenticated position ping.
-    const routed = plan
+    const routed = activePlan
       ? {
-          durationSeconds: plan.durationSeconds,
-          distanceMiles: plan.distanceMiles,
-          geometry: plan.geometry,
-          source: plan.source as "mapbox" | "osrm" | "straight",
-          durationTypicalSeconds: plan.durationTypicalSeconds ?? null,
-          trafficDelaySeconds: plan.trafficDelaySeconds ?? null,
+          durationSeconds: activePlan.durationSeconds,
+          distanceMiles: activePlan.distanceMiles,
+          geometry: activePlan.geometry,
+          source: activePlan.source as "mapbox" | "osrm" | "straight",
+          durationTypicalSeconds: activePlan.durationTypicalSeconds ?? null,
+          trafficDelaySeconds: activePlan.trafficDelaySeconds ?? null,
         }
       : hasBoth
         ? // Without a Mapbox token there is still a real road route available from
@@ -185,9 +188,11 @@ export async function GET(
         : null;
 
     const progress = routeProgress(routed?.geometry ?? null, fix);
-    const remainingSeconds = plan ? planRemainingSeconds(plan, progress) : routed?.durationSeconds ?? null;
+    const remainingSeconds = activePlan
+      ? planRemainingSeconds(activePlan, progress)
+      : routed?.durationSeconds ?? null;
     const remainingMiles =
-      plan && progress ? progress.milesRemaining : routed?.distanceMiles ?? miles;
+      activePlan && progress ? progress.milesRemaining : routed?.distanceMiles ?? miles;
     // The tech's own number when the profile has one, otherwise the callback
     // number recorded on the job at booking time.
     const contactPhone = String(tech?.phone || booking.tech_contact_phone || metadata.tech_phone || "").replace(
@@ -232,7 +237,7 @@ export async function GET(
       etaMinutes: travel.etaMinutes,
       arrivalAt: travel.arrivalAt,
       route: routed
-        ? { ...routed, planned: Boolean(plan) }
+        ? { ...routed, planned: Boolean(activePlan) }
         : miles === null
           ? null
           : { geometry: null, durationSeconds: null, distanceMiles: miles, source: "straight" as const },
