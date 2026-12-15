@@ -8,6 +8,7 @@ import { supabase } from "@/lib/supabase";
 import { customerFetch, type AuthorizedFetch } from "@/components/VoiceNote";
 import type { RadioRole } from "@/lib/live-radio";
 import {
+  CALL_MAX_SECONDS,
   CALL_RING_INTERVAL_MS,
   CALL_RING_TIMEOUT_MS,
   CallAudioEngine,
@@ -118,6 +119,8 @@ export function InternetCallButton({
   const engineRef = useRef<CallAudioEngine | null>(null);
   const ringIntervalRef = useRef<number | null>(null);
   const ringTimeoutRef = useRef<number | null>(null);
+  const capTimeoutRef = useRef<number | null>(null);
+  const missedPostedRef = useRef(false);
   const now = useNow(view?.phase === "active");
 
   const updateView = (next: CallView | null) => {
@@ -125,7 +128,7 @@ export function InternetCallButton({
     setView(next);
   };
 
-  const clearRingTimers = () => {
+  const clearTimers = () => {
     if (ringIntervalRef.current) {
       window.clearInterval(ringIntervalRef.current);
       ringIntervalRef.current = null;
@@ -133,6 +136,10 @@ export function InternetCallButton({
     if (ringTimeoutRef.current) {
       window.clearTimeout(ringTimeoutRef.current);
       ringTimeoutRef.current = null;
+    }
+    if (capTimeoutRef.current) {
+      window.clearTimeout(capTimeoutRef.current);
+      capTimeoutRef.current = null;
     }
   };
 
@@ -147,8 +154,32 @@ export function InternetCallButton({
     void channel.send({ type: "broadcast", event, payload }).catch(() => undefined);
   };
 
+  /**
+   * Leave a record in the job chat when a ring is not answered. The call is
+   * live only, so the chat is the one place a missed call survives.
+   */
+  const postMissedCall = (keepalive = false) => {
+    if (missedPostedRef.current) return;
+    missedPostedRef.current = true;
+    if (callPath) {
+      void authorized(callPath, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ outcome: "missed" }),
+        keepalive,
+      }).catch(() => undefined);
+      return;
+    }
+    void authorized(`/api/bookings/${bookingId}/messages`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ body: "Missed internet call" }),
+      keepalive,
+    }).catch(() => undefined);
+  };
+
   const teardown = () => {
-    clearRingTimers();
+    clearTimers();
     dropEngine();
     if (channelRef.current) {
       supabase.removeChannel(channelRef.current);
@@ -171,12 +202,14 @@ export function InternetCallButton({
     if (current && ["ringing", "connecting", "active"].includes(current.phase)) {
       sendEvent("end", { callId: current.id, from: info?.role || "customer" });
     }
+    if (current?.phase === "ringing") postMissedCall();
     closeOverlay();
   };
 
   const start = () => {
     if (disabled || busyRef.current) return;
     busyRef.current = true;
+    missedPostedRef.current = false;
     setOpen(true);
     const callId = newCallId("customer");
     updateView({ id: callId, phase: "preparing" });
@@ -221,10 +254,23 @@ export function InternetCallButton({
           const current = viewRef.current;
           if (!current || current.id !== callId) return;
           if (current.phase !== "ringing" && current.phase !== "preparing") return;
-          clearRingTimers();
+          clearTimers();
           engine.go(callId, info.role);
           updateView({ id: callId, phase: "active", connectedAt: Date.now() });
           void channel.track({ role: info.role, state: "active", callId }).catch(() => undefined);
+          capTimeoutRef.current = window.setTimeout(() => {
+            const latest = viewRef.current;
+            if (!latest || latest.id !== callId || latest.phase !== "active") return;
+            sendEvent("end", { callId, from: info.role });
+            clearTimers();
+            dropEngine();
+            updateView({
+              id: callId,
+              phase: "ended",
+              message: "Call ended. The 10-minute limit was reached.",
+            });
+            busyRef.current = false;
+          }, CALL_MAX_SECONDS * 1000);
         };
 
         channel
@@ -237,7 +283,7 @@ export function InternetCallButton({
             if (!event || event.callId !== callId) return;
             const current = viewRef.current;
             if (!current || current.phase === "ended" || current.phase === "error") return;
-            clearRingTimers();
+            clearTimers();
             dropEngine();
             updateView({
               id: callId,
@@ -254,7 +300,7 @@ export function InternetCallButton({
             if (!event || event.callId !== callId) return;
             const current = viewRef.current;
             if (!current || current.phase === "ended" || current.phase === "error") return;
-            clearRingTimers();
+            clearTimers();
             dropEngine();
             updateView({ id: callId, phase: "ended", message: "Call ended." });
             busyRef.current = false;
@@ -300,9 +346,10 @@ export function InternetCallButton({
           ringTimeoutRef.current = window.setTimeout(() => {
             const current = viewRef.current;
             if (!current || current.id !== callId || current.phase !== "ringing") return;
-            clearRingTimers();
+            clearTimers();
             dropEngine();
             sendEvent("end", { callId, from: info.role });
+            postMissedCall();
             updateView({
               id: callId,
               phase: "ended",
@@ -315,7 +362,7 @@ export function InternetCallButton({
         engine.dispose();
         if (engineRef.current === engine) engineRef.current = null;
         if (!aliveRef.current) return;
-        clearRingTimers();
+        clearTimers();
         updateView({ id: callId, phase: "error", message: micErrorMessage(error, "start") });
         busyRef.current = false;
       }
@@ -340,7 +387,8 @@ export function InternetCallButton({
             .catch(() => undefined);
         }
       }
-      clearRingTimers();
+      if (current?.phase === "ringing") postMissedCall(true);
+      clearTimers();
       dropEngine();
       if (channelRef.current) {
         supabase.removeChannel(channelRef.current);
@@ -430,7 +478,7 @@ export function InternetCallButton({
             </p>
           )}
           <p className="mt-3 text-[9px] font-bold uppercase tracking-widest text-white/30">
-            Internet call · uses your microphone and internet data
+            Internet call · 10-minute limit · uses your microphone and internet data
           </p>
 
           <div className="mt-5">
@@ -482,6 +530,7 @@ export function IncomingCallHost({
   const channelRef = useRef<RealtimeChannel | null>(null);
   const infoRef = useRef<{ channel: string; role: RadioRole } | null>(null);
   const engineRef = useRef<CallAudioEngine | null>(null);
+  const capTimeoutRef = useRef<number | null>(null);
   const now = useNow(view?.phase === "active");
 
   const updateView = (next: CallView | null) => {
@@ -498,6 +547,13 @@ export function IncomingCallHost({
     const channel = channelRef.current;
     if (!channel) return;
     void channel.send({ type: "broadcast", event, payload }).catch(() => undefined);
+  };
+
+  const clearCap = () => {
+    if (capTimeoutRef.current) {
+      window.clearTimeout(capTimeoutRef.current);
+      capTimeoutRef.current = null;
+    }
   };
 
   useEffect(() => {
@@ -570,6 +626,7 @@ export function IncomingCallHost({
               return;
             }
             if (current.phase === "ended" || current.phase === "error") return;
+            clearCap();
             dropEngine();
             updateView({ id: current.id, phase: "ended", message: "Call ended." });
             void channel
@@ -616,6 +673,7 @@ export function IncomingCallHost({
             .catch(() => undefined);
         }
       }
+      clearCap();
       dropEngine();
       if (channelRef.current) {
         supabase.removeChannel(channelRef.current);
@@ -654,6 +712,21 @@ export function IncomingCallHost({
           ?.track({ role: info.role, state: "active", callId: current.id })
           .catch(() => undefined);
         updateView({ id: current.id, phase: "active", connectedAt: Date.now() });
+        capTimeoutRef.current = window.setTimeout(() => {
+          const latest = viewRef.current;
+          if (!latest || latest.id !== current.id || latest.phase !== "active") return;
+          sendEvent("end", { callId: current.id, from: info.role });
+          clearCap();
+          dropEngine();
+          void channelRef.current
+            ?.track({ role: info.role, state: "idle", callId: null })
+            .catch(() => undefined);
+          updateView({
+            id: current.id,
+            phase: "ended",
+            message: "Call ended. The 10-minute limit was reached.",
+          });
+        }, CALL_MAX_SECONDS * 1000);
       },
       (error: unknown) => {
         if (
@@ -687,6 +760,7 @@ export function IncomingCallHost({
     if (current && current.phase === "incoming") {
       sendEvent("decline", { callId: current.id, from: info?.role || "tech", reason: "declined" });
     }
+    clearCap();
     dropEngine();
     markIdle();
     updateView(null);
@@ -698,12 +772,14 @@ export function IncomingCallHost({
     if (current && (current.phase === "active" || current.phase === "connecting")) {
       sendEvent("end", { callId: current.id, from: info?.role || "tech" });
     }
+    clearCap();
     dropEngine();
     markIdle();
     updateView(null);
   };
 
   const closeOverlay = () => {
+    clearCap();
     dropEngine();
     markIdle();
     updateView(null);
@@ -775,7 +851,7 @@ export function IncomingCallHost({
         </p>
       )}
       <p className="mt-3 text-[9px] font-bold uppercase tracking-widest text-white/30">
-        Internet call · uses your microphone and internet data
+        Internet call · 10-minute limit · uses your microphone and internet data
       </p>
 
       <div className="mt-5">

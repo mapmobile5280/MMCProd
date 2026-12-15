@@ -1,6 +1,4 @@
 import {
-  RADIO_CHUNK_SAMPLES,
-  RADIO_SAMPLE_RATE,
   decodePcm16,
   encodePcm16,
   makeResampler,
@@ -18,6 +16,11 @@ import {
  */
 export const CALL_RING_INTERVAL_MS = 2_000;
 export const CALL_RING_TIMEOUT_MS = 35_000;
+/** A call stops itself after this long, so one call cannot run up data or messages. */
+export const CALL_MAX_SECONDS = 10 * 60;
+/** Speech-only rate: half the radio's data for the same 100 ms frames. */
+export const CALL_SAMPLE_RATE = 8_000;
+export const CALL_CHUNK_SAMPLES = 800;
 
 /** The call runs on its own topic so the push-to-talk radio stays separate. */
 export function callTopic(radioChannel: string) {
@@ -46,7 +49,7 @@ export type CallAudioPayload = {
   callId: string;
   from: RadioRole;
   seq: number;
-  /** Base64 of signed 16-bit little-endian mono PCM at RADIO_SAMPLE_RATE. */
+  /** Base64 of signed 16-bit little-endian mono PCM at CALL_SAMPLE_RATE. */
   pcm: string;
 };
 
@@ -97,7 +100,7 @@ export class CallAudioEngine {
       if (!Ctor) throw new Error("This browser cannot play or record sound.");
       const ctx = new Ctor();
       this.ctx = ctx;
-      this.playResampler = makeResampler(RADIO_SAMPLE_RATE, ctx.sampleRate);
+      this.playResampler = makeResampler(CALL_SAMPLE_RATE, ctx.sampleRate);
       this.playTime = 0;
     }
     if (this.ctx.state === "suspended") {
@@ -120,7 +123,7 @@ export class CallAudioEngine {
     const processor = ctx.createScriptProcessor(2048, 1, 1);
     const sink = ctx.createGain();
     sink.gain.value = 0;
-    const resampler = makeResampler(ctx.sampleRate, RADIO_SAMPLE_RATE);
+    const resampler = makeResampler(ctx.sampleRate, CALL_SAMPLE_RATE);
     this.pending = new Float32Array(0);
 
     processor.onaudioprocess = (event) => {
@@ -132,9 +135,9 @@ export class CallAudioEngine {
       merged.set(this.pending, 0);
       merged.set(down, this.pending.length);
       let offset = 0;
-      while (merged.length - offset >= RADIO_CHUNK_SAMPLES) {
-        const chunk = merged.slice(offset, offset + RADIO_CHUNK_SAMPLES);
-        offset += RADIO_CHUNK_SAMPLES;
+      while (merged.length - offset >= CALL_CHUNK_SAMPLES) {
+        const chunk = merged.slice(offset, offset + CALL_CHUNK_SAMPLES);
+        offset += CALL_CHUNK_SAMPLES;
         if (this.sending) {
           this.send({
             callId: this.sending.callId,
@@ -176,7 +179,7 @@ export class CallAudioEngine {
       if (!pcm.length) return;
       const resampled = this.playResampler
         ? this.playResampler(pcm)
-        : makeResampler(RADIO_SAMPLE_RATE, ctx.sampleRate)(pcm);
+        : makeResampler(CALL_SAMPLE_RATE, ctx.sampleRate)(pcm);
       if (!resampled.length) return;
       const buffer = ctx.createBuffer(1, resampled.length, ctx.sampleRate);
       buffer.getChannelData(0).set(resampled);
