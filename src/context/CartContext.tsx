@@ -13,6 +13,7 @@ export interface Product {
   sub_category: string;
   image_url: string;
   weight_lbs?: number;
+  is_digital?: boolean;
   brand?: string;
 }
 

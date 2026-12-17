@@ -5,6 +5,7 @@ import React, { useState, useEffect } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { toast } from "sonner";
+import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase";
 import { Product, useCart } from "@/context/CartContext";
 import { Button } from "@/components/ui/button";
@@ -28,6 +29,7 @@ export default function ProductsPage() {
   const [gridColumns, setGridColumns] = useState<2 | 3 | 4>(4);
   
   const { addToCart } = useCart();
+  const router = useRouter();
   const isAdmin = useIsAdmin();
   const [editorOpen, setEditorOpen] = useState(false);
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
@@ -35,6 +37,17 @@ export default function ProductsPage() {
   const openEditor = (product: Product | null) => {
     setEditingProduct(product);
     setEditorOpen(true);
+  };
+
+  const buyOrAdd = (product: Product, closeDialog = false) => {
+    if (product.is_digital) {
+      setSelectedProduct(null);
+      router.push(`/checkout/digital/${product.id}`);
+      return;
+    }
+    addToCart(product);
+    toast.success(`Added ${product.name} to cart`);
+    if (closeDialog) setSelectedProduct(null);
   };
 
   useEffect(() => {
@@ -460,13 +473,10 @@ export default function ProductsPage() {
                             </button>
                             <Button 
                               data-sound="cartAdd"
-                              onClick={() => {
-                                addToCart(product);
-                                toast.success(`Added ${product.name} to cart`);
-                              }}
+                              onClick={() => buyOrAdd(product)}
                               className="blue-gradient text-white font-bold h-10 px-5 sm:px-6 rounded-xl shadow-lg shadow-primary/20 shrink-0"
                             >
-                              Add
+                              {product.is_digital ? "Buy" : "Add"}
                             </Button>
                           </div>
                         </div>
@@ -531,14 +541,10 @@ export default function ProductsPage() {
                     </div>
                     <Button
                       data-sound="cartAdd"
-                      onClick={() => {
-                        addToCart(selectedProduct);
-                        toast.success(`Added ${selectedProduct.name} to cart`);
-                        setSelectedProduct(null);
-                      }}
+                      onClick={() => buyOrAdd(selectedProduct, true)}
                       className="blue-gradient text-white font-black h-11 px-6 rounded-xl text-sm shadow-lg shadow-primary/20"
                     >
-                      Add to Cart
+                      {selectedProduct.is_digital ? "Buy Digital" : "Add to Cart"}
                     </Button>
                   </div>
                   
@@ -551,13 +557,13 @@ export default function ProductsPage() {
                       <div>
                         <h4 className="text-[10px] font-black uppercase tracking-widest text-primary mb-2">Availability</h4>
                         <div className="flex items-center gap-2 text-sm font-bold text-green-500">
-                          <Check className="h-4 w-4" /> In Stock & Ready to Install
+                          <Check className="h-4 w-4" /> {selectedProduct.is_digital ? "Instant digital delivery — no shipping" : "In Stock & Ready to Install"}
                         </div>
                       </div>
                       <div>
                         <h4 className="text-[10px] font-black uppercase tracking-widest text-primary mb-2">Category</h4>
                         <div className="flex items-center gap-2 text-sm font-bold text-foreground/60 capitalize">
-                          {selectedProduct.category} Professional Gear
+                          {selectedProduct.category}{selectedProduct.is_digital ? "" : " Professional Gear"}
                         </div>
                       </div>
                     </div>
@@ -571,15 +577,11 @@ export default function ProductsPage() {
                   </div>
                   <Button 
                     data-sound="cartAdd"
-                    onClick={() => {
-                      addToCart(selectedProduct);
-                      toast.success(`Added ${selectedProduct.name} to cart`);
-                      setSelectedProduct(null);
-                    }}
+                    onClick={() => buyOrAdd(selectedProduct, true)}
                     size="lg"
                     className="w-full sm:w-auto blue-gradient text-white font-black h-14 px-10 rounded-2xl text-lg shadow-xl shadow-primary/30"
                   >
-                    Add to Cart
+                    {selectedProduct.is_digital ? "Buy Digital" : "Add to Cart"}
                   </Button>
                 </div>
               </div>

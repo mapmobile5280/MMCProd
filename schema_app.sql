@@ -78,6 +78,7 @@ CREATE TABLE IF NOT EXISTS public.products (
     brand          text,
     image_url      text,
     weight_lbs     numeric(6,2),
+    is_digital     boolean NOT NULL DEFAULT false,
     active         boolean NOT NULL DEFAULT true,
     stock_quantity integer NOT NULL DEFAULT 0,
     created_at     timestamptz NOT NULL DEFAULT now(),
@@ -304,6 +305,7 @@ ALTER TABLE public.products ADD COLUMN IF NOT EXISTS sub_category   text;
 ALTER TABLE public.products ADD COLUMN IF NOT EXISTS brand          text;
 ALTER TABLE public.products ADD COLUMN IF NOT EXISTS image_url      text;
 ALTER TABLE public.products ADD COLUMN IF NOT EXISTS weight_lbs     numeric(6,2);
+ALTER TABLE public.products ADD COLUMN IF NOT EXISTS is_digital     boolean NOT NULL DEFAULT false;
 ALTER TABLE public.products ADD COLUMN IF NOT EXISTS active         boolean NOT NULL DEFAULT true;
 ALTER TABLE public.products ADD COLUMN IF NOT EXISTS stock_quantity integer NOT NULL DEFAULT 0;
 ALTER TABLE public.products ADD COLUMN IF NOT EXISTS created_at     timestamptz NOT NULL DEFAULT now();
