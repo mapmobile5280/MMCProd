@@ -17,7 +17,7 @@ import {
 export const CALL_RING_INTERVAL_MS = 2_000;
 export const CALL_RING_TIMEOUT_MS = 35_000;
 /** A call stops itself after this long, so one call cannot run up data or messages. */
-export const CALL_MAX_SECONDS = 10;
+export const CALL_MAX_SECONDS = 10 * 60;
 /** Speech-only rate: half the radio's data for the same 100 ms frames. */
 export const CALL_SAMPLE_RATE = 8_000;
 export const CALL_CHUNK_SAMPLES = 800;
