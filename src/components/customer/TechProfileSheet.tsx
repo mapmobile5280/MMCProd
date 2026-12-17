@@ -11,7 +11,7 @@ import { InternetCallButton } from "@/components/InternetCall";
 
 type Message = {
   id: string;
-  sender_role: "tech" | "customer";
+  sender_role: "tech" | "customer" | "office";
   sender_name: string | null;
   body: string;
   created_at: string;
@@ -262,7 +262,9 @@ export function TechProfileSheet({
                       <p className="text-[8px] font-black uppercase tracking-widest opacity-60">
                         {message.sender_role === "customer"
                           ? "You"
-                          : message.sender_name || "Technician"}
+                          : message.sender_role === "office"
+                            ? "Office"
+                            : message.sender_name || "Technician"}
                       </p>
                       {parseVoiceBody(message.body) ? (
                         <VoiceNote

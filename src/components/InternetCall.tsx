@@ -161,19 +161,12 @@ export function InternetCallButton({
   const postMissedCall = (keepalive = false) => {
     if (missedPostedRef.current) return;
     missedPostedRef.current = true;
-    if (callPath) {
-      void authorized(callPath, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ outcome: "missed" }),
-        keepalive,
-      }).catch(() => undefined);
-      return;
-    }
-    void authorized(`/api/bookings/${bookingId}/messages`, {
+    // The call route knows who started the call (customer, technician or office),
+    // so the chat row is not mislabelled as the technician's own message.
+    void authorized(callPath || `/api/bookings/${bookingId}/call`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ body: "Missed internet call" }),
+      body: JSON.stringify({ outcome: "missed" }),
       keepalive,
     }).catch(() => undefined);
   };

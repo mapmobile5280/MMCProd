@@ -1040,7 +1040,11 @@ export default function DeploymentsHub() {
                   }`}
                 >
                   <p className="text-[8px] font-black uppercase tracking-widest opacity-60">
-                    {message.sender_role === "tech" ? "You" : message.sender_name || "Customer"}
+                    {message.sender_role === "tech"
+                      ? "You"
+                      : message.sender_role === "office"
+                        ? "Office"
+                        : message.sender_name || "Customer"}
                   </p>
                   {parseVoiceBody(message.body) ? (
                     <VoiceNote
