@@ -131,6 +131,8 @@ export async function POST(request: NextRequest) {
       if (intent.status !== "succeeded") {
         intent = await stripe.paymentIntents.confirm(intent.id, {
           payment_method: testToken,
+          return_url:
+            process.env.NEXT_PUBLIC_SITE_URL || "https://mapmobileco.vercel.app",
         });
       }
     }
