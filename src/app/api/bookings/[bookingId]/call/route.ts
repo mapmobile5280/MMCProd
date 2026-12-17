@@ -113,6 +113,8 @@ export async function GET(
       channel: radioChannelFor(resolved.booking.id),
       // The live call has two sides. The office talks as the customer side.
       role: resolved.role === "tech" ? "tech" : "customer",
+      // The technician sees this to show who is calling.
+      caller: resolved.role === "office" ? "office" : "customer",
     },
     { headers: { "Cache-Control": "no-store" } }
   );

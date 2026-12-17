@@ -16,6 +16,7 @@ import {
   callTopic,
   isCallAudioPayload,
   newCallId,
+  type CallCaller,
 } from "@/lib/internet-call";
 
 /**
@@ -33,6 +34,7 @@ type CallView = {
   phase: CallPhase;
   message?: string | null;
   connectedAt?: number | null;
+  caller?: CallCaller;
 };
 
 function formatDuration(seconds: number) {
@@ -115,7 +117,7 @@ export function InternetCallButton({
   const busyRef = useRef(false);
   const aliveRef = useRef(true);
   const channelRef = useRef<RealtimeChannel | null>(null);
-  const infoRef = useRef<{ channel: string; role: RadioRole } | null>(null);
+  const infoRef = useRef<{ channel: string; role: RadioRole; caller: CallCaller } | null>(null);
   const engineRef = useRef<CallAudioEngine | null>(null);
   const ringIntervalRef = useRef<number | null>(null);
   const ringTimeoutRef = useRef<number | null>(null);
@@ -229,9 +231,10 @@ export function InternetCallButton({
           engine.dispose();
           return;
         }
-        const info: { channel: string; role: RadioRole } = {
+        const info: { channel: string; role: RadioRole; caller: CallCaller } = {
           channel: String(body.channel),
           role: body.role === "tech" ? "tech" : "customer",
+          caller: body.caller === "office" ? "office" : "customer",
         };
         infoRef.current = info;
 
@@ -333,7 +336,8 @@ export function InternetCallButton({
           if (!aliveRef.current || viewRef.current?.id !== callId) return;
           updateView({ id: callId, phase: "ringing" });
           void channel.track({ role: info.role, state: "ringing", callId }).catch(() => undefined);
-          const ring = () => sendEvent("ring", { callId, from: info.role });
+          const ring = () =>
+            sendEvent("ring", { callId, from: info.role, caller: info.caller });
           ring();
           ringIntervalRef.current = window.setInterval(ring, CALL_RING_INTERVAL_MS);
           ringTimeoutRef.current = window.setTimeout(() => {
@@ -601,7 +605,11 @@ export function IncomingCallHost({
               }
               return;
             }
-            updateView({ id: event.callId, phase: "incoming" });
+            updateView({
+              id: event.callId,
+              phase: "incoming",
+              caller: event.caller === "office" ? "office" : "customer",
+            });
             try {
               navigator.vibrate?.([300, 200, 300]);
             } catch {
@@ -782,6 +790,7 @@ export function IncomingCallHost({
 
   const duration = view.connectedAt ? Math.max(0, Math.floor((now - view.connectedAt) / 1000)) : 0;
   const phase = view.phase;
+  const callerLabel = view.caller === "office" ? "The office" : peerLabel;
   const iconTone =
     phase === "active"
       ? "border-emerald-400/40 bg-emerald-400/15 text-emerald-300"
@@ -819,7 +828,7 @@ export function IncomingCallHost({
       </p>
       <h2 className="mt-1 text-xl font-black uppercase leading-tight tracking-tight">
         {phase === "incoming"
-          ? peerLabel
+          ? callerLabel
           : phase === "connecting"
             ? "Connecting…"
             : phase === "active"
@@ -834,7 +843,7 @@ export function IncomingCallHost({
           : phase === "connecting"
             ? "Opening the internet audio link…"
             : phase === "active"
-              ? `${peerLabel} · ${formatDuration(duration)}`
+              ? `${callerLabel} · ${formatDuration(duration)}`
               : view.message || "Call ended."}
       </p>
       {phase === "active" && (

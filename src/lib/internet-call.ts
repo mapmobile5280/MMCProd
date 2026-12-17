@@ -31,7 +31,15 @@ export function newCallId(role: RadioRole) {
   return `${role}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
-export type CallEvent = { callId: string; from: RadioRole; reason?: string };
+/** Who started the call, so the technician can tell the office from the customer. */
+export type CallCaller = "customer" | "office";
+
+export type CallEvent = {
+  callId: string;
+  from: RadioRole;
+  reason?: string;
+  caller?: CallCaller;
+};
 
 export function callEvent(value: unknown): CallEvent | null {
   if (!value || typeof value !== "object") return null;
@@ -42,6 +50,7 @@ export function callEvent(value: unknown): CallEvent | null {
     callId: payload.callId,
     from: payload.from,
     reason: typeof payload.reason === "string" ? payload.reason : undefined,
+    caller: payload.caller === "office" ? "office" : payload.caller === "customer" ? "customer" : undefined,
   };
 }
 
