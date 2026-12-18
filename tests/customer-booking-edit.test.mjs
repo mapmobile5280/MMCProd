@@ -192,7 +192,7 @@ describe("applyCustomerBookingEdit", () => {
     expect(auditRows[0].metadata.price_change.difference).toBe(75.12);
   });
 
-  test("an unpaid job still accepts its recalculated totals", async () => {
+  test("an unpaid job never rewrites its total and flags the difference", async () => {
     const result = await applyCustomerBookingEdit({
       userId: "user_1",
       bookingId: booking.id,
@@ -203,7 +203,30 @@ describe("applyCustomerBookingEdit", () => {
 
     expect(result.ok).toBe(true);
     expect(result.moneyLocked).toBe(false);
-    expect(updatePayloads[0].total_amount).toBe(240.5);
+    expect(updatePayloads[0].total_amount).toBeUndefined();
+    expect(result.priceChange).toEqual({
+      requestedTotal: 240.5,
+      paidTotal: 324.88,
+      difference: -84.38,
+    });
+    expect(updatePayloads[0].metadata.edit_price_change.difference).toBe(-84.38);
+  });
+
+  test("a customer cannot swap the installation package on an existing booking", async () => {
+    booking = baseBooking({ service_id: "11111111-1111-4111-8111-111111111111" });
+
+    const result = await applyCustomerBookingEdit({
+      userId: "user_1",
+      bookingId: booking.id,
+      bookingDate: booking.booking_date,
+      scheduledTime: booking.scheduled_time,
+      updates: { service_id: "22222222-2222-4222-8222-222222222222" },
+    });
+
+    expect(result.ok).toBe(false);
+    expect(result.status).toBe(409);
+    expect(result.error).toContain("cancel this booking and place a new order");
+    expect(updatePayloads).toHaveLength(0);
   });
 
   test("a late move stamps the job and pulls its $20", async () => {

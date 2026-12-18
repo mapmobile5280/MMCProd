@@ -19,7 +19,8 @@ export async function POST(request: NextRequest) {
   }
 
   try {
-    const { bookingId, amount, notes, performedBy, performerMapId } = await request.json();
+    const { bookingId, amount, notes, performerMapId } = await request.json();
+    const performedBy = auth.session.userId;
 
     if (!bookingId || !amount) {
       return NextResponse.json({ error: 'Booking ID and amount required' }, { status: 400 });
@@ -44,6 +45,7 @@ export async function POST(request: NextRequest) {
       metadata: {
         type: 'technician_additional_charge',
         booking_id: bookingId,
+        amount_cents: String(amountCents),
         service_name: booking.service?.name || 'Service',
         customer_name: booking.user?.full_name || 'Customer',
         notes: notes || '',

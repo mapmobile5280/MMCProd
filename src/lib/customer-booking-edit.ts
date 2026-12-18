@@ -12,10 +12,10 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
  * What the booking page is allowed to send when a customer edits their own job.
  *
  * appointment and money columns are deliberately absent: the appointment is
- * passed separately so the fee is calculated from it, and the money totals are
- * only accepted while the job is still unpaid (see moneyLocked below). Fields
- * that decide whether money has been paid (payment_status, paid_amount, status,
- * user_id) and the metadata that records the fee are never client-writable.
+ * passed separately so the fee is calculated from it, and money totals are
+ * never client-writable, even while the job is unpaid. Fields that decide
+ * whether money has been paid (payment_status, paid_amount, status, user_id)
+ * and the metadata that records the fee are never client-writable.
  */
 const UUID_FIELDS = ["vehicle_id", "address_id", "service_id"] as const;
 const TEXT_FIELDS = [
@@ -59,10 +59,9 @@ function cleanValue(field: string, value: unknown): unknown {
     return UUID.test(text) ? text : undefined;
   }
 
-  if ((MONEY_FIELDS as readonly string[]).includes(field)) {
-    const amount = Number(value);
-    return Number.isFinite(amount) && amount >= 0 ? Math.round(amount * 100) / 100 : undefined;
-  }
+  // Money columns are never client-writable, even while a job is unpaid.
+  // Checkout prices the booking on the server, so a browser cannot lower it.
+  if ((MONEY_FIELDS as readonly string[]).includes(field)) return undefined;
 
   if (field === "vehicle_year") {
     if (value === null || value === "") return null;
@@ -125,7 +124,7 @@ export async function applyCustomerBookingEdit({
 
   const { data: booking, error } = await supabaseAdmin
     .from("bookings")
-    .select("id, user_id, status, payment_status, booking_date, scheduled_time, total_amount, metadata")
+    .select("id, user_id, status, payment_status, booking_date, scheduled_time, total_amount, service_id, metadata")
     .eq("id", bookingId)
     .maybeSingle();
 
@@ -141,6 +140,22 @@ export async function applyCustomerBookingEdit({
       ok: false,
       status: 400,
       error: "Only a pending or confirmed appointment can be changed.",
+    };
+  }
+
+  const requestedService =
+    updates && Object.prototype.hasOwnProperty.call(updates, "service_id")
+      ? cleanValue("service_id", updates.service_id)
+      : undefined;
+  if (
+    requestedService !== undefined &&
+    requestedService !== (booking.service_id ?? null)
+  ) {
+    return {
+      ok: false,
+      status: 409,
+      error:
+        "To change your installation package, cancel this booking and place a new order.",
     };
   }
 
@@ -160,12 +175,11 @@ export async function applyCustomerBookingEdit({
     if (cleaned !== undefined) fields[field] = cleaned;
   }
 
-  // A paid job keeps the totals it was paid on, but a different price is money
-  // that is still owed (or owed back), so it is reported and recorded rather
-  // than quietly dropped.
+  // The saved total is the price the server charged. A different number from
+  // the browser is never written; it is flagged for the office instead.
   const paidTotal = Math.round(Number(booking.total_amount || 0) * 100) / 100;
   let priceChange: { requestedTotal: number; paidTotal: number; difference: number } | null = null;
-  if (moneyLocked && updates?.total_amount !== undefined) {
+  if (updates?.total_amount !== undefined) {
     const requested = Number(updates.total_amount);
     if (Number.isFinite(requested)) {
       const requestedTotal = Math.round(requested * 100) / 100;

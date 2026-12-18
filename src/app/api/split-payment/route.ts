@@ -9,7 +9,13 @@ import { stripe, stripeGatewayBlocked } from '@/lib/stripe';
 function createIntent(params: Stripe.PaymentIntentCreateParams) {
   if (!stripe) throw new Error('Stripe is not configured');
   const meta = params.metadata || {};
-  const scope = [meta.booking_id || 'no-booking', meta.payment_plan || meta.type || 'charge'].join('-');
+  // payment_number keeps two equal card legs in the same minute from reusing
+  // the same idempotency key and getting the first (already paid) intent back.
+  const scope = [
+    meta.booking_id || 'no-booking',
+    meta.payment_plan || meta.type || 'charge',
+    meta.payment_number || '1',
+  ].join('-');
   return stripe.paymentIntents.create(params, {
     idempotencyKey: `pi-${scope}-${params.amount}-${Math.floor(Date.now() / 60000)}`,
   });
@@ -35,20 +41,31 @@ async function canAccessBooking(
   token: string | null,
   // Reading a booking's payments needs a token or the owner. The short
   // fresh-booking window is for the pay call only, not for reading.
-  options: { allowFresh?: boolean } = {}
+  options: { allowFresh?: boolean } = {},
+  userId: string | null = null
 ): Promise<boolean> {
   if (!booking?.id) return false;
   if (await verifyBookingToken(String(booking.id), token)) return true;
 
-  if (booking.user_id) {
-    const user = await getServerUser();
-    if (user && user.id === booking.user_id) return true;
-  }
+  if (booking.user_id && userId && String(booking.user_id) === String(userId)) return true;
 
   // Freshly created bookings: the customer is still on the checkout page the
   // booking flow redirected to, before any link with a token exists.
   if (options.allowFresh === false) return false;
   return isFreshBooking(booking.created_at) || isLegacyBooking(booking.created_at);
+}
+
+async function requestUserId(request: NextRequest): Promise<string | null> {
+  const header = request.headers.get('authorization') || '';
+  if (header.toLowerCase().startsWith('bearer ')) {
+    const bearer = header.slice(7).trim();
+    if (bearer) {
+      const { data, error } = await supabase.auth.getUser(bearer);
+      if (!error && data?.user?.id) return data.user.id;
+    }
+  }
+  const cookieUser = await getServerUser();
+  return cookieUser?.id ?? null;
 }
 
 /** Shared gate for both handlers: same-site callers only, throttled per IP. */
@@ -108,7 +125,15 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Booking not found' }, { status: 404 });
     }
 
-    if (!(await canAccessBooking(booking, token))) {
+    if (booking.status === 'cancelled' || booking.status === 'completed') {
+      return NextResponse.json(
+        { error: 'This booking is closed and cannot take a payment.' },
+        { status: 400 }
+      );
+    }
+
+    const userId = await requestUserId(request);
+    if (!(await canAccessBooking(booking, token, {}, userId))) {
       return NextResponse.json(
         { error: 'This payment link is missing its access token.' },
         { status: 403 }
@@ -213,7 +238,8 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: 'Booking not found' }, { status: 404 });
     }
 
-    if (!(await canAccessBooking(booking, token, { allowFresh: false }))) {
+    const userId = await requestUserId(request);
+    if (!(await canAccessBooking(booking, token, { allowFresh: false }, userId))) {
       return NextResponse.json(
         { error: 'This payment link is missing its access token.' },
         { status: 403 }

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, mock, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
 
 let booking;
 let existingFee = null;
@@ -8,6 +8,7 @@ let captureCalls = 0;
 let createParams = [];
 let openHold = null;
 let activeJobs = [];
+let gatewayBlocked = null;
 
 const fakeStripe = {
   customers: {
@@ -101,7 +102,7 @@ mock.module("@/lib/stripe", () => ({
   stripe: fakeStripe,
   // Bun keeps a module mock for the rest of the run, so this mock must carry
   // the whole surface that other test files' route imports expect.
-  stripeGatewayBlocked: () => null,
+  stripeGatewayBlocked: () => gatewayBlocked,
   stripeMode: () => "test",
 }));
 mock.module("@/lib/supabase-admin", () => ({ supabaseAdmin: fakeSupabase }));
@@ -124,6 +125,10 @@ const {
   lateRescheduleMetadata,
   SETTLEMENT_WINDOW_MS,
 } = await import("../src/lib/card-on-file.ts");
+
+beforeEach(() => {
+  gatewayBlocked = null;
+});
 
 function localDateOffset(days) {
   const date = new Date(Date.now() + days * 24 * 60 * 60 * 1000);
@@ -426,6 +431,70 @@ describe("collectOwedLateChangeFees", () => {
     const result = await collectOwedLateChangeFees({ userId: "user_test" });
 
     expect(result.owed).toBe(0);
+    expect(createCalls).toBe(0);
+  });
+});
+
+describe("gateway block", () => {
+  beforeEach(() => {
+    gatewayBlocked = "Card payments are blocked while this deployment uses a test key.";
+    createCalls = 0;
+    captureCalls = 0;
+    createParams = [];
+    openHold = null;
+    activeJobs = [];
+    booking = {
+      id: "booking_test",
+      user_id: "user_test",
+      customer_email: "customer@example.com",
+      customer_legal_name: "Test Customer",
+      status: "cancelled",
+      scheduled_time: "10:00 AM - 11:00 AM",
+      metadata: { card_on_file_consent: true, stripe_customer_id: "cus_test" },
+    };
+  });
+
+  afterEach(() => {
+    gatewayBlocked = null;
+  });
+
+  test("chargeRestockingFee refuses before calling Stripe", async () => {
+    const result = await chargeRestockingFee({
+      bookingId: "booking_test",
+      confirmedWithin24Hours: true,
+    });
+
+    expect(result.ok).toBe(false);
+    expect(result.status).toBe(503);
+    expect(createCalls).toBe(0);
+    expect(captureCalls).toBe(0);
+  });
+
+  test("placeCardHold refuses before creating an authorization", async () => {
+    const result = await placeCardHold({
+      customerId: "cus_test",
+      paymentMethodId: "pm_new",
+      userId: "user_test",
+      bookingIds: ["booking_a"],
+    });
+
+    expect(result.ok).toBe(false);
+    expect(result.status).toBe(503);
+    expect(createCalls).toBe(0);
+  });
+
+  test("saveCardOnFileFromPaymentIntent places no holds", async () => {
+    activeJobs = [
+      { id: "booking_open", booking_date: localDateOffset(5), scheduled_time: "10:00 AM - 12:00 PM" },
+    ];
+
+    const result = await saveCardOnFileFromPaymentIntent({
+      customer: "cus_test",
+      payment_method: "pm_new",
+      metadata: { user_id: "user_test" },
+    });
+
+    expect(result).toEqual({ holds: 0, amount: 0 });
     expect(createCalls).toBe(0);
   });
 });

@@ -38,14 +38,16 @@ function LoginContent() {
    * rather than the auth metadata: staff get their role changed in the console
    * and their token can outlive that change.
    */
-  const roleFor = async (userId: string, metadataRole?: string) => {
+  const roleFor = async (userId: string) => {
     const { data: profile } = await supabase
       .from("profiles")
       .select("role")
       .eq("id", userId)
       .maybeSingle();
 
-    return (profile?.role ?? metadataRole ?? "customer") as string;
+    // The profiles table is the only source of role. Signup metadata can be
+    // chosen by the user and must not decide which dashboard opens.
+    return (profile?.role ?? "customer") as string;
   };
 
   const handleLogin = async (e: React.FormEvent) => {
@@ -77,7 +79,7 @@ function LoginContent() {
         }).catch(() => null);
       }
 
-      const role = await roleFor(data.user.id, data.user.user_metadata?.role);
+      const role = await roleFor(data.user.id);
 
       // The staff tab is staff-only. Signing a customer in here would silently
       // drop them on their dashboard with no hint that they used the wrong tab.
@@ -117,7 +119,7 @@ function LoginContent() {
         <div className="text-center mb-6">
           <Link href="/" className="relative mx-auto mb-4 flex h-16 w-52 items-center justify-center">
             <Image
-              src="https://slelguoygbfzlpylpxfs.supabase.co/storage/v1/render/image/public/project-uploads/b6d040d1-fad3-40b6-acb5-529a409fa8e6/PENUP_20260106_122704-resized-1767728177530.webp?width=400&height=200&resize=contain"
+              src="/logo.webp"
               alt="MAPmobile"
               fill
               priority

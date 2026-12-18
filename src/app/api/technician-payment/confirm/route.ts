@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { stripe } from '@/lib/stripe';
+import { stripe, stripeGatewayBlocked } from '@/lib/stripe';
 import { supabaseAdmin as supabase } from '@/lib/supabase-admin';
 import { requireStaff } from '@/lib/api-auth';
 
@@ -12,8 +12,16 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'Stripe is not configured.' }, { status: 503 });
   }
 
+  const gatewayBlocked = stripeGatewayBlocked();
+  if (gatewayBlocked) {
+    return NextResponse.json({ error: gatewayBlocked }, { status: 503 });
+  }
+
   try {
-    const { paymentIntentId, bookingId, notes, performedBy, performerMapId } = await request.json();
+    const { paymentIntentId, bookingId, notes, performerMapId } = await request.json();
+    // The signed-in staff member is the one who gets credited, not a name the
+    // browser sends in the request body.
+    const performedBy = auth.session.userId;
 
     if (!paymentIntentId || !bookingId) {
       return NextResponse.json({ error: 'Missing required fields' }, { status: 400 });
@@ -21,8 +29,22 @@ export async function POST(request: NextRequest) {
 
     const paymentIntent = await stripe.paymentIntents.retrieve(paymentIntentId);
 
-    if (paymentIntent.metadata.booking_id !== bookingId) {
-      return NextResponse.json({ error: 'Payment intent does not match booking' }, { status: 400 });
+    if (
+      paymentIntent.metadata.type !== 'technician_additional_charge' ||
+      paymentIntent.metadata.booking_id !== bookingId
+    ) {
+      return NextResponse.json(
+        { error: 'That payment is not an additional charge for this job' },
+        { status: 400 }
+      );
+    }
+
+    const stagedCents = Number(paymentIntent.metadata.amount_cents);
+    if (Number.isFinite(stagedCents) && stagedCents > 0 && Math.round(stagedCents) !== paymentIntent.amount) {
+      return NextResponse.json(
+        { error: 'Captured payment amount does not match the charge' },
+        { status: 400 }
+      );
     }
 
     if (paymentIntent.status !== 'succeeded') {

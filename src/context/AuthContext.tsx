@@ -46,14 +46,8 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
       return;
     }
 
-    // A role stored on the token needs no round trip at all.
-    const metadataRole = nextUser.user_metadata?.role;
-    if (metadataRole) {
-      setRole(metadataRole);
-      setLoading(false);
-      return;
-    }
-
+    // The profiles table is the only source of role. Signup metadata can be
+    // chosen by the user and must not decide which dashboard opens.
     const userId = nextUser.id;
     window.setTimeout(async () => {
       const { data: profile } = await supabase

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { stripe } from '@/lib/stripe';
+import { stripe, stripeGatewayBlocked, stripeMode } from '@/lib/stripe';
 import { createClient } from '@supabase/supabase-js';
 import Stripe from 'stripe';
 import { getCustomerNumber } from '@/lib/customer-number';
@@ -41,6 +41,19 @@ export async function POST(request: NextRequest) {
     const message = err instanceof Error ? err.message : 'Unknown error';
     console.error('Webhook signature verification failed:', message);
     return NextResponse.json({ error: `Webhook Error: ${message}` }, { status: 400 });
+  }
+
+  // A test-key server in production must not settle test events against real
+  // bookings, and a test event must never settle on a live server (or back).
+  const mode = stripeMode();
+  if (stripeGatewayBlocked() || mode === 'none' || (mode === 'live') !== event.livemode) {
+    console.warn('Webhook ignored: Stripe mode does not match this deployment', {
+      eventId: event.id,
+      eventType: event.type,
+      livemode: event.livemode,
+      mode,
+    });
+    return NextResponse.json({ received: true, ignored: true });
   }
 
   try {
@@ -95,7 +108,8 @@ async function processPayment(metadata: Stripe.Metadata, paymentId: string, amou
   if (
     metadata.type === 'card_hold' ||
     metadata.type === 'technician_additional_charge' ||
-    metadata.type === 'in_store_split_card'
+    metadata.type === 'in_store_split_card' ||
+    metadata.type === 'restocking_fee'
   )
     return;
 
@@ -194,6 +208,14 @@ async function handleCartPurchase(paymentId: string, cartItemsStr: string, amoun
 
   if (itemsError) {
     console.error('Failed to create booking items:', itemsError);
+  } else {
+    // One order lowers stock once, even if Stripe delivers this event again.
+    const { error: stockError } = await supabase.rpc('decrement_booking_stock', {
+      p_booking_id: booking.id,
+    });
+    if (stockError) {
+      console.error('Failed to decrement stock for cart purchase:', booking.id, stockError);
+    }
   }
 
   // Keep the payment ledger complete for product-only orders. ON CONFLICT
@@ -523,6 +545,18 @@ async function handleBookingPayment(paymentId: string, bookingId: string, amount
 
     if (updateError) {
       console.error('Failed to update booking:', updateError);
+    }
+
+    // A confirmed order lowers stock once. The SQL function locks the booking
+    // and marks its metadata, so webhook retries and racing events cannot
+    // subtract the same items twice.
+    if (!updateError && confirmsBooking) {
+      const { error: stockError } = await supabase.rpc('decrement_booking_stock', {
+        p_booking_id: bookingId,
+      });
+      if (stockError) {
+        console.error('Failed to decrement stock for booking:', bookingId, stockError);
+      }
     }
 
     await supabase.from('audits').insert({

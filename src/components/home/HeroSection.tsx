@@ -30,7 +30,7 @@ export default function HeroSection() {
           className="relative mx-auto mb-5 aspect-[2/1] w-full max-w-sm xs:max-w-md sm:max-w-xl md:mb-6 md:max-w-3xl 3xl:max-w-4xl"
         >
             <Image
-              src="https://slelguoygbfzlpylpxfs.supabase.co/storage/v1/render/image/public/project-uploads/b6d040d1-fad3-40b6-acb5-529a409fa8e6/PENUP_20260106_122704-resized-1767728177530.webp?width=1200&height=600&resize=contain"
+              src="/logo.webp"
               alt="MAPmobile Logo"
               fill
               className="object-contain"
@@ -64,10 +64,10 @@ export default function HeroSection() {
         >
           {[
             "Price Match Guarantee",
-            "Licensed & Insured",
+            "Mobile Service",
             "Denver Local Shop",
             "Family Owned",
-            "100+ 5-Star Reviews"
+            "Free Quotes"
           ].map((badge) => (
             <div key={badge} className="flex flex-col items-center gap-2">
               <CheckCircle2 className="h-4 w-4 md:h-5 md:w-5 text-primary" />

@@ -17,7 +17,6 @@ import { getAvailableSlots, Slot } from "@/lib/availability";
 import { useCart } from "@/context/CartContext";
 import { getStripe } from "@/lib/stripe-client";
 import { detectVehicleType } from "@/lib/vehicle-type-detector";
-import { logAudit } from "@/lib/audit-logger";
 import { fetchBookingWithRelations } from "@/lib/booking-relations";
 import { ARRIVAL_FEE, balanceAfterDeposit, depositFor } from "@/lib/payment-plans";
 import { Elements, PaymentElement, useStripe, useElements } from "@stripe/react-stripe-js";
@@ -401,14 +400,8 @@ function BookingContent() {
       total += calculateTimeFee();
     }
     
-    // Add reschedule fee if applicable
-    if (editId && installRequired && selectedTime !== originalScheduledTime) {
-      const originalTime = parseSlotStartTime(originalScheduledTime, originalBookingDate);
-      if (originalTime && (originalTime.getTime() - Date.now()) < 3600000) {
-        total += 5; // $5 Reschedule Fee
-      }
-    }
-    
+    // The late-change fee is captured on the server card-on-file hold, not
+    // added to the appointment total shown here.
     return total;
   };
 
@@ -715,6 +708,16 @@ function BookingContent() {
       return;
     }
 
+    // New orders always check out on the server-priced cart flow. The edit
+    // flow below is the only path that saves through this page.
+    if (!editId) {
+      const params = new URLSearchParams();
+      if (selectedService?.id) params.set("serviceId", selectedService.id);
+      else if (freeInstall) params.set("install", "free");
+      router.replace(params.toString() ? `/checkout/cart?${params.toString()}` : "/installations");
+      return;
+    }
+
     setSubmitting(true);
     try {
       if (!user && installRequired) {
@@ -813,9 +816,6 @@ function BookingContent() {
       }
 
       const totalAmount = calculateGrandTotal();
-      // Every plan collects something at booking (full amount, 30% deposit or the
-      // $10 arrival fee), so the slot is held until that payment clears.
-      const expirationDate = new Date(Date.now() + 30 * 60 * 1000).toISOString();
 
         let booking;
         const bookingData = {
@@ -861,6 +861,9 @@ function BookingContent() {
           delete editFields.metadata;
           delete editFields.customer_email;
           delete editFields.payment_method;
+          delete editFields.total_amount;
+          delete editFields.tax_amount;
+          delete editFields.fee_amount;
 
           const editRes = await fetch(`/api/bookings/${editId}/edit`, {
             method: "POST",
@@ -883,9 +886,7 @@ function BookingContent() {
             const paid = Number(editData.priceChange.paidTotal || 0);
             const difference = Number(editData.priceChange.difference || 0);
             toast.warning(
-              difference > 0
-                ? `This job was already paid $${paid.toFixed(2)}, and the new selection comes to $${requested.toFixed(2)}: $${difference.toFixed(2)} more is owed. Nothing was charged now — the difference is flagged on the job.`
-                : `This job was already paid $${paid.toFixed(2)}, and the new selection comes to $${requested.toFixed(2)}: $${Math.abs(difference).toFixed(2)} less. Nothing was refunded now — the difference is flagged on the job.`
+              `Your saved booking total stays at $${paid.toFixed(2)}. The form calculated $${requested.toFixed(2)} (${Math.abs(difference).toFixed(2)} ${difference > 0 ? "more" : "less"}). Nothing was charged or refunded now — the office will review any price change.`
             );
           }
 
@@ -900,57 +901,7 @@ function BookingContent() {
           }
 
           booking = editData.booking;
-        } else {
-          const { data: bData, error: bErr } = await supabase.from("bookings").insert({
-            ...bookingData,
-            user_id: user.id,
-            status: 'pending',
-            payment_status: 'unpaid',
-            expires_at: expirationDate
-          }).select().single();
-          if (bErr) throw bErr;
-          booking = bData;
-
-          await logAudit({
-            action: "CREATE",
-            entityType: "booking",
-            entityId: booking.id,
-            metadata: { service: selectedService?.name || 'Products Only', total: totalAmount }
-          });
         }
-
-      if (!editId) {
-        const bookingItems: Array<{
-          booking_id: string;
-          service_id?: string;
-          product_id?: string;
-          quantity: number;
-          price: number;
-        }> = [];
-
-        if (selectedService) {
-          bookingItems.push({
-            booking_id: booking.id,
-            service_id: selectedService.id,
-            quantity: 1,
-            price: selectedService.base_price
-          });
-        }
-
-        for (const item of cart) {
-          bookingItems.push({
-            booking_id: booking.id,
-            product_id: item.id,
-            quantity: item.quantity,
-            price: Number(item.price)
-          });
-        }
-
-        if (bookingItems.length > 0) {
-          const { error: itemsError } = await supabase.from("booking_items").insert(bookingItems);
-          if (itemsError) console.error("Failed to record booking items:", itemsError);
-        }
-      }
 
         if (paymentMethod === "deposit" || paymentMethod === "arrival") {
           // The 30% deposit or the separate $10 arrival fee is collected now;
@@ -1672,7 +1623,7 @@ function BookingContent() {
                           <div className="mt-4 p-4 rounded-xl bg-amber-500/10 border border-amber-500/20">
                             <p className="text-[9px] font-black uppercase tracking-widest text-amber-500 mb-1">Schedule Modification Policy</p>
                             <p className="text-[8px] font-bold text-amber-500/60 leading-relaxed uppercase">
-                              Changing your window within 1 hour of the original arrival time incurs a $5.00 reschedule fee.
+                              Changing your window inside 24 hours of the original arrival time incurs a $20.00 late-change fee on the card on file.
                             </p>
                           </div>
                         )}
@@ -1910,20 +1861,6 @@ function BookingContent() {
                               <span>DIY Waiver</span>
                               <span>-$50.00</span>
                             </div>
-                          )}
-                          {editId && installRequired && selectedTime !== originalScheduledTime && (
-                             (() => {
-                                const originalTime = parseSlotStartTime(originalScheduledTime, originalBookingDate);
-                                if (originalTime && (originalTime.getTime() - Date.now()) < 3600000) {
-                                  return (
-                                    <div className="flex justify-between text-[10px] text-amber-500 uppercase font-black tracking-widest">
-                                      <span>Reschedule Fee</span>
-                                      <span>$5.00</span>
-                                    </div>
-                                  );
-                                }
-                                return null;
-                             })()
                           )}
                           {paymentMethod === "deposit" && installRequired && (
                             <div className="flex justify-between text-[10px] text-primary uppercase font-black tracking-widest">

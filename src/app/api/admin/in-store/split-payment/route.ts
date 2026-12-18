@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { randomUUID } from "node:crypto";
 import { IN_STORE_OPERATOR_ROLES, requireOperator } from "@/lib/admin-auth";
-import { round2 } from "@/lib/payment-plans";
+import { billablePaidAmount, round2, type LedgerRow } from "@/lib/payment-plans";
 import { recomputeBookingBalance } from "@/lib/ledger";
 import { writeJobConsoleAudit, type OperatorActor } from "@/lib/job-audit";
 import { inStoreGateway } from "@/lib/in-store-gateway";
@@ -55,12 +55,13 @@ async function loadBooking(bookingId: string) {
 async function outstandingFor(bookingId: string, total: number) {
   const { data: rows } = await supabase
     .from("booking_payments")
-    .select("amount, status")
+    .select("amount, status, payment_type")
     .eq("booking_id", bookingId);
 
-  const collected = (rows || [])
-    .filter((row) => row.status === "succeeded")
-    .reduce((sum, row) => sum + Number(row.amount || 0), 0);
+  // Arrival and restocking fees are extra charges, not credit toward the job.
+  const collected = billablePaidAmount(
+    (rows || []).filter((row) => row.status === "succeeded") as LedgerRow[]
+  );
 
   return round2(Math.max(0, total - Math.max(0, collected)));
 }
@@ -116,6 +117,7 @@ export async function POST(request: NextRequest) {
       if (!stripe) {
         return NextResponse.json({ error: "Card payments are not configured." }, { status: 503 });
       }
+      if (gatewayBlocked) return NextResponse.json({ error: gatewayBlocked }, { status: 503 });
 
       const amount = round2(Number(body?.amount));
       if (!(amount >= MIN_CHARGE)) {
@@ -135,8 +137,6 @@ export async function POST(request: NextRequest) {
           { status: 400 }
         );
       }
-
-      if (gatewayBlocked) return NextResponse.json({ error: gatewayBlocked }, { status: 503 });
 
       const cents = Math.round(amount * 100);
 
@@ -177,6 +177,7 @@ export async function POST(request: NextRequest) {
       if (!stripe) {
         return NextResponse.json({ error: "Card payments are not configured." }, { status: 503 });
       }
+      if (gatewayBlocked) return NextResponse.json({ error: gatewayBlocked }, { status: 503 });
 
       const paymentIntentId = String(body?.paymentIntentId || "");
       if (!paymentIntentId.startsWith("pi_")) {
@@ -198,6 +199,33 @@ export async function POST(request: NextRequest) {
       }
 
       const amount = round2(intent.amount / 100);
+
+      // Check for a retried confirm before the balance check: the first confirm
+      // already reduced the balance, and a retry must still report success.
+      const { data: existingPayment } = await supabase
+        .from("booking_payments")
+        .select("id")
+        .eq("payment_intent_id", paymentIntentId)
+        .maybeSingle();
+      if (existingPayment) {
+        const balance = await recomputeBookingBalance(booking.id);
+        return NextResponse.json(
+          { ok: true, alreadyRecorded: true, amount, balance },
+          { headers: { "Cache-Control": "no-store" } }
+        );
+      }
+
+      const outstanding = await outstandingFor(booking.id, total);
+      if (!(outstanding > 0)) {
+        return NextResponse.json({ error: "This job is already paid in full." }, { status: 400 });
+      }
+      if (amount > outstanding + 0.001) {
+        return NextResponse.json(
+          { error: `The card part cannot be more than the $${outstanding.toFixed(2)} still owed.` },
+          { status: 400 }
+        );
+      }
+
       // The card form sends only the intent id, so the salesman and note come
       // from the intent that the same operator just opened.
       const intentSalesman = salesman || intent.metadata?.salesman || null;

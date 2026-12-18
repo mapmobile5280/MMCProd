@@ -39,7 +39,10 @@ const people: Record<string, { id: string; email: string; role: string }> = {
 
 const intents = new Map<string, Row>();
 const audits: Row[] = [];
+const refundListCalls: Row[] = [];
+const refundCreateCalls: Row[] = [];
 let searches = 0;
+let gatewayBlocked: string | null = null;
 
 const fakeStripe = {
   paymentIntents: {
@@ -66,6 +69,16 @@ const fakeStripe = {
       throw new Error("the split route must not search Stripe intents");
     },
   },
+  refunds: {
+    list: async (params: Row) => {
+      refundListCalls.push(params);
+      return { data: [] };
+    },
+    create: async (params: Row) => {
+      refundCreateCalls.push(params);
+      return { id: "re_test", status: "succeeded", amount: params.amount };
+    },
+  },
 };
 
 mock.module("@supabase/supabase-js", () => ({ createClient: () => db }));
@@ -78,11 +91,17 @@ mock.module("@/lib/job-audit", () => ({
   },
 }));
 mock.module("@/lib/in-store-gateway", () => ({
-  inStoreGateway: () => ({ stripe: fakeStripe, blocked: null }),
+  inStoreGateway: () => ({ stripe: fakeStripe, blocked: gatewayBlocked }),
+}));
+mock.module("@/lib/stripe", () => ({
+  stripe: fakeStripe,
+  stripeGatewayBlocked: () => gatewayBlocked,
+  stripeMode: () => "test",
 }));
 
 const { POST: splitPayment } = await import("../src/app/api/admin/in-store/split-payment/route");
 const { POST: jobConsole } = await import("../src/app/api/admin/job-console/route");
+const { recomputeBookingBalance } = await import("../src/lib/ledger");
 
 /* ------------------------------------------------------------------ helpers */
 
@@ -148,7 +167,10 @@ beforeEach(() => {
   db.reset();
   intents.clear();
   audits.length = 0;
+  refundListCalls.length = 0;
+  refundCreateCalls.length = 0;
   searches = 0;
+  gatewayBlocked = null;
 
   db.auth.getUser = async (token: string) => {
     const person = people[token];
@@ -288,6 +310,68 @@ describe("POST /api/admin/in-store/split-payment card confirm", () => {
     expect((await response.json()).error).toContain("$100.00 still owed");
     expect(intents.size).toBe(0);
   });
+
+  test("arrival and restocking fees do not reduce what the card part can collect", async () => {
+    const booking = seedBooking({ payment_status: "partial" });
+    seedLedger(booking.id, [
+      { amount: 30, payment_type: "deposit" },
+      { amount: 10, payment_type: "arrival_fee" },
+      { amount: 20, payment_type: "restocking_fee" },
+    ]);
+
+    const ok = await split("sales-token", { action: "card_intent", bookingId: booking.id, amount: 70 });
+    expect(ok.status).toBe(200);
+
+    const tooMuch = await split("sales-token", { action: "card_intent", bookingId: booking.id, amount: 71 });
+    expect(tooMuch.status).toBe(400);
+    expect((await tooMuch.json()).error).toContain("$70.00 still owed");
+  });
+
+  test("card confirm refuses a card part larger than the balance still owed", async () => {
+    const booking = seedBooking();
+    const paymentIntentId = "pi_overpaid_card";
+    intents.set(paymentIntentId, {
+      id: paymentIntentId,
+      amount: 12000,
+      status: "succeeded",
+      metadata: {
+        type: "in_store_split_card",
+        booking_id: booking.id,
+        salesman: "Sara Sales",
+      },
+    });
+
+    const response = await split("sales-token", {
+      action: "card_confirm",
+      bookingId: booking.id,
+      paymentIntentId,
+    });
+
+    expect(response.status).toBe(400);
+    expect((await response.json()).error).toContain("$100.00 still owed");
+    expect(ledgerRows(booking.id)).toHaveLength(0);
+  });
+
+  test("a blocked gateway refuses card intent and card confirm, but cash still works", async () => {
+    const booking = seedBooking();
+    const { paymentIntentId } = await takeCardPart(booking.id);
+    gatewayBlocked = "Card payments are blocked while this deployment uses a test key.";
+
+    const intent = await split("sales-token", { action: "card_intent", bookingId: booking.id, amount: 10 });
+    expect(intent.status).toBe(503);
+
+    const confirm = await split("sales-token", {
+      action: "card_confirm",
+      bookingId: booking.id,
+      paymentIntentId,
+    });
+    expect(confirm.status).toBe(503);
+
+    const cash = await split("sales-token", { action: "cash", bookingId: booking.id, amount: 10 });
+    expect(cash.status).toBe(200);
+    expect(ledgerRows(booking.id)).toHaveLength(1);
+    expect(ledgerRows(booking.id)[0].payment_type).toBe("split_cash");
+  });
 });
 
 /* ---------------------------------------------------------- cash refund cap */
@@ -333,5 +417,81 @@ describe("POST /api/admin/job-console cash refund", () => {
     expect(refunds).toHaveLength(1);
     expect(refunds[0]).toMatchObject({ amount: -10, payment_method: "cash", payment_type: "refund" });
     expect(db.row("bookings", booking.id)).toMatchObject({ paid_amount: 20, payment_status: "partial" });
+  });
+
+  test("a card refund is refused when the gateway is blocked, but cash still works", async () => {
+    const booking = seedBooking({ paid_amount: 30 });
+    seedLedger(booking.id, [
+      { amount: 30, payment_intent_id: "pi_job_card_1", payment_method: "card", payment_type: "deposit" },
+    ]);
+    gatewayBlocked = "Card payments are blocked while this deployment uses a test key.";
+
+    const card = await consolePost("manager-token", {
+      action: "refund",
+      bookingId: booking.id,
+      amount: 10,
+      tender: "card",
+      reason: "test",
+    });
+    expect(card.status).toBe(503);
+    expect(refundListCalls).toHaveLength(0);
+    expect(refundCreateCalls).toHaveLength(0);
+    expect(ledgerRows(booking.id).filter((row) => Number(row.amount) < 0)).toHaveLength(0);
+
+    seedLedger(booking.id, [
+      { amount: 20, payment_intent_id: `cash-${crypto.randomUUID()}`, payment_method: "cash", payment_type: "split_cash" },
+    ]);
+    const cash = await consolePost("manager-token", {
+      action: "refund",
+      bookingId: booking.id,
+      amount: 10,
+      tender: "cash",
+      reason: "test",
+    });
+    expect(cash.status).toBe(200);
+    expect(ledgerRows(booking.id).filter((row) => Number(row.amount) < 0)).toHaveLength(1);
+  });
+
+  test("an arrival-fee ledger suffix is never sent to Stripe as an intent id", async () => {
+    const booking = seedBooking({ paid_amount: 30 });
+    seedLedger(booking.id, [
+      { amount: 30, payment_intent_id: "pi_arrival_real", payment_method: "card", payment_type: "deposit" },
+      { amount: 10, payment_intent_id: "pi_arrival_real:arrival-fee", payment_method: "card", payment_type: "arrival_fee" },
+    ]);
+
+    const response = await consolePost("manager-token", {
+      action: "refund",
+      bookingId: booking.id,
+      amount: 10,
+      tender: "card",
+      reason: "test",
+    });
+
+    expect(response.status).toBe(200);
+    expect(refundListCalls).toEqual([{ payment_intent: "pi_arrival_real", limit: 100 }]);
+    expect(refundCreateCalls).toHaveLength(1);
+    expect(refundCreateCalls[0].payment_intent).toBe("pi_arrival_real");
+  });
+});
+
+/* --------------------------------------------------------------- ledger balance */
+
+describe("ledger recompute", () => {
+  test("arrival and restocking fees do not count toward the job total", async () => {
+    const booking = seedBooking({ total_amount: 100, paid_amount: 0, payment_status: "unpaid" });
+    seedLedger(booking.id, [
+      { amount: 30, payment_type: "deposit" },
+      { amount: 10, payment_type: "arrival_fee" },
+      { amount: 20, payment_type: "restocking_fee" },
+      { amount: 10, payment_type: "split_card" },
+    ]);
+
+    const balance = await recomputeBookingBalance(booking.id);
+
+    expect(balance).toEqual({ paid: 40, total: 100, paymentStatus: "partial" });
+    expect(db.row("bookings", booking.id)).toMatchObject({
+      paid_amount: 40,
+      payment_status: "partial",
+    });
   });
 });

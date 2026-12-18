@@ -59,7 +59,9 @@ DECLARE
     full_name text := COALESCE(NEW.raw_user_meta_data->>'full_name', NEW.raw_user_meta_data->>'name', '');
     first     text := split_part(COALESCE(NEW.raw_user_meta_data->>'full_name', NEW.raw_user_meta_data->>'name', ''), ' ', 1);
     last      text := NULLIF(substr(COALESCE(NEW.raw_user_meta_data->>'full_name', NEW.raw_user_meta_data->>'name', ''), strpos(COALESCE(NEW.raw_user_meta_data->>'full_name', NEW.raw_user_meta_data->>'name', '') || ' ', ' ') + 1), '');
-    role_val  text := COALESCE(NEW.raw_user_meta_data->>'role', 'customer');
+    -- Self-signup metadata is attacker-controlled. New auth users are always
+    -- customers; staff roles are set only by the server-side staff route.
+    role_val  text := 'customer';
     cust_no   text := 'C-' || to_char(now(), 'YYMMDD') || '-' || upper(substr(NEW.id::text, 1, 6));
 BEGIN
     -- Dynamic SQL so the id literal is coerced by the target column: profiles.id
@@ -151,13 +153,16 @@ ALTER TABLE public.vehicles  ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.addresses ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.cart_items ENABLE ROW LEVEL SECURITY;
 
+-- Drop a legacy broad read policy if an older project still has it.
+DROP POLICY IF EXISTS "Public Read Profiles" ON public.profiles;
 DROP POLICY IF EXISTS profiles_select ON public.profiles;
 CREATE POLICY profiles_select ON public.profiles
     FOR SELECT TO authenticated
     USING (id::text = auth.uid()::text OR public.is_staff());
 DROP POLICY IF EXISTS profiles_insert_self ON public.profiles;
 CREATE POLICY profiles_insert_self ON public.profiles
-    FOR INSERT TO authenticated WITH CHECK (id::text = auth.uid()::text);
+    FOR INSERT TO authenticated
+    WITH CHECK (id::text = auth.uid()::text AND role = 'customer');
 DROP POLICY IF EXISTS profiles_update_self ON public.profiles;
 CREATE POLICY profiles_update_self ON public.profiles
     FOR UPDATE TO authenticated
@@ -203,21 +208,12 @@ CREATE POLICY bookings_select ON public.bookings
     USING (user_id::text = auth.uid()::text
            OR assigned_tech_id::text = auth.uid()::text
            OR public.is_staff());
+-- Bookings are created and repriced only by the server (service role), which
+-- prices every line from the catalog. Customers may read their own bookings and
+-- edit details through the server edit route, but have no direct INSERT or
+-- UPDATE policy here: a browser could otherwise set an arbitrary total_amount.
 DROP POLICY IF EXISTS bookings_insert_self ON public.bookings;
-CREATE POLICY bookings_insert_self ON public.bookings
-    FOR INSERT TO authenticated
-    -- Customers open their own bookings, but cannot create one that is already
-    -- marked as paid or in a state only staff should set.
-    WITH CHECK (user_id::text = auth.uid()::text
-                AND status IN ('pending', 'confirmed')
-                AND payment_status IN ('unpaid', 'partial'));
 DROP POLICY IF EXISTS bookings_update_self ON public.bookings;
-CREATE POLICY bookings_update_self ON public.bookings
-    FOR UPDATE TO authenticated
-    USING (user_id::text = auth.uid()::text AND status IN ('pending', 'confirmed'))
-    WITH CHECK (user_id::text = auth.uid()::text
-                AND status IN ('pending', 'confirmed')
-                AND payment_status IN ('unpaid', 'partial'));
 DROP POLICY IF EXISTS bookings_update_staff ON public.bookings;
 CREATE POLICY bookings_update_staff ON public.bookings
     FOR UPDATE TO authenticated
@@ -227,15 +223,20 @@ DROP POLICY IF EXISTS bookings_delete_admin ON public.bookings;
 CREATE POLICY bookings_delete_admin ON public.bookings
     FOR DELETE TO authenticated USING (public.is_admin());
 
+-- Customers may read the items on their own booking, never write them.
+-- Item prices are written by the server when it prices the cart.
 DROP POLICY IF EXISTS booking_items_access ON public.booking_items;
-CREATE POLICY booking_items_access ON public.booking_items
-    FOR ALL TO authenticated
+DROP POLICY IF EXISTS booking_items_select ON public.booking_items;
+CREATE POLICY booking_items_select ON public.booking_items
+    FOR SELECT TO authenticated
     USING (public.is_staff() OR EXISTS (
         SELECT 1 FROM public.bookings b
-         WHERE b.id = booking_items.booking_id AND b.user_id::text = auth.uid()::text))
-    WITH CHECK (public.is_staff() OR EXISTS (
-        SELECT 1 FROM public.bookings b
          WHERE b.id = booking_items.booking_id AND b.user_id::text = auth.uid()::text));
+DROP POLICY IF EXISTS booking_items_staff_write ON public.booking_items;
+CREATE POLICY booking_items_staff_write ON public.booking_items
+    FOR ALL TO authenticated
+    USING (public.is_staff())
+    WITH CHECK (public.is_staff());
 
 DROP POLICY IF EXISTS booking_payments_access ON public.booking_payments;
 CREATE POLICY booking_payments_access ON public.booking_payments
@@ -307,6 +308,22 @@ ALTER TABLE public.sfd_denver_catalog_duplicates ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.sfd_denver_catalog, public.sfd_denver_catalog_ranked,
               public.sfd_denver_catalog_resolved, public.sfd_denver_catalog_duplicates
     FROM anon, authenticated;
+
+-- Legacy tables exposed through broad public read policies. The app does not
+-- query them; keep them closed to anon and authenticated clients.
+DO $$
+BEGIN
+    IF to_regclass('public.technicians') IS NOT NULL THEN
+        ALTER TABLE public.technicians ENABLE ROW LEVEL SECURITY;
+        DROP POLICY IF EXISTS "Public Read Technicians" ON public.technicians;
+        REVOKE ALL ON TABLE public.technicians FROM anon, authenticated;
+    END IF;
+    IF to_regclass('public.installations') IS NOT NULL THEN
+        ALTER TABLE public.installations ENABLE ROW LEVEL SECURITY;
+        DROP POLICY IF EXISTS "Public Read Installations" ON public.installations;
+        REVOKE ALL ON TABLE public.installations FROM anon, authenticated;
+    END IF;
+END $$;
 
 -- ---------------------------------------------------------------------------
 -- Report what the policies look like (read-only, shows up in the applier log)

@@ -52,10 +52,11 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "User creation failed" }, { status: 500 });
     }
 
-    // Create the profile in the profiles table
+    // The signup trigger now always creates a customer profile first, so this
+    // upsert promotes that row to the staff role instead of colliding with it.
     const { error: profileError } = await supabaseAdmin
       .from("profiles")
-      .insert({
+      .upsert({
         id: authUser.user.id,
         email,
         full_name,
@@ -64,7 +65,7 @@ export async function POST(req: Request) {
         access_code,
         created_at: new Date().toISOString(),
         updated_at: new Date().toISOString()
-      });
+      }, { onConflict: "id" });
 
     if (profileError) {
       // If profile creation fails, we should probably delete the auth user to maintain consistency

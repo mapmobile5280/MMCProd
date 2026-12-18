@@ -15,6 +15,12 @@ import Link from "next/link";
 
 const stripePromise = getStripe();
 
+/** The signed booking link token, when this page was opened from an email. */
+function bookingTokenFromUrl(): string | null {
+  if (typeof window === "undefined") return null;
+  return new URLSearchParams(window.location.search).get("token");
+}
+
 type BookingSummary = {
   totalAmount: number;
   paidAmount: number;
@@ -253,7 +259,17 @@ export default function CheckoutPage({ params }: { params: Promise<{ bookingId: 
   }, []);
 
   const loadSummary = useCallback(async () => {
-    const res = await fetch(`/api/split-payment?bookingId=${encodeURIComponent(bookingId)}`);
+    const { data: { session } } = await supabase.auth.getSession();
+    const authHeaders: Record<string, string> = session?.access_token
+      ? { Authorization: `Bearer ${session.access_token}` }
+      : {};
+    const token = bookingTokenFromUrl();
+    const summaryUrl = `/api/split-payment?bookingId=${encodeURIComponent(bookingId)}${
+      token ? `&token=${encodeURIComponent(token)}` : ""
+    }`;
+    const res = await fetch(summaryUrl, {
+      headers: authHeaders,
+    });
     const data = await res.json().catch(() => ({}));
 
     if (!res.ok) {
@@ -295,15 +311,25 @@ export default function CheckoutPage({ params }: { params: Promise<{ bookingId: 
     if (legIndex !== undefined) setSplitResumeIndex(null);
 
     try {
+      const { data: { session } } = await supabase.auth.getSession();
+      const authHeaders: Record<string, string> = session?.access_token
+        ? { Authorization: `Bearer ${session.access_token}` }
+        : {};
+      const token = bookingTokenFromUrl();
       const res = await fetch(
         useFullBalanceCheckout ? "/api/create-payment-intent" : "/api/split-payment",
         {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: { "Content-Type": "application/json", ...authHeaders },
           body: JSON.stringify(
             useFullBalanceCheckout
-              ? { bookingId }
-              : { bookingId, amount: amountCents / 100 }
+              ? { bookingId, ...(token ? { token } : {}) }
+              : {
+                  bookingId,
+                  amount: amountCents / 100,
+                  paymentNumber: legIndex !== undefined ? legIndex + 1 : 1,
+                  ...(token ? { token } : {}),
+                }
           ),
         }
       );

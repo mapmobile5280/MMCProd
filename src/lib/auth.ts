@@ -152,6 +152,33 @@ const AUTH_PG_SCHEMA_STATEMENTS = AUTH_PG_SCHEMA_SQL.split(";")
 
 const resend = process.env.RESEND_API_KEY ? new Resend(process.env.RESEND_API_KEY) : null;
 
+// Customer mail must come from a verified domain. Never fall back to Resend's
+// test sender, which only delivers to the account owner.
+const EMAIL_FROM = process.env.RESEND_FROM_EMAIL?.trim() || "";
+
+function authTrustedOrigins(): string[] {
+  const candidates = [
+    process.env.NEXT_PUBLIC_SITE_URL,
+    process.env.BETTER_AUTH_URL,
+    process.env.VERCEL_PROJECT_PRODUCTION_URL,
+    process.env.VERCEL_URL,
+    "https://mapmobileco.vercel.app",
+    "http://localhost:3000",
+    "http://localhost:3001",
+  ];
+  const origins = new Set<string>();
+  for (const value of candidates) {
+    const raw = value?.trim();
+    if (!raw) continue;
+    try {
+      origins.add(new URL(/^https?:\/\//i.test(raw) ? raw : `https://${raw}`).origin);
+    } catch {
+      // Ignore malformed env values rather than trusting every origin.
+    }
+  }
+  return [...origins];
+}
+
 /**
  * Google sign-in through better-auth.
  *
@@ -228,12 +255,12 @@ function createAuth(database: AuthAdapter) {
     socialProviders: googleProvider,
     emailVerification: {
         async sendVerificationEmail({ user, url }: { user: { email: string; name?: string }; url: string }) {
-            if (!resend) {
-                console.error("Resend API key missing. Cannot send verification email.");
+            if (!resend || !EMAIL_FROM) {
+                console.error("Email is not configured (RESEND_API_KEY and RESEND_FROM_EMAIL are required). Cannot send verification email.");
                 return;
             }
             await resend.emails.send({
-                from: "MAPmobile Co <onboarding@resend.dev>",
+                from: EMAIL_FROM,
                 to: user.email,
                 subject: "Verify your email - MAPmobile Co",
                 html: `
@@ -280,12 +307,12 @@ function createAuth(database: AuthAdapter) {
             });
         },
         async sendResetPassword({ user, url }: { user: { email: string; name?: string }; url: string }) {
-            if (!resend) {
-                console.error("Resend API key missing. Cannot send reset password email.");
+            if (!resend || !EMAIL_FROM) {
+                console.error("Email is not configured (RESEND_API_KEY and RESEND_FROM_EMAIL are required). Cannot send reset password email.");
                 return;
             }
             await resend.emails.send({
-                from: "MAPmobile Co <onboarding@resend.dev>",
+                from: EMAIL_FROM,
                 to: user.email,
                 subject: "Reset your password - MAPmobile Co",
                 html: `
@@ -332,7 +359,7 @@ function createAuth(database: AuthAdapter) {
             });
         },
     },
-    trustedOrigins: ["*"],
+    trustedOrigins: authTrustedOrigins(),
   });
 }
 

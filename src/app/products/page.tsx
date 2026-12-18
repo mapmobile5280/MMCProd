@@ -45,6 +45,10 @@ export default function ProductsPage() {
       router.push(`/checkout/digital/${product.id}`);
       return;
     }
+    if (Number(product.stock_quantity ?? 0) <= 0) {
+      toast.error(`${product.name} is out of stock`);
+      return;
+    }
     addToCart(product);
     toast.success(`Added ${product.name} to cart`);
     if (closeDialog) setSelectedProduct(null);
@@ -134,6 +138,7 @@ export default function ProductsPage() {
       const { data, error } = await supabase
         .from("products")
         .select("*")
+        .eq("active", true)
         .order("name", { ascending: true })
         .range(from, from + pageSize - 1);
 
@@ -160,6 +165,9 @@ export default function ProductsPage() {
                           (p.brand || '').toLowerCase().includes(searchQuery.toLowerCase());
     return matchesVehicle && matchesSubCategory && matchesBrand && matchesSearch;
   });
+
+  const isOutOfStock = (product: Product) =>
+    !product.is_digital && Number(product.stock_quantity ?? 0) <= 0;
 
   const vehicleTypes = [
     { name: "All", icon: <Grid className="h-4 w-4" /> },
@@ -405,10 +413,15 @@ export default function ProductsPage() {
                           className="object-contain p-3 sm:p-4 transition-transform duration-500 group-hover:scale-[1.03]"
                         />
                         {viewMode === "grid" && (
-                          <div className="absolute top-4 left-4 flex gap-2">
+                          <div className="absolute top-4 left-4 flex flex-wrap gap-2">
                             <span className="px-3 py-1 rounded-full bg-black/60 backdrop-blur-xl text-[9px] font-black uppercase tracking-widest border border-white/10 text-white">
                               {product.category}
                             </span>
+                            {isOutOfStock(product) && (
+                              <span className="px-3 py-1 rounded-full bg-red-500/90 text-[9px] font-black uppercase tracking-widest text-white">
+                                Out of Stock
+                              </span>
+                            )}
                           </div>
                         )}
                         <div className="absolute bottom-4 right-4 translate-y-4 opacity-0 group-hover:translate-y-0 group-hover:opacity-100 transition-all duration-300">
@@ -474,9 +487,10 @@ export default function ProductsPage() {
                             <Button 
                               data-sound="cartAdd"
                               onClick={() => buyOrAdd(product)}
+                              disabled={isOutOfStock(product)}
                               className="blue-gradient text-white font-bold h-10 px-5 sm:px-6 rounded-xl shadow-lg shadow-primary/20 shrink-0"
                             >
-                              {product.is_digital ? "Buy" : "Add"}
+                              {isOutOfStock(product) ? "Out of Stock" : product.is_digital ? "Buy" : "Add"}
                             </Button>
                           </div>
                         </div>
@@ -542,9 +556,14 @@ export default function ProductsPage() {
                     <Button
                       data-sound="cartAdd"
                       onClick={() => buyOrAdd(selectedProduct, true)}
+                      disabled={isOutOfStock(selectedProduct)}
                       className="blue-gradient text-white font-black h-11 px-6 rounded-xl text-sm shadow-lg shadow-primary/20"
                     >
-                      {selectedProduct.is_digital ? "Buy Digital" : "Add to Cart"}
+                      {isOutOfStock(selectedProduct)
+                        ? "Out of Stock"
+                        : selectedProduct.is_digital
+                          ? "Buy Digital"
+                          : "Add to Cart"}
                     </Button>
                   </div>
                   
@@ -556,9 +575,18 @@ export default function ProductsPage() {
                     <div className="grid grid-cols-2 gap-6 py-6 border-y border-foreground/10">
                       <div>
                         <h4 className="text-[10px] font-black uppercase tracking-widest text-primary mb-2">Availability</h4>
-                        <div className="flex items-center gap-2 text-sm font-bold text-green-500">
-                          <Check className="h-4 w-4" /> {selectedProduct.is_digital ? "Instant digital delivery — no shipping" : "In Stock & Ready to Install"}
-                        </div>
+                        {isOutOfStock(selectedProduct) ? (
+                          <div className="flex items-center gap-2 text-sm font-bold text-red-500">
+                            <X className="h-4 w-4" /> Out of stock — contact us
+                          </div>
+                        ) : (
+                          <div className="flex items-center gap-2 text-sm font-bold text-green-500">
+                            <Check className="h-4 w-4" />{" "}
+                            {selectedProduct.is_digital
+                              ? "Instant digital delivery — no shipping"
+                              : `In stock — ${Number(selectedProduct.stock_quantity ?? 0)} available`}
+                          </div>
+                        )}
                       </div>
                       <div>
                         <h4 className="text-[10px] font-black uppercase tracking-widest text-primary mb-2">Category</h4>
@@ -578,10 +606,15 @@ export default function ProductsPage() {
                   <Button 
                     data-sound="cartAdd"
                     onClick={() => buyOrAdd(selectedProduct, true)}
+                    disabled={isOutOfStock(selectedProduct)}
                     size="lg"
                     className="w-full sm:w-auto blue-gradient text-white font-black h-14 px-10 rounded-2xl text-lg shadow-xl shadow-primary/30"
                   >
-                    {selectedProduct.is_digital ? "Buy Digital" : "Add to Cart"}
+                    {isOutOfStock(selectedProduct)
+                      ? "Out of Stock"
+                      : selectedProduct.is_digital
+                        ? "Buy Digital"
+                        : "Add to Cart"}
                   </Button>
                 </div>
               </div>

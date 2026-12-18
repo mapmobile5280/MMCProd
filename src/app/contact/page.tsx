@@ -11,10 +11,44 @@ import { BUSINESS_ADDRESS_LINE, BUSINESS_PHONE_DISPLAY, BUSINESS_PHONE_TEL } fro
 
 export default function ContactPage() {
   const [openFaq, setOpenFaq] = useState<number | null>(null);
+  const [form, setForm] = useState({
+    name: "",
+    email: "",
+    vehicle: "",
+    message: "",
+    website: "",
+  });
+  const [sending, setSending] = useState(false);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const updateField = (field: keyof typeof form) => (
+    e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>
+  ) => setForm((current) => ({ ...current, [field]: e.target.value }));
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    toast.success("Message sent successfully! Our technicians will get back to you soon.");
+    if (sending) return;
+    setSending(true);
+
+    try {
+      const response = await fetch("/api/contact", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(form),
+      });
+      const data = await response.json().catch(() => ({}));
+
+      if (!response.ok) {
+        toast.error(data.error || "We could not send your message. Call or text us instead.");
+        return;
+      }
+
+      toast.success("Message received. We will get back to you soon.");
+      setForm({ name: "", email: "", vehicle: "", message: "", website: "" });
+    } catch {
+      toast.error("We could not send your message. Call or text us instead.");
+    } finally {
+      setSending(false);
+    }
   };
 
     const faqs = [
@@ -32,7 +66,7 @@ export default function ContactPage() {
       },
       {
         q: "Are you licensed and insured?",
-        a: "Yes! We're fully licensed, insured, and bonded to operate throughout the Denver Metro. Your vehicle and property are protected."
+        a: "We are a local Denver Metro business. Ask us for our current license and insurance details before you book, and we will send them to you."
       },
       {
         q: "Can you install on boats at local marinas?",
@@ -57,27 +91,77 @@ export default function ContactPage() {
           className="glass-card p-6 sm:p-10 rounded-3xl border border-foreground/10"
         >
           <form onSubmit={handleSubmit} className="space-y-6">
+            <input
+              type="text"
+              name="website"
+              value={form.website}
+              onChange={updateField("website")}
+              tabIndex={-1}
+              autoComplete="off"
+              aria-hidden="true"
+              className="hidden"
+            />
             <div className="grid grid-cols-1 gap-6 sm:grid-cols-2">
               <div className="space-y-2">
-                <label className="text-sm font-black uppercase tracking-widest text-primary/70">Full Name</label>
-                <Input placeholder="John Doe" className="bg-white/5 border-white/10 h-12" required />
+                <label htmlFor="contact-name" className="text-sm font-black uppercase tracking-widest text-primary/70">Full Name</label>
+                <Input
+                  id="contact-name"
+                  name="name"
+                  value={form.name}
+                  onChange={updateField("name")}
+                  placeholder="John Doe"
+                  maxLength={120}
+                  className="bg-white/5 border-white/10 h-12"
+                  required
+                />
               </div>
               <div className="space-y-2">
-                <label className="text-sm font-black uppercase tracking-widest text-primary/70">Email Address</label>
-                <Input type="email" placeholder="john@example.com" className="bg-white/5 border-white/10 h-12" required />
+                <label htmlFor="contact-email" className="text-sm font-black uppercase tracking-widest text-primary/70">Email Address</label>
+                <Input
+                  id="contact-email"
+                  name="email"
+                  type="email"
+                  value={form.email}
+                  onChange={updateField("email")}
+                  placeholder="john@example.com"
+                  maxLength={254}
+                  className="bg-white/5 border-white/10 h-12"
+                  required
+                />
               </div>
             </div>
             <div className="space-y-2">
-              <label className="text-sm font-black uppercase tracking-widest text-primary/70">Vehicle / Boat Info</label>
-              <Input placeholder="2022 Ford F-150 / Grady-White 25" className="bg-white/5 border-white/10 h-12" required />
+              <label htmlFor="contact-vehicle" className="text-sm font-black uppercase tracking-widest text-primary/70">Vehicle / Boat Info</label>
+              <Input
+                id="contact-vehicle"
+                name="vehicle"
+                value={form.vehicle}
+                onChange={updateField("vehicle")}
+                placeholder="2022 Ford F-150 / Grady-White 25"
+                maxLength={200}
+                className="bg-white/5 border-white/10 h-12"
+              />
             </div>
             <div className="space-y-2">
-              <label className="text-sm font-black uppercase tracking-widest text-primary/70">Message / Service Needs</label>
-              <Textarea placeholder="Tell us about the audio, security, or marine upgrade you're looking for..." className="bg-white/5 border-white/10 min-h-[150px]" required />
+              <label htmlFor="contact-message" className="text-sm font-black uppercase tracking-widest text-primary/70">Message / Service Needs</label>
+              <Textarea
+                id="contact-message"
+                name="message"
+                value={form.message}
+                onChange={updateField("message")}
+                placeholder="Tell us about the audio, security, or marine upgrade you're looking for..."
+                maxLength={5000}
+                className="bg-white/5 border-white/10 min-h-[150px]"
+                required
+              />
             </div>
-            <Button type="submit" className="w-full blue-gradient text-white border-none h-14 text-lg font-black uppercase tracking-widest gap-2 shadow-xl shadow-primary/20">
+            <Button
+              type="submit"
+              disabled={sending}
+              className="w-full blue-gradient text-white border-none h-14 text-lg font-black uppercase tracking-widest gap-2 shadow-xl shadow-primary/20"
+            >
               <Send className="h-5 w-5" />
-              Request Quote
+              {sending ? "Sending..." : "Request Quote"}
             </Button>
           </form>
         </motion.div>

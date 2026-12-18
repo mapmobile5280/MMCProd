@@ -3,7 +3,9 @@ import type Stripe from 'stripe';
 import { stripe, stripeGatewayBlocked } from '@/lib/stripe';
 import { createClient } from '@supabase/supabase-js';
 import { fetchBookingWithRelations } from '@/lib/booking-relations';
-import { ARRIVAL_FEE, depositDue, round2, type PaymentPlan } from '@/lib/payment-plans';
+import { ARRIVAL_FEE, billablePaidAmount, depositDue, round2, type LedgerRow, type PaymentPlan } from '@/lib/payment-plans';
+import { canAccessBookingPayment } from '@/lib/booking-access';
+import { getServerUser } from '@/lib/supabase-server';
 import { findOrCreateStripeCustomer } from '@/lib/stripe-customer';
 import { calculateOrderTax } from '@/lib/stripe-tax';
 import { CARD_ON_FILE_POLICY_VERSION } from '@/lib/restocking-policy';
@@ -19,6 +21,19 @@ const supabase = createClient(
 
 const MIN_CHARGE_CENTS = 50;
 const CHECKOUT_TTL_MS = 30 * 60 * 1000;
+
+/** Card-on-file consent saved on the booking when it was created. */
+function bookingCardConsent(metadata: unknown): boolean {
+  const saved = (metadata || {}) as Record<string, unknown>;
+  return saved.card_on_file_consent === true || saved.card_on_file_consent === 'true';
+}
+
+function bookingCardPolicyVersion(metadata: unknown): string | undefined {
+  const saved = (metadata || {}) as Record<string, unknown>;
+  return typeof saved.card_on_file_policy_version === 'string' && saved.card_on_file_policy_version
+    ? saved.card_on_file_policy_version
+    : undefined;
+}
 
 /**
  * Stripe metadata values stop at 500 characters. A long cart is dropped rather
@@ -151,13 +166,28 @@ async function priceCart(cartItems: CartLineInput[]) {
 
   const [productsRes, servicesRes] = await Promise.all([
     productIds.length
-      ? supabase.from('products').select('id, name, price, weight_lbs').in('id', productIds)
+      ? supabase
+          .from('products')
+          .select('id, name, price, weight_lbs, stock_quantity, is_digital')
+          .in('id', productIds)
+          .eq('active', true)
       : Promise.resolve({
-          data: [] as { id: string; name: string; price: number; weight_lbs: number | null }[],
+          data: [] as {
+            id: string;
+            name: string;
+            price: number;
+            weight_lbs: number | null;
+            stock_quantity: number | null;
+            is_digital: boolean | null;
+          }[],
           error: null,
         }),
     serviceIds.length
-      ? supabase.from('services').select('id, name, base_price').in('id', serviceIds)
+      ? supabase
+          .from('services')
+          .select('id, name, base_price')
+          .in('id', serviceIds)
+          .eq('active', true)
       : Promise.resolve({ data: [] as { id: string; name: string; base_price: number }[], error: null }),
   ]);
 
@@ -192,6 +222,18 @@ async function priceCart(cartItems: CartLineInput[]) {
       if (!product) {
         return { error: 'One of the products in your cart is no longer available' as const };
       }
+      if (product.is_digital) {
+        return { error: 'Digital products must be bought through the digital checkout' as const };
+      }
+      const stock = Number(product.stock_quantity ?? 0);
+      if (stock < quantity) {
+        return {
+          error:
+            stock <= 0
+              ? `${product.name} is out of stock`
+              : `Only ${stock} of ${product.name} left in stock`,
+        } as const;
+      }
       const price = Number(product.price || 0);
       subtotal += price * quantity;
       productSubtotal += price * quantity;
@@ -212,6 +254,23 @@ async function priceCart(cartItems: CartLineInput[]) {
     summary,
     shippingWeightLbs: round2(shippingWeightLbs),
   };
+}
+
+/**
+ * What the payment ledger says was paid toward this booking. The ledger is the
+ * source of truth; paid_amount on the booking can be stale during a race.
+ */
+async function ledgerPaidAmount(bookingId: string): Promise<number | null> {
+  const { data, error } = await supabase
+    .from('booking_payments')
+    .select('amount, payment_type')
+    .eq('booking_id', bookingId)
+    .eq('status', 'succeeded');
+  if (error) {
+    console.error('Failed to read the payment ledger:', error);
+    return null;
+  }
+  return round2(Math.max(0, billablePaidAmount((data || []) as LedgerRow[])));
 }
 
 async function failAndCleanup(bookingId: string, message: string, status = 500) {
@@ -325,6 +384,7 @@ export async function POST(request: NextRequest) {
       shippingService,
       partialAmount,
       promoCode,
+      token,
     } = body as {
       bookingId?: string;
       arrivalFeeOnly?: boolean;
@@ -339,6 +399,8 @@ export async function POST(request: NextRequest) {
       partialAmount?: number;
       /** Promo code typed in the cart; the discount is recalculated here. */
       promoCode?: string;
+      /** Signed booking link token, when the caller is not the signed-in owner. */
+      token?: string;
     };
 
     // `payOnArrival` used to mean "$10 now"; it now selects the 30% deposit.
@@ -349,7 +411,10 @@ export async function POST(request: NextRequest) {
           ? 'deposit'
           : 'full';
 
-    const user = await getRequestUser(request);
+    const bearerUser = await getRequestUser(request);
+    const user = bearerUser ?? (await getServerUser());
+    const bookingToken =
+      (typeof token === 'string' && token) || request.headers.get('x-booking-token');
 
     // An account still missing its name, phone or birthday cannot spend yet.
     if (user) {
@@ -377,7 +442,32 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ error: 'Booking not found' }, { status: 404 });
       }
 
-      if (booking.payment_status === 'paid') {
+      if (['cancelled', 'completed'].includes(String(booking.status))) {
+        return NextResponse.json({ error: 'This booking is closed and cannot take a payment.' }, { status: 400 });
+      }
+
+      if (
+        !(await canAccessBookingPayment({
+          booking,
+          userId: user?.id,
+          token: bookingToken,
+        }))
+      ) {
+        return NextResponse.json(
+          { error: 'This payment link is missing its access token.' },
+          { status: 403 }
+        );
+      }
+
+      const arrivalLedgerPaid = await ledgerPaidAmount(booking.id);
+      if (arrivalLedgerPaid === null) {
+        return NextResponse.json({ error: 'Could not read the payment ledger' }, { status: 503 });
+      }
+
+      if (
+        booking.payment_status === 'paid' ||
+        arrivalLedgerPaid + 0.001 >= Number(booking.total_amount || 0)
+      ) {
         return NextResponse.json({ error: 'Booking already paid' }, { status: 400 });
       }
 
@@ -411,11 +501,14 @@ export async function POST(request: NextRequest) {
           bookingId,
           customerId: stripeCustomer?.id,
           totalAmount: Number(booking.total_amount || 0),
-          paidAmount: Number(booking.paid_amount || 0),
+          paidAmount: arrivalLedgerPaid,
           receiptEmail:
             booking.customer_email || (booking.metadata as Record<string, string>)?.guest_email,
           serviceName,
           vehicleInfo,
+          userId: booking.user_id,
+          cardOnFileConsent: bookingCardConsent(booking.metadata),
+          cardOnFilePolicyVersion: bookingCardPolicyVersion(booking.metadata),
         });
 
       return NextResponse.json({
@@ -441,14 +534,36 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ error: 'Booking not found' }, { status: 404 });
       }
 
+      if (['cancelled', 'completed'].includes(String(booking.status))) {
+        return NextResponse.json({ error: 'This booking is closed and cannot take a payment.' }, { status: 400 });
+      }
+
+      if (
+        !(await canAccessBookingPayment({
+          booking,
+          userId: user?.id,
+          token: bookingToken,
+        }))
+      ) {
+        return NextResponse.json(
+          { error: 'This payment link is missing its access token.' },
+          { status: 403 }
+        );
+      }
+
       if (booking.payment_status === 'paid') {
         return NextResponse.json({ error: 'Booking already paid' }, { status: 400 });
       }
 
       // Charge only what is still owed (split payments, arrival deposits and
-      // earlier partial payments all count towards total_amount).
+      // earlier partial payments all count towards total_amount). The ledger,
+      // not the booking's cached paid_amount, is the source of truth.
       const totalCents = Math.round(Number(booking.total_amount || 0) * 100);
-      const paidCents = Math.round(Number(booking.paid_amount || 0) * 100);
+      const ledgerPaid = await ledgerPaidAmount(booking.id);
+      if (ledgerPaid === null) {
+        return NextResponse.json({ error: 'Could not read the payment ledger' }, { status: 503 });
+      }
+      const paidCents = Math.round(Math.min(totalCents / 100, ledgerPaid) * 100);
       let bookingAmountCents = Math.max(0, totalCents - paidCents);
 
       // 30% down payment: charge only the down payment when it is still due.
@@ -528,6 +643,8 @@ export async function POST(request: NextRequest) {
             guestEmail: email,
             guestName: booking.customer_legal_name,
             userId: booking.user_id,
+            cardOnFileConsent: bookingCardConsent(booking.metadata),
+            cardOnFilePolicyVersion: bookingCardPolicyVersion(booking.metadata),
           });
 
         return NextResponse.json({
@@ -572,6 +689,9 @@ export async function POST(request: NextRequest) {
           guest_email: booking.customer_email || '',
           guest_name: booking.customer_legal_name || '',
           user_id: booking.user_id || '',
+          card_on_file_consent: String(bookingCardConsent(booking.metadata)),
+          card_on_file_policy_version:
+            bookingCardPolicyVersion(booking.metadata) || CARD_ON_FILE_POLICY_VERSION,
         },
       });
 
@@ -888,6 +1008,7 @@ export async function POST(request: NextRequest) {
             guest_name: details.guestName || '',
             guest_checkout: String(!user),
             user_id: user?.id || '',
+            payment_number: '1',
           },
         });
 
@@ -967,6 +1088,7 @@ export async function POST(request: NextRequest) {
               payment_plan: 'deposit',
               booking_id: booking.id,
               vehicle: 'Vehicle TBD',
+              booking_amount: String(depositAmount),
               remaining_balance: String(remainingBalance),
               total_booking_amount: String(total),
               card_on_file_consent: String(Boolean(details.cardOnFileConsent)),

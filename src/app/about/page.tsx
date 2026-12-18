@@ -34,8 +34,8 @@ export default function AboutPage() {
             <div className="flex items-start gap-3">
               <Shield className="h-6 w-6 text-primary shrink-0" />
               <div>
-                <h4 className="font-bold uppercase text-xs tracking-widest">Lifetime Warranty</h4>
-                <p className="text-sm text-foreground/60">Labor is guaranteed for life.</p>
+                <h4 className="font-bold uppercase text-xs tracking-widest">12-Month Labor Warranty</h4>
+                <p className="text-sm text-foreground/60">Installation labor is guaranteed for 12 months.</p>
               </div>
             </div>
             <div className="flex items-start gap-3">

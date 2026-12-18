@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
-import { stripe } from "@/lib/stripe";
+import { stripe, stripeGatewayBlocked } from "@/lib/stripe";
 import { findOrCreateStripeCustomer } from "@/lib/stripe-customer";
 import { getActiveJobs, placeCardHold, releaseSettledCardHolds } from "@/lib/card-on-file";
 import { RESTOCKING_FEE } from "@/lib/restocking-policy";
@@ -39,6 +39,8 @@ async function readActiveJobs(userId: string) {
 export async function GET(request: NextRequest) {
   try {
     if (!stripe) return NextResponse.json({ error: "Payments are not configured" }, { status: 503 });
+    const gatewayBlocked = stripeGatewayBlocked();
+    if (gatewayBlocked) return NextResponse.json({ error: gatewayBlocked }, { status: 503 });
     const user = await getUser(request);
     if (!user) return NextResponse.json({ error: "Sign in required" }, { status: 401 });
 
@@ -110,6 +112,8 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   try {
     if (!stripe) return NextResponse.json({ error: "Payments are not configured" }, { status: 503 });
+    const gatewayBlocked = stripeGatewayBlocked();
+    if (gatewayBlocked) return NextResponse.json({ error: gatewayBlocked }, { status: 503 });
     const user = await getUser(request);
     if (!user) return NextResponse.json({ error: "Sign in required" }, { status: 401 });
 
@@ -147,6 +151,8 @@ export async function POST(request: NextRequest) {
 export async function PATCH(request: NextRequest) {
   try {
     if (!stripe) return NextResponse.json({ error: "Payments are not configured" }, { status: 503 });
+    const gatewayBlocked = stripeGatewayBlocked();
+    if (gatewayBlocked) return NextResponse.json({ error: gatewayBlocked }, { status: 503 });
     const user = await getUser(request);
     if (!user) return NextResponse.json({ error: "Sign in required" }, { status: 401 });
 
@@ -233,6 +239,8 @@ export async function PATCH(request: NextRequest) {
 export async function DELETE(request: NextRequest) {
   try {
     if (!stripe) return NextResponse.json({ error: "Payments are not configured" }, { status: 503 });
+    const gatewayBlocked = stripeGatewayBlocked();
+    if (gatewayBlocked) return NextResponse.json({ error: gatewayBlocked }, { status: 503 });
     const user = await getUser(request);
     if (!user) return NextResponse.json({ error: "Sign in required" }, { status: 401 });
 

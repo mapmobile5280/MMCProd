@@ -353,8 +353,15 @@ export async function POST(request: NextRequest) {
 
       // Card money can only go back through the intent that captured it, and
       // only up to what Stripe still has refundable there.
+      // Arrival fees share the deposit's PaymentIntent id with a `:arrival-fee`
+      // suffix, which is not a valid Stripe intent id. Refund only real card
+      // rows so Stripe is never asked to refund a fake reference.
       const cardPayments = (ledger || []).filter(
-        (row) => Number(row.amount) > 0 && String(row.payment_intent_id || "").startsWith("pi_")
+        (row) =>
+          Number(row.amount) > 0 &&
+          String(row.payment_intent_id || "").startsWith("pi_") &&
+          !String(row.payment_intent_id || "").includes(":") &&
+          row.payment_type !== "arrival_fee"
       );
 
       // A split sale holds two kinds of money, so the refund has to say which
@@ -417,6 +424,11 @@ export async function POST(request: NextRequest) {
       }
 
       if (stripe && tender !== "cash") {
+        // Only a card refund needs the live gateway. Stop before any Stripe
+        // read when the deployment is on a test key in production.
+        const gatewayBlocked = stripeGatewayBlocked();
+        if (gatewayBlocked) return NextResponse.json({ error: gatewayBlocked }, { status: 503 });
+
         const seen = new Set<string>();
         for (const row of cardPayments) {
           const intent = String(row.payment_intent_id);
@@ -464,11 +476,6 @@ export async function POST(request: NextRequest) {
       let stripeRefundId: string | null = null;
       let refundStatus: string | null = null;
       if (paymentIntentId && stripe) {
-        // Only a card refund needs the live gateway. A cash refund must still
-        // work on a server that holds no live key.
-        const gatewayBlocked = stripeGatewayBlocked();
-        if (gatewayBlocked) return NextResponse.json({ error: gatewayBlocked }, { status: 503 });
-
         const refund = await stripe.refunds.create(
           {
             payment_intent: paymentIntentId,

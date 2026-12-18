@@ -7,10 +7,8 @@ import { ThemeProvider } from "@/context/ThemeContext";
 import { AuthProvider } from "@/context/AuthContext";
 import { ProfileGate } from "@/components/auth/ProfileGate";
 import { SoundProvider } from "@/lib/sound/SoundProvider";
-import VisualEditsMessenger from "@/visual-edits/VisualEditsMessenger";
 import ErrorReporter from "@/components/ErrorReporter";
 import ErrorLogger from "@/components/ErrorLogger";
-import Script from "next/script";
 
 export const metadata: Metadata = {
   title: "MAPmobile | Mobile Automotive Pro - Denver Metro",
@@ -57,16 +55,6 @@ export default function RootLayout({
       <body className="antialiased overflow-x-hidden max-w-[100vw]" suppressHydrationWarning>
         <ErrorReporter />
         <ErrorLogger />
-          <Script
-            src="https://slelguoygbfzlpylpxfs.supabase.co/storage/v1/object/public/scripts/route-messenger.js"
-            strategy="afterInteractive"
-          data-target-origin="*"
-          data-message-type="ROUTE_CHANGE"
-          data-include-search-params="true"
-          data-only-in-iframe="true"
-          data-debug="true"
-          data-custom-data='{"appName": "YourApp", "version": "1.0.0", "greeting": "hi"}'
-        />
         <AuthProvider>
           <CartProvider>
             <ThemeProvider>
@@ -79,14 +67,6 @@ export default function RootLayout({
             </ThemeProvider>
           </CartProvider>
         </AuthProvider>
-        
-        <Script
-          id="orchids-browser-logs"
-          src="https://slelguoygbfzlpylpxfs.supabase.co/storage/v1/object/public/scripts/orchids-browser-logs.js"
-          strategy="afterInteractive"
-          data-orchids-project-id="0f08fcff-aa8a-4276-bf1e-97b54865f92e"
-        />
-        <VisualEditsMessenger />
       </body>
     </html>
   );

@@ -164,8 +164,11 @@ export async function calculateOrderTax(input: {
       });
     }
 
+    // Colorado's retail delivery fee applies to tangible goods, not to
+    // installation labor. Service lines carry a `service-` reference.
+    const hasRetailGoods = lines.some((line) => !String(line.reference || "").startsWith("service-"));
     const retailDeliveryFee =
-      address.state === "CO" && lines.length > 0 ? CO_RETAIL_DELIVERY_FEE : 0;
+      address.state === "CO" && hasRetailGoods ? CO_RETAIL_DELIVERY_FEE : 0;
     const taxAmount = round2(salesTax + retailDeliveryFee);
 
     return {

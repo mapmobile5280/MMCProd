@@ -299,11 +299,11 @@ export default function InstallationsPage() {
         <h3 className="text-3xl md:text-4xl font-black text-center mb-10 md:mb-14 italic tracking-tighter">THE <span className="text-primary">MAPmobile</span> ADVANTAGE</h3>
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-12 relative z-10">
           {[
-            { title: "Lifetime Warranty", desc: "Our craftsmanship is guaranteed for as long as you own your vehicle.", icon: Shield },
-            { title: "Certified Expertise", desc: "MECP certified technicians with years of complex integration experience.", icon: CheckCircle2 },
+            { title: "12-Month Labor Warranty", desc: "Our installation workmanship is guaranteed for 12 months.", icon: Shield },
+            { title: "Experienced Installers", desc: "Years of experience with complex vehicle and marine integration.", icon: CheckCircle2 },
             { title: "Mobile Deployment", desc: "Zero downtime for you. We deploy to your home, office, or job site.", icon: Zap },
             { title: "Precision Tools", desc: "We utilize oscilloscope-tuned audio and factory-grade diagnostic tools.", icon: Wrench },
-            { title: "Full Liability Shield", desc: "Comprehensive insurance coverage for total peace of mind during service.", icon: Shield },
+            { title: "Careful, Protected Work", desc: "We protect your vehicle and test every system before we leave.", icon: Shield },
             { title: "Expert Engineering", desc: "Customized solutions designed specifically for your vehicle's architecture.", icon: Zap }
           ].map((feature) => (
             <div key={feature.title} className="flex flex-col gap-4">

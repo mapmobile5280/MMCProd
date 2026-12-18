@@ -2,6 +2,27 @@ import { stripe, stripeGatewayBlocked } from '@/lib/stripe';
 import { supabaseAdmin as supabase } from '@/lib/supabase-admin';
 import { billablePaidAmount, round2, type LedgerRow } from '@/lib/payment-plans';
 
+/**
+ * Stripe intent types that settle the job balance through the normal checkout
+ * ledger. Holds, restocking fees, technician add-on charges and in-store card
+ * parts have their own handlers and must never be passed to these routes, or
+ * the same charge would be recorded twice (or the wrong way).
+ */
+export const SETTLEABLE_INTENT_TYPES = new Set([
+  'cart_purchase',
+  'cart_with_install',
+  'booking',
+  'deposit',
+  'arrival_fee',
+  'split_payment',
+]);
+
+/** True when an intent type is safe to settle on the job ledger. Legacy intents without a type still pass. */
+export function isSettleableIntentType(type: unknown): boolean {
+  if (type === undefined || type === null || type === '') return true;
+  return typeof type === 'string' && SETTLEABLE_INTENT_TYPES.has(type);
+}
+
 export type BookingPaymentType = 'full' | 'deposit' | 'split' | 'arrival_fee';
 
 export type RecordBookingPaymentInput = {

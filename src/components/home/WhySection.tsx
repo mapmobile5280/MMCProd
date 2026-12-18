@@ -41,8 +41,8 @@ const features = [
     },
     {
       icon: <ShieldCheck className="w-6 h-6 text-primary" />,
-      title: "Certified Expertise",
-      description: "As Mobile Auto Pros, we are fully licensed and insured, providing shop-quality precision with mobile flexibility.",
+      title: "Experienced Installers",
+      description: "Experienced mobile installers bring shop-quality precision to your driveway, office or dock.",
     },
     {
       icon: <Anchor className="w-6 h-6 text-primary" />,

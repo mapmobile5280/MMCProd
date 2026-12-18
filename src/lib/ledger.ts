@@ -1,5 +1,5 @@
 import { createClient } from "@supabase/supabase-js";
-import { round2 } from "@/lib/payment-plans";
+import { billablePaidAmount, round2, type LedgerRow } from "@/lib/payment-plans";
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -23,13 +23,15 @@ export async function recomputeBookingBalance(bookingId: string) {
 
   const { data: rows } = await supabase
     .from("booking_payments")
-    .select("amount, status")
+    .select("amount, status, payment_type")
     .eq("booking_id", bookingId);
 
+  // Arrival fees and restocking fees are separate charges, never credit
+  // toward the job total. The same rule as checkout, so every screen agrees.
   const collected = round2(
-    (rows || [])
-      .filter((row) => row.status === "succeeded")
-      .reduce((sum, row) => sum + Number(row.amount || 0), 0)
+    billablePaidAmount(
+      (rows || []).filter((row) => row.status === "succeeded") as LedgerRow[]
+    )
   );
   // Refunds can never push the balance below zero, whatever the ledger says.
   const paid = Math.max(0, collected);

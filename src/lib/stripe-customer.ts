@@ -1,4 +1,4 @@
-import { stripe } from "@/lib/stripe";
+import { stripe, stripeGatewayBlocked } from "@/lib/stripe";
 
 /**
  * Every customer account gets one Stripe customer, keyed by the Supabase user
@@ -14,7 +14,7 @@ export async function findOrCreateStripeCustomer({
   email?: string | null;
   name?: string | null;
 }) {
-  if (!stripe || !userId) return null;
+  if (!stripe || !userId || stripeGatewayBlocked()) return null;
   const normalizedEmail = email?.trim().toLowerCase() || null;
 
   try {

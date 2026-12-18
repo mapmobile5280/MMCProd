@@ -108,7 +108,7 @@ export function Navbar() {
         <div className="flex h-16 items-center justify-between xs:h-[4.5rem] lg:h-20 xl:h-[6.5rem]">
               <Link href="/" className="relative flex shrink-0 items-center gap-2 h-10 w-28 xs:h-12 xs:w-32 md:h-14 md:w-36 lg:h-16 lg:w-44 xl:h-24 xl:w-48">
                 <Image 
-                  src="https://slelguoygbfzlpylpxfs.supabase.co/storage/v1/render/image/public/project-uploads/b6d040d1-fad3-40b6-acb5-529a409fa8e6/PENUP_20260106_122704-resized-1767728177530.webp?width=400&height=200&resize=contain" 
+                  src="/logo.webp"
                   alt="MAPmobile"
                   fill
                   className="object-contain"

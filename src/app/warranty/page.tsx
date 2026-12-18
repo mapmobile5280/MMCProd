@@ -45,8 +45,8 @@ export default function WarrantyPolicy() {
             <div className="text-foreground/70 leading-relaxed font-medium space-y-4">
               <p>
                 Our own work is covered separately from the equipment. If an installation we performed fails because of
-                how it was installed, we repair it at no charge. The workmanship period that applies to your job is
-                stated on your invoice, and it starts on the installation date.
+                how it was installed, we repair it at no charge. Installation labor is covered for 12 months from the
+                installation date.
               </p>
               <p>Workmanship coverage follows the vehicle, not the customer, if the vehicle is sold during the coverage period.</p>
             </div>

@@ -43,10 +43,10 @@ export async function POST(request: NextRequest) {
 
     const [productsRes, servicesRes] = await Promise.all([
       productIds.length
-        ? supabase.from("products").select("id, price").in("id", productIds)
+        ? supabase.from("products").select("id, price").in("id", productIds).eq("active", true)
         : Promise.resolve({ data: [] as { id: string; price: number }[], error: null }),
       serviceIds.length
-        ? supabase.from("services").select("id, base_price").in("id", serviceIds)
+        ? supabase.from("services").select("id, base_price").in("id", serviceIds).eq("active", true)
         : Promise.resolve({ data: [] as { id: string; base_price: number }[], error: null }),
     ]);
 

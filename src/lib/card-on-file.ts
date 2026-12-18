@@ -1,5 +1,5 @@
 import type Stripe from "stripe";
-import { stripe } from "@/lib/stripe";
+import { stripe, stripeGatewayBlocked } from "@/lib/stripe";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { findOrCreateStripeCustomer } from "@/lib/stripe-customer";
 import {
@@ -198,7 +198,7 @@ async function cancelOpenCardHolds(
   reason: string,
   bookingIds?: string[]
 ) {
-  if (!stripe) return 0;
+  if (!stripe || stripeGatewayBlocked()) return 0;
 
   const wanted = bookingIds ? new Set(bookingIds) : null;
 
@@ -233,7 +233,7 @@ export async function releaseCardHoldsForBooking(
   reason: string,
   options: { keepWhileSettling?: boolean } = {}
 ): Promise<{ released: number; kept: boolean }> {
-  if (!stripe) return { released: 0, kept: false };
+  if (!stripe || stripeGatewayBlocked()) return { released: 0, kept: false };
 
   try {
     const { data: booking } = await supabaseAdmin
@@ -285,7 +285,7 @@ export async function releaseSettledCardHolds({
   email?: string | null;
   name?: string | null;
 }): Promise<{ released: number }> {
-  if (!stripe || !userId) return { released: 0 };
+  if (!stripe || !userId || stripeGatewayBlocked()) return { released: 0 };
 
   try {
     const active = await getActiveJobs(userId);
@@ -331,7 +331,7 @@ export async function findOpenCardHold(
   customerId: string,
   options: { methodId?: string | null; bookingId?: string | null } = {}
 ): Promise<Stripe.PaymentIntent | null> {
-  if (!stripe) return null;
+  if (!stripe || stripeGatewayBlocked()) return null;
 
   try {
     const intents = await stripe.paymentIntents.list({ customer: customerId, limit: 100 });
@@ -363,7 +363,7 @@ async function releaseOtherCardHolds(
   keepMethodId: string,
   bookingIds: string[]
 ) {
-  if (!stripe || bookingIds.length === 0) return;
+  if (!stripe || bookingIds.length === 0 || stripeGatewayBlocked()) return;
 
   const wanted = new Set(bookingIds);
 
@@ -413,6 +413,8 @@ export async function placeCardHold({
   | { ok: false; error: string; status?: number; requiresAction?: boolean; clientSecret?: string }
 > {
   if (!stripe) return { ok: false, error: "Stripe is not configured.", status: 503 };
+  const gatewayBlocked = stripeGatewayBlocked();
+  if (gatewayBlocked) return { ok: false, error: gatewayBlocked, status: 503 };
 
   const bookingIds = Array.from(new Set((requestedBookingIds || []).filter(Boolean)));
   if (bookingIds.length === 0) return { ok: true, holds: [], amount: 0 };
@@ -540,6 +542,7 @@ export async function placeCardHold({
  */
 export async function saveCardOnFileFromPaymentIntent(paymentIntent: Stripe.PaymentIntent) {
   if (!stripe) return { holds: 0, amount: 0 };
+  if (stripeGatewayBlocked()) return { holds: 0, amount: 0 };
   const customerId =
     typeof paymentIntent.customer === "string"
       ? paymentIntent.customer
@@ -671,6 +674,8 @@ export async function chargeRestockingFee({
   | { ok: false; error: string; status?: number; requiresAction?: boolean }
 > {
   if (!stripe) return { ok: false, error: "Stripe is not configured.", status: 503 };
+  const gatewayBlocked = stripeGatewayBlocked();
+  if (gatewayBlocked) return { ok: false, error: gatewayBlocked, status: 503 };
   if (!confirmedWithin24Hours) {
     return {
       ok: false,

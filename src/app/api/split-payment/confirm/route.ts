@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { stripe } from '@/lib/stripe';
+import { stripe, stripeGatewayBlocked } from '@/lib/stripe';
 import { createClient } from '@supabase/supabase-js';
-import { depositFor, round2 } from '@/lib/payment-plans';
-import { recordBookingPayment } from '@/lib/payment-settlement';
+import { ARRIVAL_FEE, depositFor, round2 } from '@/lib/payment-plans';
+import { isSettleableIntentType, recordBookingPayment } from '@/lib/payment-settlement';
 import { guardPaymentRequest } from '@/lib/payment-guard';
 
 const supabase = createClient(
@@ -25,9 +25,22 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Stripe is not configured.' }, { status: 503 });
     }
 
-    const paymentIntent = await stripe.paymentIntents.retrieve(paymentIntentId);
+    const gatewayBlocked = stripeGatewayBlocked();
+    if (gatewayBlocked) {
+      return NextResponse.json({ error: gatewayBlocked }, { status: 503 });
+    }
 
-    if (paymentIntent.metadata.booking_id !== bookingId) {
+    const paymentIntent = await stripe.paymentIntents.retrieve(paymentIntentId);
+    const metadata = paymentIntent.metadata || {};
+
+    if (!isSettleableIntentType(metadata.type)) {
+      return NextResponse.json(
+        { error: 'This payment cannot be recorded here. Please contact us.' },
+        { status: 400 }
+      );
+    }
+
+    if (metadata.booking_id !== bookingId) {
       return NextResponse.json({ error: 'Payment intent does not match booking' }, { status: 400 });
     }
 
@@ -41,9 +54,27 @@ export async function POST(request: NextRequest) {
 
     // Verify the amount Stripe actually captured is the amount this checkout
     // asked for, instead of trusting the intent id alone.
-    const stagedAmount = Number(paymentIntent.metadata.booking_amount);
+    const stagedAmount = Number(metadata.booking_amount);
     if (Number.isFinite(stagedAmount) && stagedAmount > 0) {
       if (Math.round(stagedAmount * 100) !== paymentIntent.amount) {
+        return NextResponse.json(
+          { error: 'Captured payment amount does not match the checkout amount' },
+          { status: 400 }
+        );
+      }
+    }
+
+    const isArrivalFee = metadata.type === 'arrival_fee';
+    if (isArrivalFee) {
+      const depositCents = Number(metadata.deposit_cents);
+      const feeCents = Number(metadata.arrival_fee_cents);
+      if (
+        Number.isFinite(depositCents) &&
+        depositCents >= 0 &&
+        Number.isFinite(feeCents) &&
+        feeCents > 0 &&
+        Math.round(depositCents + feeCents) !== paymentIntent.amount
+      ) {
         return NextResponse.json(
           { error: 'Captured payment amount does not match the checkout amount' },
           { status: 400 }
@@ -61,16 +92,23 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Booking not found' }, { status: 404 });
     }
 
+    const paymentAmount = paymentIntent.amount / 100;
+    const metadataFee = Number(metadata.arrival_fee_cents) / 100;
+    const arrivalFeeAmount = isArrivalFee
+      ? Math.min(paymentAmount, Number.isFinite(metadataFee) && metadataFee > 0 ? metadataFee : ARRIVAL_FEE)
+      : 0;
+
     const settlement = await recordBookingPayment({
       bookingId,
       paymentIntentId,
-      amount: paymentIntent.amount / 100,
+      amount: paymentAmount,
       paymentType:
-        paymentIntent.metadata.type === 'arrival_fee'
-          ? 'arrival_fee'
-          : paymentIntent.metadata.type === 'deposit'
-            ? 'deposit'
-            : 'split',
+        isArrivalFee || metadata.type === 'deposit'
+          ? 'deposit'
+          : metadata.type === 'split_payment'
+            ? 'split'
+            : 'full',
+      arrivalFeeAmount,
       paymentMethod: paymentIntent.payment_method_types?.[0] || 'card',
       performedBy: performedBy || null,
       performerMapId: performerMapId || null,
@@ -96,12 +134,13 @@ export async function POST(request: NextRequest) {
       paid_amount: paidAmount,
       payment_status: isFullyPaid ? 'paid' : 'partial',
       payment_method:
-        downPaymentMet && booking.payment_method !== 'arrival'
-          ? 'deposit'
-          : booking.payment_method === 'arrival'
-            ? 'arrival'
+        isArrivalFee || booking.payment_method === 'arrival'
+          ? 'arrival'
+          : downPaymentMet || metadata.type === 'deposit'
+            ? 'deposit'
             : 'card',
     };
+    if (isArrivalFee) updateData.arrival_fee_paid = true;
 
     if (isFullyPaid || downPaymentMet) {
       updateData.status = 'confirmed';

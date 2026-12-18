@@ -74,9 +74,10 @@ export class ScratchSupabase {
 
 class ScratchQuery {
   private filters: ((row: Row) => boolean)[] = [];
-  private mode: "select" | "update" | "insert" | "delete" = "select";
+  private mode: "select" | "update" | "insert" | "upsert" | "delete" = "select";
   private patch: Row | null = null;
   private inserted: Row[] | null = null;
+  private conflictColumns: string[] = [];
   private sort: { column: string; ascending: boolean } | null = null;
 
   constructor(private readonly db: ScratchSupabase, private readonly table: string) {}
@@ -94,6 +95,17 @@ class ScratchQuery {
   insert(values: Row | Row[]) {
     this.mode = "insert";
     this.inserted = Array.isArray(values) ? values : [values];
+    return this;
+  }
+
+  /** PostgREST upsert on one or more conflict columns (defaults to id). */
+  upsert(values: Row | Row[], options: { onConflict?: string } = {}) {
+    this.mode = "upsert";
+    this.inserted = Array.isArray(values) ? values : [values];
+    this.conflictColumns = String(options.onConflict || "id")
+      .split(",")
+      .map((column) => column.trim())
+      .filter(Boolean);
     return this;
   }
 
@@ -159,6 +171,24 @@ class ScratchQuery {
         const row = { id: crypto.randomUUID(), ...values };
         rows.push(row);
         written.push(row);
+      }
+      return this.result(written, cardinality);
+    }
+
+    if (this.mode === "upsert") {
+      const written: Row[] = [];
+      for (const values of this.inserted ?? []) {
+        const existing = rows.find((row) =>
+          this.conflictColumns.every((column) => row[column] === values[column])
+        );
+        if (existing) {
+          Object.assign(existing, values);
+          written.push(existing);
+        } else {
+          const row = { id: crypto.randomUUID(), ...values };
+          rows.push(row);
+          written.push(row);
+        }
       }
       return this.result(written, cardinality);
     }

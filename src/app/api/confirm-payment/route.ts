@@ -1,11 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import type Stripe from 'stripe';
-import { stripe } from '@/lib/stripe';
+import { stripe, stripeGatewayBlocked } from '@/lib/stripe';
 import { supabaseAdmin as supabase } from '@/lib/supabase-admin';
 import { getCustomerNumber } from '@/lib/customer-number';
 import { sendAppointmentConfirmation } from '@/lib/appointment-notifications';
 import { ARRIVAL_FEE, depositFor } from '@/lib/payment-plans';
-import { recordBookingPayment } from '@/lib/payment-settlement';
+import { isSettleableIntentType, recordBookingPayment } from '@/lib/payment-settlement';
 import { redeemBookingPromo } from '@/lib/promo';
 import { saveCardOnFileFromPaymentIntent } from '@/lib/card-on-file';
 import { guardPaymentRequest } from '@/lib/payment-guard';
@@ -38,6 +38,11 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'Stripe is not configured.' }, { status: 503 });
   }
 
+  const gatewayBlocked = stripeGatewayBlocked();
+  if (gatewayBlocked) {
+    return NextResponse.json({ error: gatewayBlocked }, { status: 503 });
+  }
+
   try {
     const { paymentIntentId, bookingId: providedBookingId } = await request.json();
 
@@ -47,6 +52,17 @@ export async function POST(request: NextRequest) {
 
     const paymentIntent = await stripe.paymentIntents.retrieve(paymentIntentId);
     const { metadata } = paymentIntent;
+
+    // Holds, restocking fees, technician add-on charges and in-store card
+    // parts each have their own handler. Crediting them here would record the
+    // same money twice or settle the wrong kind of charge.
+    if (!isSettleableIntentType(metadata.type)) {
+      return NextResponse.json(
+        { error: 'This payment cannot be recorded here. Please contact us.' },
+        { status: 400 }
+      );
+    }
+
     const metadataBookingId = metadata.booking_id;
 
     // The payer comes from Stripe's own metadata, not from the request body, so
@@ -56,18 +72,6 @@ export async function POST(request: NextRequest) {
     if (metadata.user_id) {
       const profileBlocked = await incompleteProfileResponse(metadata.user_id);
       if (profileBlocked) return profileBlocked;
-    }
-
-    // The card used for this installation payment is the card authorized for
-    // the late-cancellation restocking fee. Make it the customer's default so
-    // an admin charge has one unambiguous payment method to use.
-    if (paymentIntent.status === 'succeeded' && metadata.card_on_file_consent === 'true') {
-      try {
-        await saveCardOnFileFromPaymentIntent(paymentIntent);
-      } catch (cardError) {
-        // A saved-card failure must not undo a captured payment.
-        console.error('Failed to set the card on file as default:', cardError);
-      }
     }
 
     // Never credit a payment to a booking it was not created for.
@@ -97,6 +101,19 @@ export async function POST(request: NextRequest) {
         { error: 'Captured payment amount does not match the checkout amount' },
         { status: 400 }
       );
+    }
+
+    // The card used for this installation payment is the card authorized for
+    // the late-cancellation restocking fee. Make it the customer's default so
+    // an admin charge has one unambiguous payment method to use. Only a valid,
+    // matched payment reaches this point.
+    if (paymentIntent.status === 'succeeded' && metadata.card_on_file_consent === 'true') {
+      try {
+        await saveCardOnFileFromPaymentIntent(paymentIntent);
+      } catch (cardError) {
+        // A saved-card failure must not undo a captured payment.
+        console.error('Failed to set the card on file as default:', cardError);
+      }
     }
 
     // The profiles protocol owns customer numbers; guests have none to read.

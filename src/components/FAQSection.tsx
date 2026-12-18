@@ -28,7 +28,7 @@ const faqs: FAQItem[] = [
   },
   {
     q: "Are you licensed and insured in Colorado?",
-    a: "Yes! We're fully licensed, insured, and bonded to operate throughout the Denver Metro. Your vehicle and property are protected."
+    a: "We are a local Denver Metro business. Ask us for our current license and insurance details before you book, and we will send them to you."
   },
   {
     q: "Can you install on boats at Cherry Creek or Chatfield?",

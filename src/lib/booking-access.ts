@@ -73,6 +73,36 @@ export async function verifyBookingToken(
 }
 
 /**
+ * May this caller pay or change the payment for this booking?
+ *
+ * Allowed: the owner's session, a signed booking link, a booking created in
+ * the last 30 minutes (the customer was just redirected to checkout), or a
+ * legacy booking whose links predate tokens. This keeps a bare booking id
+ * from minting PaymentIntents or leaking the address on the job.
+ */
+export async function canAccessBookingPayment({
+  booking,
+  userId,
+  token,
+}: {
+  booking:
+    | ({
+        id?: string | null;
+        user_id?: string | null;
+        created_at?: string | null;
+        [key: string]: any;
+      })
+    | null;
+  userId?: string | null;
+  token?: string | null;
+}): Promise<boolean> {
+  if (!booking?.id) return false;
+  if (await verifyBookingToken(String(booking.id), token)) return true;
+  if (booking.user_id && userId && String(booking.user_id) === String(userId)) return true;
+  return isFreshBooking(booking.created_at) || isLegacyBooking(booking.created_at);
+}
+
+/**
  * A booking created moments ago: the customer is on the checkout page the
  * booking flow just redirected them to, so no token has been issued yet.
  */

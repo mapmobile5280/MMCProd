@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { Instagram, Facebook, Twitter, Mail, Phone, MapPin } from "lucide-react";
+import { Mail, Phone, MapPin } from "lucide-react";
 import Image from "next/image";
 import {
   BUSINESS_ADDRESS,
@@ -34,26 +34,15 @@ export function Footer() {
           <div className="col-span-1 md:col-span-2">
               <Link href="/" className="flex items-center gap-2 h-16 w-40 relative">
                 <Image 
-                  src="https://slelguoygbfzlpylpxfs.supabase.co/storage/v1/render/image/public/project-uploads/b6d040d1-fad3-40b6-acb5-529a409fa8e6/PENUP_20260106_122704-resized-1767728177530.webp?width=400&height=200&resize=contain" 
+                  src="/logo.webp"
                   alt="MAPmobile"
                   fill
                   className="object-contain"
                 />
               </Link>
             <p className="mt-4 max-w-xs text-foreground/60 leading-relaxed">
-              Mobile Audio Professionals. We bring premium car audio, security, and electronics installations directly to your doorstep. MECP Certified.
+              Mobile Audio Professionals. We bring premium car audio, security, and electronics installations directly to your doorstep.
             </p>
-              <div className="mt-6 flex gap-4">
-                <Link href="https://instagram.com" target="_blank" className="flex h-10 w-10 items-center justify-center rounded-full bg-foreground/5 text-foreground/60 hover:bg-primary hover:text-white transition-all">
-                  <Instagram className="h-5 w-5" />
-                </Link>
-                <Link href="https://facebook.com" target="_blank" className="flex h-10 w-10 items-center justify-center rounded-full bg-foreground/5 text-foreground/60 hover:bg-primary hover:text-white transition-all">
-                  <Facebook className="h-5 w-5" />
-                </Link>
-                <Link href="https://twitter.com" target="_blank" className="flex h-10 w-10 items-center justify-center rounded-full bg-foreground/5 text-foreground/60 hover:bg-primary hover:text-white transition-all">
-                  <Twitter className="h-5 w-5" />
-                </Link>
-              </div>
           </div>
 
           <div>

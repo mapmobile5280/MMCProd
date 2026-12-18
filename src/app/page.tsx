@@ -8,7 +8,6 @@ import PriceMatchSection from "@/components/home/PriceMatchSection";
 import AreasSection from "@/components/home/AreasSection";
 import MapSection from "@/components/home/MapSection";
 import NewsletterSection from "@/components/NewsletterSection";
-import TestimonialsSection from "@/components/home/TestimonialsSection";
 import FAQSection from "@/components/FAQSection";
 import FinalCTA from "@/components/home/FinalCTA";
 
@@ -25,7 +24,6 @@ export default function Home() {
         <AreasSection />
         <MapSection />
         <NewsletterSection />
-        <TestimonialsSection />
         <FAQSection />
         <FinalCTA />
       </div>

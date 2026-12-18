@@ -1566,9 +1566,13 @@ function CartCheckoutContent() {
     setSplitPreparing(true);
     setClientSecret(null);
     try {
+      const { data: { session } } = await supabase.auth.getSession();
       const res = await fetch("/api/split-payment", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          ...(session?.access_token ? { Authorization: `Bearer ${session.access_token}` } : {}),
+        },
         body: JSON.stringify({ bookingId: forBookingId, amount: cents / 100, paymentNumber: index + 1 }),
       });
       const data = await res.json().catch(() => ({}));
