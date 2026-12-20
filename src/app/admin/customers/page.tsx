@@ -26,12 +26,6 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
-import {
   Sheet,
   SheetContent,
   SheetDescription,
@@ -426,9 +420,6 @@ export default function CustomersPage() {
                       >
                         <History className="h-4 w-4" />
                       </Button>
-                      <span className="text-[9px] font-bold uppercase tracking-widest text-foreground/30">
-                        Staff roles are managed in Staff
-                      </span>
                     </div>
                   </td>
                 </tr>

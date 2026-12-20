@@ -85,11 +85,22 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "User creation failed" }, { status: 500 });
     }
 
-    // The signup trigger now always creates a customer profile first, so this
-    // upsert promotes that row to the staff role instead of colliding with it.
+    // The signup trigger creates a temporary customer row for every new Auth
+    // user. Staff and customers are separate, so remove that row and insert a
+    // staff profile. A customer account is never promoted to a staff role.
+    const { error: removeError } = await supabaseAdmin
+      .from("profiles")
+      .delete()
+      .eq("id", authUser.user.id);
+
+    if (removeError) {
+      await supabaseAdmin.auth.admin.deleteUser(authUser.user.id);
+      return NextResponse.json({ error: `Profile cleanup failed: ${removeError.message}` }, { status: 500 });
+    }
+
     const { error: profileError } = await supabaseAdmin
       .from("profiles")
-      .upsert({
+      .insert({
         id: authUser.user.id,
         email: staffEmail,
         full_name,
@@ -99,10 +110,10 @@ export async function POST(req: Request) {
         access_code,
         created_at: new Date().toISOString(),
         updated_at: new Date().toISOString()
-      }, { onConflict: "id" });
+      });
 
     if (profileError) {
-      // If profile creation fails, we should probably delete the auth user to maintain consistency
+      // If profile creation fails, delete the auth user to maintain consistency.
       await supabaseAdmin.auth.admin.deleteUser(authUser.user.id);
       return NextResponse.json({ error: `Profile creation failed: ${profileError.message}` }, { status: 500 });
     }

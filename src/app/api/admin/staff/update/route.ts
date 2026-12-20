@@ -3,6 +3,7 @@ import { requireStaff } from "@/lib/api-auth";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { isSameOrigin, isMutatingMethod } from "@/lib/request-guard";
 import {
+  isStaffAccountRole,
   isStaffRole,
   roleLabel,
   ROLE_SENIORITY,
@@ -51,6 +52,12 @@ export async function POST(request: Request) {
   }
   if (!target) {
     return NextResponse.json({ error: "Staff profile not found" }, { status: 404 });
+  }
+  if (!isStaffAccountRole(target.role)) {
+    return NextResponse.json(
+      { error: "Customer accounts stay customers. Create a new staff account instead." },
+      { status: 403 }
+    );
   }
 
   const actorIsSystemAdmin = auth.session.permissions.includes("system.admin");

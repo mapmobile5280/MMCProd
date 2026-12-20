@@ -145,6 +145,7 @@ const {
 } = await import("../src/app/api/payment-methods/route");
 const { POST: webhookRoute } = await import("../src/app/api/webhook/stripe/route");
 const { POST: staffCreateRoute } = await import("../src/app/api/admin/staff/create/route");
+const { POST: staffUpdateRoute } = await import("../src/app/api/admin/staff/update/route");
 const { runErpAction } = await import("../src/lib/erp/actions");
 const { createBookingToken } = await import("../src/lib/booking-access");
 
@@ -986,11 +987,12 @@ describe("ERP return card refund", () => {
 /* --------------------------------------------------------- staff profile role */
 
 describe("POST /api/admin/staff/create", () => {
-  test("promotes the trigger-created customer profile to the staff role", async () => {
+  test("replaces the temporary customer row with a separate staff profile", async () => {
     const newId = "44444444-4444-4444-8444-444444444444";
     (db.auth as unknown as Row).admin = {
       createUser: async () => ({ data: { user: { id: newId } }, error: null }),
       deleteUser: async () => ({ error: null }),
+      listUsers: async () => ({ data: { users: [] }, error: null }),
     };
     db.seed("profiles", [
       {
@@ -1018,5 +1020,21 @@ describe("POST /api/admin/staff/create", () => {
 
     expect(response.status).toBe(200);
     expect(db.row("profiles", newId)).toMatchObject({ role: "technician", map_id: "T9" });
+    expect(db.row("profiles", newId)?.customer_number).toBeUndefined();
+  });
+});
+
+describe("POST /api/admin/staff/update", () => {
+  test("refuses to turn a customer account into staff", async () => {
+    const response = await staffUpdateRoute(
+      request("/api/admin/staff/update", {
+        token: "manager-token",
+        body: { userId: OWNER, role: "technician" },
+      })
+    );
+
+    expect(response.status).toBe(403);
+    expect((await response.json()).error).toContain("Customer accounts stay customers");
+    expect(db.row("profiles", OWNER)?.role).toBe("customer");
   });
 });

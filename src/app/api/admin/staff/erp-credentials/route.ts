@@ -3,6 +3,7 @@ import { requireStaff } from "@/lib/api-auth";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { isSameOrigin, isMutatingMethod } from "@/lib/request-guard";
 import { defaultErpRole, isErpRole, ERP_ROLES, ERP_ROLE_LABELS } from "@/lib/erp/rbac";
+import { isStaffAccountRole } from "@/lib/roles";
 import { DIGITS_ONLY, hashPin } from "@/lib/erp/session";
 
 export const runtime = "nodejs";
@@ -73,6 +74,9 @@ export async function POST(request: Request) {
 
   if (profileError) return NextResponse.json({ error: profileError.message }, { status: 500 });
   if (!profile) return NextResponse.json({ error: "Staff profile not found" }, { status: 404 });
+  if (!isStaffAccountRole(profile.role)) {
+    return NextResponse.json({ error: "ERP credentials are only for staff accounts." }, { status: 403 });
+  }
 
   const employeeNumber = (body.employee_number ?? "").replace(/\D/g, "");
   if (!DIGITS_ONLY.test(employeeNumber)) {

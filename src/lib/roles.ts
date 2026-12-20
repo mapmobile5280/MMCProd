@@ -89,6 +89,11 @@ export function isCreatableStaffRole(role?: string | null): role is CreatableSta
   return !!role && (CREATABLE_STAFF_ROLES as readonly string[]).includes(role);
 }
 
+/** Staff accounts, including suspended staff. Customers are never staff. */
+export function isStaffAccountRole(role?: string | null): boolean {
+  return isStaffRole(role) || role === SUSPENDED_ROLE;
+}
+
 /**
  * Roles that may open the staff console at /admin. Installers work in the tech
  * hub instead, and customers stay on their own dashboard.
