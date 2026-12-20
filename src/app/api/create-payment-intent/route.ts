@@ -13,6 +13,7 @@ import { guardPaymentRequest } from '@/lib/payment-guard';
 import { reserveBookingPromo, resolvePromo } from '@/lib/promo';
 import { incompleteProfileResponse } from '@/lib/require-profile';
 import { quoteShippingFee, type ShippingQuote, type ShippingRateRowLike } from '@/lib/shipping-rate-match';
+import { findBookingSlotConflict } from '@/lib/availability-server';
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -733,6 +734,33 @@ export async function POST(request: NextRequest) {
           },
           { status: 400 }
         );
+      }
+
+      // Re-check the slot on the server before holding money. The browser quote
+      // can be stale when another customer booked the same time first.
+      if (scheduledTime) {
+        if (!details.bookingDate || Number.isNaN(Date.parse(details.bookingDate))) {
+          return NextResponse.json(
+            { error: 'Choose an appointment date and time.' },
+            { status: 400 }
+          );
+        }
+        const slotCheck = await findBookingSlotConflict(supabase, {
+          bookingDate: details.bookingDate,
+          scheduledTime,
+        });
+        if (slotCheck.error) {
+          return NextResponse.json({ error: slotCheck.error }, { status: 503 });
+        }
+        if (slotCheck.conflict) {
+          return NextResponse.json(
+            {
+              code: 'SLOT_UNAVAILABLE',
+              error: 'That time slot is no longer available. Please choose another time.',
+            },
+            { status: 409 }
+          );
+        }
       }
 
       const priced = await priceCart(cartItems);

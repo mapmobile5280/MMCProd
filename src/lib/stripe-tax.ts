@@ -140,10 +140,27 @@ export async function calculateOrderTax(input: {
     // state ("not_collecting"), or a line that is not taxable at all. The shop's
     // own rate may only stand in for the first one, otherwise a non-taxable line
     // would be taxed.
-    const reasons = (calculation.line_items?.data || []).map(
-      (item) => (item as { taxability_reason?: string | null }).taxability_reason ?? null
-    );
-    const noRegistration = reasons.length > 0 && reasons.every((reason) => reason === "not_collecting");
+    const reasons = (calculation.line_items?.data || []).flatMap((item) => {
+      const line = item as {
+        taxability_reason?: string | null;
+        tax_breakdown?: Array<{ taxability_reason?: string | null }> | null;
+      };
+      const breakdownReasons = (line.tax_breakdown || [])
+        .map((entry) => entry?.taxability_reason)
+        .filter((reason): reason is string => Boolean(reason));
+      if (breakdownReasons.length > 0) return breakdownReasons;
+      return line.taxability_reason ? [line.taxability_reason] : [];
+    });
+    // Stripe reports "not_collecting" for a jurisdiction where the account has
+    // no registration. A jurisdiction that does not levy the tax reports
+    // "not_subject_to_tax". Both are normal on an unregistered sale; the
+    // fallback rate covers the first one so those sales are not left untaxed.
+    const noRegistration =
+      reasons.length > 0 &&
+      reasons.every(
+        (reason) => reason === "not_collecting" || reason === "not_subject_to_tax"
+      ) &&
+      reasons.some((reason) => reason === "not_collecting");
 
     const useFallback =
       calculatedSalesTax === 0 &&
@@ -177,7 +194,11 @@ export async function calculateOrderTax(input: {
         taxAmount,
         salesTax,
         retailDeliveryFee,
-        total: round2(Number(calculation.amount_total || 0) / 100 + retailDeliveryFee),
+        total: round2(
+          Number(calculation.amount_total || 0) / 100 +
+            (useFallback ? salesTax : 0) +
+            retailDeliveryFee
+        ),
         calculationId: calculation.id ?? "",
         source: useFallback ? "fallback" : "stripe",
         // Stripe does not report a single rate, so the rate is known only for

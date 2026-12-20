@@ -1,4 +1,5 @@
 import { supabaseAdmin } from "@/lib/supabase-admin";
+import { findBookingSlotConflict } from "@/lib/availability-server";
 import {
   chargeRestockingFee,
   isLateChange,
@@ -163,6 +164,24 @@ export async function applyCustomerBookingEdit({
   const currentDate = booking.booking_date ? String(booking.booking_date).slice(0, 10) : null;
   const currentTime = String(booking.scheduled_time || "");
   const moved = currentDate !== date || currentTime !== time;
+
+  if (moved && !productOnly && date) {
+    const slotCheck = await findBookingSlotConflict(supabaseAdmin, {
+      bookingDate: date,
+      scheduledTime: time,
+      excludeBookingId: booking.id,
+    });
+    if (slotCheck.error) {
+      return { ok: false, status: 503, error: slotCheck.error };
+    }
+    if (slotCheck.conflict) {
+      return {
+        ok: false,
+        status: 409,
+        error: "That time slot is no longer available. Please choose another time.",
+      };
+    }
+  }
 
   // A paid job keeps the totals it was paid on; the customer can still correct
   // their details or move the appointment.

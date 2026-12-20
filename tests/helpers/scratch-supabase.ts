@@ -131,6 +131,29 @@ class ScratchQuery {
     return this;
   }
 
+  neq(column: string, value: unknown) {
+    this.filters.push((row) => row[column] !== value);
+    return this;
+  }
+
+  gte(column: string, value: unknown) {
+    const bound = value as string | number;
+    this.filters.push((row) => row[column] != null && row[column] >= bound);
+    return this;
+  }
+
+  lte(column: string, value: unknown) {
+    const bound = value as string | number;
+    this.filters.push((row) => row[column] != null && row[column] <= bound);
+    return this;
+  }
+
+  lt(column: string, value: unknown) {
+    const bound = value as string | number;
+    this.filters.push((row) => row[column] != null && row[column] < bound);
+    return this;
+  }
+
   in(column: string, values: unknown[]) {
     this.filters.push((row) => values.includes(row[column]));
     return this;

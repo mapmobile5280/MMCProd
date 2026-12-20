@@ -34,6 +34,18 @@ function queryFor(table) {
     not() {
       return query;
     },
+    neq() {
+      return query;
+    },
+    gte() {
+      return query;
+    },
+    lte() {
+      return query;
+    },
+    lt() {
+      return query;
+    },
     order() {
       return query;
     },

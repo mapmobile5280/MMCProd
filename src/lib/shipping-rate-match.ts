@@ -58,12 +58,12 @@ export interface ShippingFeeInput {
  * formula exists, so the API and the cart cannot drift apart.
  */
 export function computeShippingFee(row: ShippingRateRowLike, input: ShippingFeeInput): number {
-  const state = String(input.state ?? '').trim().toUpperCase();
+  // Colorado's retail delivery fee is added once by the tax calculation, not
+  // here. Keeping the matching fee on the shipping row would charge it twice.
   const fee =
     money(row.base_fee) +
     input.weightLbs * money(row.per_lb_rate) +
-    (input.residential ? money(row.residential_surcharge) : 0) +
-    (state === 'CO' ? money(row.co_retail_delivery_fee) : 0);
+    (input.residential ? money(row.residential_surcharge) : 0);
 
   return roundMoney(Math.max(0, fee));
 }

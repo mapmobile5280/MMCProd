@@ -291,6 +291,17 @@ export async function POST(request: NextRequest) {
         });
       }
 
+      // Lower stock as soon as the order is confirmed. The SQL function marks
+      // the booking, so the Stripe webhook that may arrive later is a no-op.
+      if (confirmsBooking) {
+        const { error: stockError } = await supabase.rpc('decrement_booking_stock', {
+          p_booking_id: bookingId,
+        });
+        if (stockError) {
+          console.error('Failed to decrement stock for booking:', bookingId, stockError);
+        }
+      }
+
       // Notify the customer once, when the booking first becomes confirmed.
       if (updateData.status === 'confirmed' && !booking.metadata?.appointment_confirmation_sent_at) {
         try {

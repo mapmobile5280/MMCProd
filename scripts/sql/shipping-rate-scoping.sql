@@ -28,7 +28,7 @@ update public.shipping_rates
 -- sees at checkout changes.
 insert into public.shipping_rates
   (name, amount, active, base_fee, per_lb_rate, residential_surcharge, co_retail_delivery_fee, states, zip_prefixes, is_default, priority)
-select 'Standard Shipping', 0, true, 15.00, 0.85, 6.50, 0.28, null, null, true, 0
+select 'Standard Shipping', 0, true, 15.00, 0.85, 6.50, 0, null, null, true, 0
  where not exists (select 1 from public.shipping_rates where name = 'Standard Shipping');
 
 -- Guard against two defaults quoting the same address.
