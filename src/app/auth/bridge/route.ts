@@ -3,6 +3,7 @@ import { getAuth } from "@/lib/auth";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { safeNextPath } from "@/lib/redirect";
 import { isStaffRole } from "@/lib/roles";
+import { demoteStaffToCustomer, normalizeEmail } from "@/lib/staff-policy";
 
 type GoogleSession = {
   user?: { email?: string | null; name?: string | null; image?: string | null } | null;
@@ -54,9 +55,25 @@ export async function GET(req: NextRequest) {
   }
 
   const user = session?.user;
-  const email = user?.email;
+  const email = normalizeEmail(user?.email);
   if (!user || !email) {
     return failure(req, "We could not confirm your Google sign-in. Please try again.");
+  }
+
+  // Google sign-in is customer-only. If this email already has a staff
+  // profile, move it to a customer account before handing over a session.
+  const { data: staffProfile } = await supabaseAdmin
+    .from("profiles")
+    .select("id, role")
+    .ilike("email", email)
+    .maybeSingle();
+  if (staffProfile && isStaffRole(staffProfile.role)) {
+    try {
+      await demoteStaffToCustomer(supabaseAdmin, staffProfile);
+    } catch (error) {
+      console.error("auth/bridge: could not move Google staff account to customer", error);
+      return failure(req, "We could not finish signing you in. Please try again.");
+    }
   }
 
   const userMetadata = {
@@ -68,21 +85,6 @@ export async function GET(req: NextRequest) {
 
   let link = await supabaseAdmin.auth.admin.generateLink({ type: "magiclink", email });
   if (link.error) {
-    // An address that already belongs to a staff member must never become a
-    // second, customer account: Google has to be attached to the staff account
-    // (which means a staff sign-in exists for the email), not replace it.
-    const { data: staffProfile } = await supabaseAdmin
-      .from("profiles")
-      .select("role")
-      .ilike("email", email)
-      .maybeSingle();
-    if (isStaffRole(staffProfile?.role)) {
-      return failure(
-        req,
-        "This email belongs to a staff account. Sign in with your work email and password, or use the Customer tab for a personal account."
-      );
-    }
-
     // A first-time Google user has no Supabase account yet. Create it confirmed:
     // Google already verified the address, so an email round trip would only add
     // a step to the signup.

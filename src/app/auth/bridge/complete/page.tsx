@@ -44,7 +44,11 @@ function FinishSignIn() {
         // The better-auth cookie is still valid, so ask the bridge for a fresh
         // token once instead of dead-ending the customer on an error page.
         if (attempt < 1) {
-          const retry = new URLSearchParams({ next, retry: String(attempt + 1) });
+          const retry = new URLSearchParams({
+            next,
+            retry: String(attempt + 1),
+            mode: params.get("mode") || "customer",
+          });
           window.location.replace(`/auth/bridge?${retry.toString()}`);
           return;
         }
@@ -54,7 +58,11 @@ function FinishSignIn() {
 
       const profileResponse = await fetch("/api/auth/ensure-profile", {
         method: "POST",
-        headers: { Authorization: `Bearer ${session.access_token}` },
+        headers: {
+          Authorization: `Bearer ${session.access_token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ provider: "google" }),
       }).catch(() => null);
       const payload = profileResponse
         ? await profileResponse.json().catch(() => null)

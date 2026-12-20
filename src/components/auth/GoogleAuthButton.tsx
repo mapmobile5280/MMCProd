@@ -15,20 +15,16 @@ import { toast } from "sonner";
  * provider is not configured (or Google rejects the request), the button falls
  * back to Supabase's OAuth flow, so whichever one is set up is the one that
  * signs the customer in.
+ *
+ * Google is customer-only. Staff accounts sign in with their work email and
+ * password, so this button is never offered on the staff sign-in screen.
  */
 export function GoogleAuthButton({
   next = "/dashboard",
-  mode = "customer",
   onBeforeRedirect,
   label = "Continue with Google",
 }: {
   next?: string;
-  /**
-   * Which door the person used. "staff" carries through the Google round trip
-   * so the callback can refuse a customer's Google account instead of quietly
-   * signing it in on the customer side.
-   */
-  mode?: "customer" | "staff";
   onBeforeRedirect?: () => void | Promise<void>;
   label?: string;
 }) {
@@ -44,8 +40,8 @@ export function GoogleAuthButton({
       try {
         const { error } = await authClient.signIn.social({
           provider: "google",
-          callbackURL: `${window.location.origin}/auth/bridge?next=${encodeURIComponent(target)}&mode=${mode}`,
-          errorCallbackURL: `${window.location.origin}/login${mode === "staff" ? "?mode=staff" : ""}`,
+          callbackURL: `${window.location.origin}/auth/bridge?next=${encodeURIComponent(target)}&mode=customer`,
+          errorCallbackURL: `${window.location.origin}/login`,
         });
         // Success means the browser is already on its way to Google.
         if (!error) return;
@@ -54,7 +50,7 @@ export function GoogleAuthButton({
       }
 
       // 2) Supabase's own Google provider, when the project has it enabled.
-      const redirectTo = `${window.location.origin}/auth/callback?next=${encodeURIComponent(target)}&mode=${mode}`;
+      const redirectTo = `${window.location.origin}/auth/callback?next=${encodeURIComponent(target)}&mode=customer`;
       const { error } = await supabase.auth.signInWithOAuth({
         provider: "google",
         options: {

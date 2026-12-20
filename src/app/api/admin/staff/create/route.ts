@@ -1,6 +1,7 @@
 import { createClient } from "@supabase/supabase-js";
 import { requireStaff } from "@/lib/api-auth";
 import { isStaffRole } from "@/lib/roles";
+import { isAllowedStaffEmail, normalizeEmail } from "@/lib/staff-policy";
 import { NextResponse } from "next/server";
 
 export async function POST(req: Request) {
@@ -18,6 +19,19 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Unknown staff role" }, { status: 400 });
     }
 
+    // Staff accounts use approved work email addresses. Google accounts stay
+    // customer accounts and must not receive a staff role.
+    const staffEmail = normalizeEmail(email);
+    if (!isAllowedStaffEmail(staffEmail)) {
+      return NextResponse.json(
+        {
+          error:
+            "Staff accounts must use a @mapmobileco.com work email, admin@mapmobile.admin, or dev@mapmobile.dev.",
+        },
+        { status: 400 }
+      );
+    }
+
     // Generate a unique 4-digit access code
     const access_code = Math.floor(1000 + Math.random() * 9000).toString();
 
@@ -29,7 +43,7 @@ export async function POST(req: Request) {
 
     // Create the user in Auth
     const { data: authUser, error: authError } = await supabaseAdmin.auth.admin.createUser({
-      email,
+      email: staffEmail,
       password,
       email_confirm: true,
       user_metadata: {
@@ -58,7 +72,7 @@ export async function POST(req: Request) {
       .from("profiles")
       .upsert({
         id: authUser.user.id,
-        email,
+        email: staffEmail,
         full_name,
         role,
         map_id,

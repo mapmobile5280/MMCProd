@@ -115,9 +115,6 @@ mock.module("@/lib/stripe-customer", () => ({
     invoice_settings: { default_payment_method: "pm_test" },
   }),
 }));
-mock.module("@/lib/appointment-notifications", () => ({
-  sendAppointmentConfirmation: async () => true,
-}));
 mock.module("@/lib/promo", () => ({
   normalizePromoCode: (value: string) => String(value || "").toUpperCase(),
   resolvePromo: async () => ({ ok: false, error: "Promo not used in this test" }),
@@ -214,7 +211,9 @@ function seedBooking(overrides: Row = {}): Row {
     tech_contact_phone: "3035550100",
     service_address: "1 Main St, Denver, CO",
     install_type: "Mobile Installation",
-    metadata: {},
+    // Notifications are covered by appointment-notifications.test.mjs. Mark
+    // them sent here so these route tests never touch email or SMS.
+    metadata: { appointment_confirmation_sent_at: "2026-12-01T00:00:00.000Z" },
     arrival_fee_paid: false,
     technician_notes: null,
     ...overrides,
@@ -357,7 +356,7 @@ describe("POST /api/create-payment-intent", () => {
 
   test("cart checkout uses the catalog price and the shipping table, not browser numbers", async () => {
     db.seed("products", [
-      { id: "prod_active", name: "Dash Camera", price: 50, weight_lbs: 2.5, active: true },
+      { id: "prod_active", name: "Dash Camera", price: 50, weight_lbs: 2.5, stock_quantity: 10, is_digital: false, active: true },
     ]);
     db.seed("shipping_rates", [
       {
@@ -998,7 +997,7 @@ describe("POST /api/admin/staff/create", () => {
         id: newId,
         role: "customer",
         full_name: "New Staff",
-        email: "new-staff@example.test",
+        email: "new-staff@mapmobileco.com",
         customer_number: "C-261217-444444",
       },
     ]);
@@ -1007,7 +1006,7 @@ describe("POST /api/admin/staff/create", () => {
       request("/api/admin/staff/create", {
         token: "manager-token",
         body: {
-          email: "new-staff@example.test",
+          email: "new-staff@mapmobileco.com",
           full_name: "New Tech",
           role: "technician",
           map_id: "T9",

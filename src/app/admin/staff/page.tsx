@@ -409,10 +409,10 @@ export default function AdminStaffPage() {
                           />
                         </div>
                         <div className="space-y-2">
-                          <Label className="text-[10px] font-black uppercase tracking-widest text-foreground/40">Email Address</Label>
-                          <Input 
+                          <Label className="text-[10px] font-black uppercase tracking-widest text-foreground/40">Work Email Address</Label>
+                          <Input
                             type="email"
-                            placeholder="john@example.com" 
+                            placeholder="name@mapmobileco.com"
                             value={formData.email}
                             onChange={(e) => setFormData({...formData, email: e.target.value})}
                             className="bg-white/5 border-white/10 text-sm font-bold h-11"

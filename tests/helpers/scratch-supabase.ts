@@ -70,6 +70,11 @@ export class ScratchSupabase {
   from(table: string) {
     return new ScratchQuery(this, table);
   }
+
+  /** SQL functions used by routes have no effect in the scratch client. */
+  async rpc(_name: string, _args?: Row) {
+    return { data: null, error: null };
+  }
 }
 
 class ScratchQuery {

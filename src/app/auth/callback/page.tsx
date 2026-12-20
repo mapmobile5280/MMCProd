@@ -38,7 +38,11 @@ function CallbackContent() {
         if (data.session) {
           await fetch("/api/auth/ensure-profile", {
             method: "POST",
-            headers: { Authorization: `Bearer ${data.session.access_token}` },
+            headers: {
+              Authorization: `Bearer ${data.session.access_token}`,
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({ provider: "google" }),
           }).catch(() => null);
 
           if (cancelled) return;

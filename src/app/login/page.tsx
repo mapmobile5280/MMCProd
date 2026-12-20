@@ -29,7 +29,7 @@ function LoginContent() {
     // Google sign-in on the staff door refuses non-staff accounts; say so here
     // rather than dropping the person on a page with no explanation.
     if (searchParams.get("error") === "not-staff") {
-      toast.error("That Google account is not a staff account. Use your work email and password, or the Customer tab.");
+      toast.error("That account is not a staff account. Use your work email and password, or the Customer tab.");
     }
   }, [searchParams]);
 
@@ -200,25 +200,15 @@ function LoginContent() {
         </form>
 
         {isStaffTab ? (
-          <>
-            <div className="my-6 flex items-center gap-3">
-              <span className="h-px flex-1 bg-white/10" />
-              <span className="text-[10px] font-black uppercase tracking-widest text-foreground/40">or</span>
-              <span className="h-px flex-1 bg-white/10" />
-            </div>
-
-            <GoogleAuthButton next="/admin" mode="staff" label="Staff sign in with Google" />
-
-            <p className="text-center mt-6 text-xs leading-relaxed text-foreground/50">
-              Staff accounts are created by an administrator in the staff console,
-              and Google only works when it is the same email as the staff account.
-              Technicians sign in to their tools with a MAP ID and access code at{" "}
-              <Link href="/technician" className="text-primary font-bold hover:underline">
-                tech tools
-              </Link>
-              .
-            </p>
-          </>
+          <p className="text-center mt-6 text-xs leading-relaxed text-foreground/50">
+            Staff sign in with their work email and password only. Google sign-in
+            is for customer accounts. Technicians sign in to their tools with a MAP
+            ID and access code at{" "}
+            <Link href="/technician" className="text-primary font-bold hover:underline">
+              tech tools
+            </Link>
+            .
+          </p>
         ) : (
           <>
             <div className="my-6 flex items-center gap-3">
