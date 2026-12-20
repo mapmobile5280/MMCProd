@@ -3,7 +3,7 @@ import { requireStaff } from '@/lib/api-auth';
 import { runAppointmentReminders } from '@/lib/appointment-reminders';
 
 export async function POST(request: Request) {
-  const staff = await requireStaff(request, { roles: ['admin', 'technician'] });
+  const staff = await requireStaff(request, { permission: "appointments.notify" });
   if ('response' in staff) return staff.response;
 
   try {

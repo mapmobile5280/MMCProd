@@ -8,7 +8,7 @@ export async function POST(
   req: Request,
   { params }: { params: Promise<{ bookingId: string }> }
 ) {
-  const auth = await requireStaff(req, { roles: ["admin"] });
+  const auth = await requireStaff(req, { permission: "appointments.charge_fee" });
   if ("response" in auth) return auth.response;
 
   const { bookingId } = await params;

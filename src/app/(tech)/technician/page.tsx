@@ -211,13 +211,18 @@ export default function TechnicianDashboard() {
           .eq("id", session.user.id)
           .single();
         
-        if (profile?.role === "admin") {
-          setIsAdmin(true);
+        const accessRes = await fetch("/api/auth/access", {
+          headers: { Authorization: `Bearer ${session.access_token}` },
+          cache: "no-store",
+        }).catch(() => null);
+        const access = accessRes?.ok ? await accessRes.json().catch(() => null) : null;
+        if (profile && Array.isArray(access?.permissions) && access.permissions.includes("tech.access")) {
+          setIsAdmin(Boolean(access.permissions.includes("system.admin")));
           const adminSession = {
             mapId: profile.map_id || "ADMIN",
             id: session.user.id,
-            name: profile.full_name || "Administrator",
-            role: "admin" as const,
+            name: profile.full_name || "Staff",
+            role: String(access.role || profile.role),
             expiresAt: Date.now() + 10 * 60 * 60 * 1000
           };
           setTechSession(adminSession);

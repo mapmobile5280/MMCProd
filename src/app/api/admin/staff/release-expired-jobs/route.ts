@@ -4,7 +4,7 @@ import { supabaseAdmin } from "@/lib/supabase-admin";
 import { logAudit } from "@/lib/audit-logger";
 
 export async function POST(req: Request) {
-  const auth = await requireStaff(req);
+  const auth = await requireStaff(req, { permission: "jobs.manage" });
   if ("response" in auth) return auth.response;
 
   try {

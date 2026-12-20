@@ -1,8 +1,9 @@
 import { createHmac, timingSafeEqual } from "crypto";
+import { isStaffRole, type StaffRole } from "./roles";
 
 export interface TechSessionPayload {
   sub: string;
-  role: "admin" | "technician";
+  role: StaffRole;
   mapId: string;
   exp: number;
   /**
@@ -71,7 +72,7 @@ export function verifyTechSessionToken(
     ) as TechSessionPayload;
     if (
       !payload?.sub ||
-      (payload.role !== "admin" && payload.role !== "technician") ||
+      !isStaffRole(payload.role) ||
       !payload.exp ||
       payload.exp <= Date.now()
     ) {
@@ -96,6 +97,6 @@ export function isTechSessionCurrent(
 ): boolean {
   if (!profile) return false;
   if (profile.staff_removed_at) return false;
-  if (profile.role !== "admin" && profile.role !== "technician") return false;
+  if (!isStaffRole(profile.role)) return false;
   return Number(profile.session_version ?? 0) === Number(payload.ver ?? 0);
 }

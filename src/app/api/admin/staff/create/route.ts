@@ -1,22 +1,40 @@
 import { createClient } from "@supabase/supabase-js";
 import { requireStaff } from "@/lib/api-auth";
-import { isStaffRole } from "@/lib/roles";
+import { isCreatableStaffRole, ROLE_SENIORITY } from "@/lib/roles";
+import { normalizeAccessLevel } from "@/lib/rbac";
 import { isAllowedStaffEmail, normalizeEmail } from "@/lib/staff-policy";
 import { NextResponse } from "next/server";
 
 export async function POST(req: Request) {
-  // HR and managers run onboarding alongside the owner; nobody else creates
-  // staff accounts.
-  const auth = await requireStaff(req, { roles: ["admin", "manager", "hr"] });
+  // Only a user whose role and access level grant `staff.create` may open
+  // new staff accounts.
+  const auth = await requireStaff(req, { permission: "staff.create" });
   if ("response" in auth) return auth.response;
 
   try {
-    const { email, full_name, role, map_id, password, dob, age, address, phone } = await req.json();
+    const { email, full_name, role, map_id, password, dob, age, address, phone, access_level } = await req.json();
 
-    // Only the roles the app knows about can be created; anything else would
-    // produce an account that lands nowhere.
-    if (!isStaffRole(role)) {
+    // Only the staff types offered in the creation form are allowed here.
+    if (!isCreatableStaffRole(role)) {
       return NextResponse.json({ error: "Unknown staff role" }, { status: 400 });
+    }
+
+    // A creator cannot create a role above their own unless they are a
+    // full-access system admin.
+    const actorIsSystemAdmin = auth.session.permissions.includes("system.admin");
+    if (
+      !actorIsSystemAdmin &&
+      (ROLE_SENIORITY[role] ?? 0) > (ROLE_SENIORITY[auth.session.role] ?? 0)
+    ) {
+      return NextResponse.json(
+        { error: "You cannot create a staff type above your own role." },
+        { status: 403 }
+      );
+    }
+
+    const accessLevel = normalizeAccessLevel(access_level ?? 1);
+    if (Number(access_level ?? 1) !== accessLevel) {
+      return NextResponse.json({ error: "Access level must be 1, 2 or 3." }, { status: 400 });
     }
 
     // Staff accounts use approved work email addresses. Google accounts stay
@@ -49,6 +67,7 @@ export async function POST(req: Request) {
       user_metadata: {
         full_name,
         role,
+        access_level: accessLevel,
         map_id,
         dob,
         age,
@@ -75,6 +94,7 @@ export async function POST(req: Request) {
         email: staffEmail,
         full_name,
         role,
+        access_level: accessLevel,
         map_id,
         access_code,
         created_at: new Date().toISOString(),

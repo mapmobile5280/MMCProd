@@ -5,7 +5,7 @@ import { requireStaff } from '@/lib/api-auth';
 
 export async function POST(request: NextRequest) {
   // Only a signed-in staff member may record a charge on a job.
-  const auth = await requireStaff(request, { roles: ['admin', 'technician'] });
+  const auth = await requireStaff(request, { permission: 'tech.payments.charge' });
   if ('response' in auth) return auth.response;
 
   if (!stripe) {

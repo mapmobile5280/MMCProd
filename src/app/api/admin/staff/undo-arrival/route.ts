@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { requireStaff } from "@/lib/api-auth";
+import { canActForOtherStaff, requireStaff } from "@/lib/api-auth";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { logAudit } from "@/lib/audit-logger";
 
@@ -13,7 +13,7 @@ import { logAudit } from "@/lib/audit-logger";
  * installation has actually started.
  */
 export async function POST(req: Request) {
-  const auth = await requireStaff(req);
+  const auth = await requireStaff(req, { permission: "tech.jobs.update" });
   if ("response" in auth) return auth.response;
 
   try {
@@ -21,7 +21,7 @@ export async function POST(req: Request) {
     if (!bookingId) {
       return NextResponse.json({ error: "Missing booking" }, { status: 400 });
     }
-    if (auth.session.role !== "admin" && techId && techId !== auth.session.userId) {
+    if (!canActForOtherStaff(auth.session) && techId && techId !== auth.session.userId) {
       return NextResponse.json({ error: "You can only change your own jobs." }, { status: 403 });
     }
 
@@ -34,7 +34,7 @@ export async function POST(req: Request) {
     if (!booking) {
       return NextResponse.json({ error: "Job not found" }, { status: 404 });
     }
-    if (booking.assigned_tech_id !== auth.session.userId && auth.session.role !== "admin") {
+    if (booking.assigned_tech_id !== auth.session.userId && !canActForOtherStaff(auth.session)) {
       return NextResponse.json({ error: "This job is not assigned to you." }, { status: 403 });
     }
 

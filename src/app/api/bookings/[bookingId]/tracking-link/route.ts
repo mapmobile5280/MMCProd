@@ -23,7 +23,7 @@ export async function POST(
 ) {
   const { bookingId } = await context.params;
 
-  const staff = await requireStaff(request);
+  const staff = await requireStaff(request, { permission: "bookings.track" });
   let isStaff = false;
   let viewerId: string | null = null;
 

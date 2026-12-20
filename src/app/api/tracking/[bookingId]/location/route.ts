@@ -34,7 +34,7 @@ export async function GET(
 
   // Staff and hub-session technicians authenticate through the staff helpers;
   // customers bring a Supabase access token.
-  const staff = await requireStaff(request);
+  const staff = await requireStaff(request, { permission: "bookings.track" });
   let viewerId: string | null = null;
   let isStaff = false;
 

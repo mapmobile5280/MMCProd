@@ -16,7 +16,7 @@ export const dynamic = "force-dynamic";
  * reading a page.
  */
 export async function POST(request: NextRequest) {
-  const auth = await requireOperator(request);
+  const auth = await requireOperator(request, { permission: "appointments.charge_fee" });
   if (!auth.ok) return auth.response;
 
   const body = await request.json().catch(() => ({}));

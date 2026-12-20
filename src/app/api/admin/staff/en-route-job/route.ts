@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { requireStaff } from "@/lib/api-auth";
+import { canActForOtherStaff, requireStaff } from "@/lib/api-auth";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { logAudit } from "@/lib/audit-logger";
 import { canGoEnRoute } from "@/lib/job-window";
@@ -16,7 +16,7 @@ import { distanceMiles } from "@/lib/tech-tracking";
  * (two hours ahead of the appointment, never the night before).
  */
 export async function POST(req: Request) {
-  const auth = await requireStaff(req);
+  const auth = await requireStaff(req, { permission: "tech.jobs.update" });
   if ("response" in auth) return auth.response;
 
   try {
@@ -27,7 +27,7 @@ export async function POST(req: Request) {
     }
 
     const actor = techId || auth.session.userId;
-    if (auth.session.role !== "admin" && actor !== auth.session.userId) {
+    if (!canActForOtherStaff(auth.session) && actor !== auth.session.userId) {
       return NextResponse.json(
         { error: "You can only head out to your own jobs." },
         { status: 403 }

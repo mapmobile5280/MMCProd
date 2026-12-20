@@ -13,7 +13,7 @@ import { radioChannelFor, radioIsArchived } from "@/lib/job-radio";
  * and the route refuses once the job is closed or the technician has arrived.
  */
 async function viewerFor(request: NextRequest): Promise<{ id: string } | null> {
-  const staff = await requireStaff(request);
+  const staff = await requireStaff(request, { permission: "bookings.communicate" });
   if ("session" in staff) return { id: staff.session.userId };
 
   const header = request.headers.get("authorization") || "";

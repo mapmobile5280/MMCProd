@@ -1,10 +1,10 @@
 import { NextResponse } from "next/server";
-import { requireStaff } from "@/lib/api-auth";
+import { canActForOtherStaff, requireStaff } from "@/lib/api-auth";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { logAudit } from "@/lib/audit-logger";
 
 export async function POST(req: Request) {
-  const auth = await requireStaff(req);
+  const auth = await requireStaff(req, { permission: "tech.jobs.update" });
   if ("response" in auth) return auth.response;
 
   try {
@@ -14,7 +14,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Missing required fields" }, { status: 400 });
     }
 
-    if (auth.session.role !== "admin" && techId !== auth.session.userId) {
+    if (!canActForOtherStaff(auth.session) && techId !== auth.session.userId) {
       return NextResponse.json(
         { error: "You can only start your own jobs." },
         { status: 403 }
@@ -36,7 +36,7 @@ export async function POST(req: Request) {
     }
 
     const phase = current.metadata?.job_phase;
-    if (auth.session.role !== "admin" && phase !== "arrived") {
+    if (!canActForOtherStaff(auth.session) && phase !== "arrived") {
       return NextResponse.json(
         { error: "Confirm your arrival before starting the installation." },
         { status: 409 }

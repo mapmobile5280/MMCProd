@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireStaff } from "@/lib/api-auth";
+import { canActForOtherStaff, requireStaff } from "@/lib/api-auth";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import {
   ARRIVAL_RADIUS_MILES,
@@ -26,7 +26,7 @@ export async function GET(
   request: NextRequest,
   context: { params: Promise<{ bookingId: string }> }
 ) {
-  const auth = await requireStaff(request);
+  const auth = await requireStaff(request, { permission: "tech.access" });
   if ("response" in auth) return auth.response;
 
   const { bookingId } = await context.params;
@@ -45,7 +45,7 @@ export async function GET(
       return NextResponse.json({ error: "Job not found" }, { status: 404 });
     }
 
-    const isStaff = ["admin", "manager"].includes(String(auth.session.role || ""));
+    const isStaff = canActForOtherStaff(auth.session);
     if (!isStaff && booking.assigned_tech_id !== auth.session.userId) {
       return NextResponse.json({ error: "This job is not assigned to you." }, { status: 403 });
     }

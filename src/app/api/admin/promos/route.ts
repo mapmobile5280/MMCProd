@@ -11,7 +11,7 @@ const supabase = createClient(
 );
 
 export async function GET(request: NextRequest) {
-  const auth = await requireOperator(request);
+  const auth = await requireOperator(request, { permission: "promos.view" });
   if (!auth.ok) return auth.response;
 
   const { data: codes, error } = await supabase
@@ -54,7 +54,7 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
-  const auth = await requireOperator(request);
+  const auth = await requireOperator(request, { permission: "promos.manage" });
   if (!auth.ok) return auth.response;
 
   const body = await request.json().catch(() => null);
@@ -109,7 +109,7 @@ export async function POST(request: NextRequest) {
 }
 
 export async function PATCH(request: NextRequest) {
-  const auth = await requireOperator(request);
+  const auth = await requireOperator(request, { permission: "promos.manage" });
   if (!auth.ok) return auth.response;
 
   const body = await request.json().catch(() => null);

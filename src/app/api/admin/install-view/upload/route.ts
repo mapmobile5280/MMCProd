@@ -13,7 +13,7 @@ const EXTENSIONS: Record<string, string> = {
 
 /** Uploads one install photo for a job and appends it to that job's card. */
 export async function POST(request: Request) {
-  const staff = await requireStaff(request, { roles: ["admin"] });
+  const staff = await requireStaff(request, { permission: "install_views.manage" });
   if ("response" in staff) return staff.response;
 
   const form = await request.formData().catch(() => null);

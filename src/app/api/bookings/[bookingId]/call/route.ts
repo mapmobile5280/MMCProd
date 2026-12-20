@@ -14,7 +14,7 @@ import { radioChannelFor, radioIsArchived } from "@/lib/job-radio";
 async function viewerFor(
   request: NextRequest
 ): Promise<{ id: string; staffRole?: string } | null> {
-  const staff = await requireStaff(request);
+  const staff = await requireStaff(request, { permission: "bookings.communicate" });
   if ("session" in staff) return { id: staff.session.userId, staffRole: staff.session.role };
 
   const header = request.headers.get("authorization") || "";

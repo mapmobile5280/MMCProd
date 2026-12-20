@@ -15,7 +15,7 @@ export const dynamic = "force-dynamic";
 const STORES = ["DEN", "LKW", "AUR", "WST"];
 
 export async function GET(request: Request) {
-  const auth = await requireStaff(request, { roles: ["admin"] });
+  const auth = await requireStaff(request, { permission: "staff.erp_credentials" });
   if ("response" in auth) return auth.response;
 
   const userId = new URL(request.url).searchParams.get("userId");
@@ -50,7 +50,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
-  const auth = await requireStaff(request, { roles: ["admin"] });
+  const auth = await requireStaff(request, { permission: "staff.erp_credentials" });
   if ("response" in auth) return auth.response;
 
   const body = (await request.json().catch(() => null)) as {

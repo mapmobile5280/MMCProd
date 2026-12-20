@@ -209,7 +209,7 @@ export default function TechTools() {
   // Filter deployments based on roles and visibility
   const filteredDeployments = deployments.filter(b => {
     if (b.status === 'terminated' || b.status === 'admin') {
-      return techSession?.role === 'admin';
+      return techSession?.role === 'admin' || techSession?.role === 'developer';
     }
     return true;
   });

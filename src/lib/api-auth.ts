@@ -3,34 +3,86 @@ import { supabaseAdmin } from "./supabase-admin";
 import { isTechSessionCurrent, verifyTechSessionToken } from "./tech-session";
 import { readTechCookie } from "./tech-cookie";
 import { isMutatingMethod, isSameOrigin } from "./request-guard";
-import { isStaffRole, STAFF_ROLES, type StaffRole } from "./roles";
+import { isStaffRole, type StaffRole } from "./roles";
+import { hasAllPermissions, type AccessLevel, type Permission } from "./rbac";
+import { loadStaffAccess } from "./rbac-server";
 
 export type { StaffRole } from "./roles";
 
 export interface StaffSession {
   userId: string;
   role: StaffRole;
+  accessLevel: AccessLevel;
+  permissions: string[];
+}
+
+/** Staff who may act on another installer's job (dispatch, override or full admin). */
+export function canActForOtherStaff(session: Pick<StaffSession, "permissions">): boolean {
+  return ["jobs.manage", "jobs.override", "system.admin"].some((permission) =>
+    session.permissions.includes(permission)
+  );
+}
+
+export interface StaffAuthOptions {
+  /** Permission(s) the caller must hold at their current access level. */
+  permission?: Permission | Permission[];
+  /** Legacy role allow-list, kept for any caller that still needs it. */
+  roles?: StaffRole[];
+}
+
+function deniedPermission() {
+  return NextResponse.json(
+    { error: "This action needs a higher staff role" },
+    { status: 403 }
+  );
+}
+
+function checkAccess(
+  access: { userId: string; role: string; accessLevel: AccessLevel; permissions: string[] },
+  options: StaffAuthOptions
+): { session: StaffSession } | { response: NextResponse } {
+  if (!isStaffRole(access.role)) return { response: deniedPermission() };
+
+  if (options.roles && !options.roles.includes(access.role)) {
+    return { response: NextResponse.json({ error: "Insufficient role" }, { status: 403 }) };
+  }
+
+  const required = options.permission
+    ? Array.isArray(options.permission)
+      ? options.permission
+      : [options.permission]
+    : [];
+
+  if (required.length > 0 && !hasAllPermissions(access.permissions, required)) {
+    return { response: deniedPermission() };
+  }
+
+  return {
+    session: {
+      userId: access.userId,
+      role: access.role,
+      accessLevel: access.accessLevel,
+      permissions: access.permissions,
+    },
+  };
 }
 
 /**
- * Authenticates a staff API call.
+ * Authenticates a staff API call and enforces the RBAC permission check.
  *
  * Two credentials are accepted:
- *   - a Supabase access token (`Authorization: Bearer …`), used by signed-in
- *     admins and technicians;
- *   - a signed technician hub session, now read from an HttpOnly cookie. The
- *     legacy `x-tech-session` header is still honoured for one release so a
- *     cached client cannot lock a technician out mid-shift.
+ *   - a Supabase access token (`Authorization: Bearer …`);
+ *   - a signed technician hub session, read from an HttpOnly cookie (the
+ *     legacy `x-tech-session` header is still accepted for one release).
  *
- * The route always re-verifies: `proxy.ts` only performs a coarse preflight, so
- * authorization belongs here, next to the data.
+ * The caller must pass the permission(s) for the tool the route exposes:
  *
- *   const auth = await requireStaff(req, { roles: ["technician"] });
+ *   const auth = await requireStaff(req, { permission: "staff.create" });
  *   if ("response" in auth) return auth.response;
  */
 export async function requireStaff(
   req: Request,
-  options: { roles?: StaffRole[] } = {}
+  options: StaffAuthOptions = {}
 ): Promise<{ session: StaffSession } | { response: NextResponse }> {
   const header = req.headers.get("authorization") ?? "";
   const token = header.toLowerCase().startsWith("bearer ") ? header.slice(7).trim() : "";
@@ -38,25 +90,13 @@ export async function requireStaff(
   if (token) {
     const { data, error } = await supabaseAdmin.auth.getUser(token);
     if (!error && data?.user) {
-      const { data: profile, error: profileError } = await supabaseAdmin
-        .from("profiles")
-        .select("role, staff_removed_at")
-        .eq("id", data.user.id)
-        .maybeSingle();
-
-      if (profileError) {
+      const { access, error: accessError } = await loadStaffAccess(data.user.id);
+      if (accessError) {
         return { response: NextResponse.json({ error: "Could not verify staff role" }, { status: 500 }) };
       }
 
-      const role = profile?.role ?? null;
-      const isStaff = !profile?.staff_removed_at && isStaffRole(role);
-
-      if (isStaff) {
-        const roles = options.roles ?? STAFF_ROLES;
-        if (!roles.includes(role!)) {
-          return { response: NextResponse.json({ error: "Insufficient role" }, { status: 403 }) };
-        }
-        return { session: { userId: data.user.id, role: role! } };
+      if (access) {
+        return checkAccess(access, options);
       }
 
       // The browser may hold a customer's Supabase session while the technician
@@ -85,7 +125,7 @@ export async function requireStaff(
 
   const { data: profile, error: profileError } = await supabaseAdmin
     .from("profiles")
-    .select("role, session_version, staff_removed_at")
+    .select("role, session_version, staff_removed_at, access_level")
     .eq("id", hubSession.sub)
     .maybeSingle();
 
@@ -99,16 +139,13 @@ export async function requireStaff(
     return { response: NextResponse.json({ error: "Session expired" }, { status: 401 }) };
   }
 
-  const role = isStaffRole(profile.role) ? profile.role : null;
-
-  if (!role) {
+  const { access, error: accessError } = await loadStaffAccess(hubSession.sub);
+  if (accessError) {
+    return { response: NextResponse.json({ error: "Could not verify staff role" }, { status: 500 }) };
+  }
+  if (!access) {
     return { response: NextResponse.json({ error: "Staff access required" }, { status: 403 }) };
   }
 
-  const roles = options.roles ?? ["admin", "technician"];
-  if (!roles.includes(role)) {
-    return { response: NextResponse.json({ error: "Insufficient role" }, { status: 403 }) };
-  }
-
-  return { session: { userId: hubSession.sub, role } };
+  return checkAccess(access, options);
 }

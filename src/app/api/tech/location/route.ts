@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { requireStaff } from "@/lib/api-auth";
+import { canActForOtherStaff, requireStaff } from "@/lib/api-auth";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { logAudit } from "@/lib/audit-logger";
 import { refreshRoutePlan } from "@/lib/route-refresh";
@@ -17,7 +17,7 @@ import { distanceMiles, MOVEMENT_MIN_METERS, type TrackAnchor } from "@/lib/tech
  * only post their own position; an admin may post on behalf of a tech.
  */
 export async function POST(request: Request) {
-  const auth = await requireStaff(request);
+  const auth = await requireStaff(request, { permission: "tech.location" });
   if ("response" in auth) return auth.response;
 
   try {
@@ -27,7 +27,7 @@ export async function POST(request: Request) {
     const bookingId: string | null = body.bookingId || null;
     const techId: string = body.techId || auth.session.userId;
 
-    if (auth.session.role !== "admin" && techId !== auth.session.userId) {
+    if (!canActForOtherStaff(auth.session) && techId !== auth.session.userId) {
       return NextResponse.json(
         { error: "You can only report your own location." },
         { status: 403 }

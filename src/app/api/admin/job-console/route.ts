@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { randomUUID } from "node:crypto";
-import { IN_STORE_OPERATOR_ROLES, requireOperator } from "@/lib/admin-auth";
+import { requireOperator } from "@/lib/admin-auth";
 import { round2 } from "@/lib/payment-plans";
 import { recomputeBookingBalance } from "@/lib/ledger";
 import { writeJobConsoleAudit, type OperatorActor } from "@/lib/job-audit";
@@ -69,7 +69,7 @@ async function readAuditLog(bookingId: string, legacy: OpsEntry[]): Promise<OpsE
 }
 
 export async function GET(request: NextRequest) {
-  const auth = await requireOperator(request, { roles: IN_STORE_OPERATOR_ROLES });
+  const auth = await requireOperator(request, { permission: "job_console.view" });
   if (!auth.ok) return auth.response;
 
   const id = request.nextUrl.searchParams.get("id");
@@ -259,12 +259,22 @@ async function detail(bookingId: string) {
 }
 
 export async function POST(request: NextRequest) {
-  const auth = await requireOperator(request, { roles: IN_STORE_OPERATOR_ROLES });
+  const auth = await requireOperator(request, { permission: "job_console.manage" });
   if (!auth.ok) return auth.response;
 
   const body = await request.json().catch(() => null);
   if (!body?.action || !body?.bookingId) {
     return NextResponse.json({ error: "action and bookingId are required" }, { status: 400 });
+  }
+
+  const actionPermission =
+    body.action === "refund"
+      ? "job_console.refund"
+      : body.action === "credit"
+        ? "job_console.credit"
+        : null;
+  if (actionPermission && !auth.operator.permissions.includes(actionPermission)) {
+    return NextResponse.json({ error: "This action needs a higher staff role" }, { status: 403 });
   }
 
   const { data: booking } = await supabase

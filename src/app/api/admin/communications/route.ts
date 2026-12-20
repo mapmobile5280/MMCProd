@@ -4,7 +4,7 @@ import { supabaseAdmin } from "@/lib/supabase-admin";
 import { sendEmail } from "@/lib/email";
 
 export async function GET(request: Request) {
-  const staff = await requireStaff(request, { roles: ["admin"] });
+  const staff = await requireStaff(request, { permission: "messages.view" });
   if ("response" in staff) return staff.response;
 
   const { searchParams } = new URL(request.url);
@@ -46,7 +46,7 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  const staff = await requireStaff(request, { roles: ["admin"] });
+  const staff = await requireStaff(request, { permission: "messages.send" });
   if ("response" in staff) return staff.response;
 
   const body = await request.json();

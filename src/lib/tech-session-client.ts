@@ -9,7 +9,7 @@
 export interface TechClientSession {
   id: string;
   name: string;
-  role: "admin" | "technician";
+  role: string;
   mapId: string;
   expiresAt: number;
 }
@@ -70,7 +70,7 @@ export async function loadTechSession(): Promise<TechClientSession | null> {
     const session: TechClientSession = {
       id: technician.id,
       name: technician.name || "Technician",
-      role: technician.role === "admin" ? "admin" : "technician",
+      role: String(technician.role || "technician"),
       mapId: technician.mapId || "ADMIN",
       expiresAt: Number(data.expiresAt) || Date.now() + 60 * 60 * 1000,
     };

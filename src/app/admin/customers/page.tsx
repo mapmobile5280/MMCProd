@@ -240,37 +240,6 @@ export default function CustomersPage() {
       fetchUserHistory(user.id, user.customer_number);
     };
 
-    const handleUpdateRole = async (user: any, newRole: string) => {
-      setUpdatingId(user.id);
-      try {
-        const { error } = await supabase
-          .from("profiles")
-          .update({ role: newRole })
-          .eq("id", user.id);
-
-        if (error) throw error;
-        
-        await logAudit({
-          action: 'UPDATE_ROLE',
-          entityType: 'customer',
-          entityId: user.id,
-          metadata: {
-            previous_role: user.role,
-            new_role: newRole,
-            user_email: user.email,
-            map_id: user.map_id
-          }
-        });
-
-        setUsers(users.map(u => u.id === user.id ? { ...u, role: newRole } : u));
-        toast.success(`User role updated to ${newRole}`);
-      } catch (error: any) {
-        reportError('S66210', error);
-      } finally {
-        setUpdatingId(null);
-      }
-    };
-
   const filteredUsers = users.filter(user => 
     user.email?.toLowerCase().includes(searchQuery.toLowerCase()) ||
     user.full_name?.toLowerCase().includes(searchQuery.toLowerCase())
@@ -457,35 +426,9 @@ export default function CustomersPage() {
                       >
                         <History className="h-4 w-4" />
                       </Button>
-                      <DropdownMenu>
-                        <DropdownMenuTrigger asChild>
-                          <Button variant="ghost" size="icon" className="h-8 w-8 hover:bg-white/10 rounded-lg" disabled={updatingId === user.id}>
-                            {updatingId === user.id ? <Loader2 className="h-4 w-4 animate-spin" /> : <MoreVertical className="h-4 w-4" />}
-                          </Button>
-                        </DropdownMenuTrigger>
-                          <DropdownMenuContent align="end" className="bg-[#0a0a0a] border-white/10 text-white font-bold uppercase tracking-widest text-[10px]">
-                            <DropdownMenuItem 
-                              className="hover:bg-white/5 focus:bg-white/5 cursor-pointer flex items-center gap-2"
-                              onClick={() => handleUpdateRole(user, user.role === 'admin' ? 'customer' : 'admin')}
-                            >
-                              {user.role === 'admin' ? (
-                                <>
-                                  <X className="h-3 w-3 text-red-500" />
-                                  Demote to Customer
-                                </>
-                              ) : (
-                                <>
-                                  <Check className="h-3 w-3 text-green-500" />
-                                  Promote to Admin
-                                </>
-                              )}
-                            </DropdownMenuItem>
-
-                          <DropdownMenuItem className="hover:bg-red-500/10 focus:bg-red-500/10 cursor-pointer text-red-500">
-                            Suspend Account
-                          </DropdownMenuItem>
-                        </DropdownMenuContent>
-                      </DropdownMenu>
+                      <span className="text-[9px] font-bold uppercase tracking-widest text-foreground/30">
+                        Staff roles are managed in Staff
+                      </span>
                     </div>
                   </td>
                 </tr>

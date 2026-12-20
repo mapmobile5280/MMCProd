@@ -58,7 +58,7 @@ function tableCheck(table: string, columns: string, label: string) {
 }
 
 export async function GET(request: NextRequest) {
-  const auth = await requireOperator(request);
+  const auth = await requireOperator(request, { permission: "diagnostics.view" });
   if (!auth.ok) return auth.response;
 
   const checks = await Promise.all([

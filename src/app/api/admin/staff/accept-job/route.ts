@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { requireStaff } from "@/lib/api-auth";
+import { canActForOtherStaff, requireStaff } from "@/lib/api-auth";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { logAudit } from "@/lib/audit-logger";
 
@@ -18,7 +18,7 @@ const ACCEPT_GRACE_MINUTES = 15; // grace after claiming while already deployed
 const JOB_LOCKOUT_MINUTES = 20; // lockout after declining a job
 
 export async function POST(req: Request) {
-  const auth = await requireStaff(req);
+  const auth = await requireStaff(req, { permission: "tech.jobs.update" });
   if ("response" in auth) return auth.response;
 
   try {
@@ -28,7 +28,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Missing required fields" }, { status: 400 });
     }
 
-    if (auth.session.role !== "admin" && techId !== auth.session.userId) {
+    if (!canActForOtherStaff(auth.session) && techId !== auth.session.userId) {
       return NextResponse.json(
         { error: "You can only accept jobs for yourself." },
         { status: 403 }

@@ -8,7 +8,7 @@ import { MAX_PHOTOS, readInstallView, withInstallView } from "@/lib/install-view
  * so the route checks the admin role before touching the booking.
  */
 export async function POST(request: Request) {
-  const staff = await requireStaff(request, { roles: ["admin"] });
+  const staff = await requireStaff(request, { permission: "install_views.manage" });
   if ("response" in staff) return staff.response;
 
   const body = (await request.json().catch(() => null)) as

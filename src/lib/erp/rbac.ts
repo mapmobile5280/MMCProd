@@ -34,9 +34,10 @@ export const ERP_ROLE_LABELS: Record<ErpRole, string> = {
 /** Default ERP role for each existing Admin Tools role. */
 export const ERP_ROLE_FROM_PROFILE: Record<string, ErpRole> = {
   admin: "ADMIN",
+  developer: "ADMIN",
+  operations: "ADMIN",
+  supervisor: "MANAGER",
   manager: "MANAGER",
-  executive: "MANAGER",
-  hr: "BOOKKEEPER",
   salesperson: "SALESPERSON",
   technician: "INSTALLER",
 };

@@ -205,7 +205,7 @@ async function main() {
 
     // A few today's invoices so the dashboard and Z-report have live numbers
     const { rows: profileRows } = await client.query(
-      `select id, role from public.profiles where role in ('admin','manager','salesperson','technician','hr','executive') order by created_at limit 6`
+      `select id, role from public.profiles where role in ('admin','developer','operations','supervisor','manager','salesperson','technician') order by created_at limit 6`
     );
     const adminProfile = profileRows[0];
 
@@ -238,11 +238,12 @@ async function main() {
     // seed never overwrites a credential somebody already set up.
     const map = [
       ["admin", "1042", "ADMIN", 2.5],
+      ["developer", "1042", "ADMIN", 2.5],
       ["manager", "1043", "MANAGER", 1.5],
-      ["executive", "1044", "MANAGER", 0],
+      ["operations", "1044", "ADMIN", 0],
+      ["supervisor", "1044", "MANAGER", 0],
       ["salesperson", "1045", "SALESPERSON", 1.0],
       ["technician", "1046", "INSTALLER", 0],
-      ["hr", "1047", "BOOKKEEPER", 0],
     ];
     for (const [profileRole, employeeNumber, erpRole, tier] of map) {
       const { rows } = await client.query(

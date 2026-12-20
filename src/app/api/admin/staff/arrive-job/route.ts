@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { requireStaff } from '@/lib/api-auth';
+import { canActForOtherStaff, requireStaff } from '@/lib/api-auth';
 import { supabaseAdmin } from '@/lib/supabase-admin';
 import { logAudit } from '@/lib/audit-logger';
 
@@ -23,7 +23,7 @@ function distanceMiles(
 }
 
 export async function POST(request: Request) {
-  const auth = await requireStaff(request);
+  const auth = await requireStaff(request, { permission: "tech.jobs.update" });
   if ('response' in auth) return auth.response;
 
   try {
@@ -36,7 +36,7 @@ export async function POST(request: Request) {
       );
     }
 
-    if (auth.session.role !== 'admin' && techId !== auth.session.userId) {
+    if (!canActForOtherStaff(auth.session) && techId !== auth.session.userId) {
       return NextResponse.json(
         { error: 'You can only confirm arrival for your own jobs.' },
         { status: 403 }

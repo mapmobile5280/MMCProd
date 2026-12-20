@@ -12,6 +12,8 @@
  * when it does not match exactly one row.
  */
 
+import { defaultRolePermissionRows } from "../../src/lib/rbac";
+
 export type Row = Record<string, any>;
 
 /** A plain UNIQUE column, the way the real table declares it. */
@@ -53,7 +55,7 @@ export class ScratchSupabase {
   tableRows(table: string): Row[] {
     let rows = this.tables.get(table);
     if (!rows) {
-      rows = [];
+      rows = table === "role_permissions" ? defaultRolePermissionRows() : [];
       this.tables.set(table, rows);
     }
     return rows;

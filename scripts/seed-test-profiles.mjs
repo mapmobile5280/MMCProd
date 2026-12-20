@@ -52,6 +52,7 @@ const PROFILES = [
   {
     label: 'admin',
     role: 'admin',
+    accessLevel: 3,
     fullName: 'Test Admin',
     email: process.env.ADMIN_EMAIL,
     password: process.env.ADMIN_PASSWORD,
@@ -60,7 +61,8 @@ const PROFILES = [
   },
   {
     label: 'development',
-    role: 'technician',
+    role: 'developer',
+    accessLevel: 3,
     fullName: 'Test Development',
     email: process.env.DEVELOPMENT_EMAIL,
     password: process.env.DEVELOPMENT_PASSWORD,
@@ -109,6 +111,7 @@ async function upsertProfile(profile, user) {
       map_id: profile.mapId,
       access_code: profile.accessCode,
       role: profile.role,
+      access_level: profile.accessLevel,
       status: 'active',
       updated_at: new Date().toISOString(),
     },

@@ -19,7 +19,7 @@ export const dynamic = "force-dynamic";
  * the address/vehicle rows are created without an owner.
  */
 export async function GET(request: Request) {
-  const auth = await requireStaff(request);
+  const auth = await requireStaff(request, { permission: "tech.access" });
   if ("response" in auth) return auth.response;
 
   const [{ data: services, error: servicesError }, { data: techs, error: techsError }] =
@@ -65,7 +65,7 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  const auth = await requireStaff(request);
+  const auth = await requireStaff(request, { permission: "tech.access" });
   if ("response" in auth) return auth.response;
 
   const body = await request.json().catch(() => ({}));

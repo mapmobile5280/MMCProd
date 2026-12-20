@@ -57,6 +57,7 @@ CREATE TABLE IF NOT EXISTS public.profiles (
     customer_number text,
     map_id          text,
     role            text NOT NULL DEFAULT 'customer',
+    access_level    smallint NOT NULL DEFAULT 1 CHECK (access_level BETWEEN 1 AND 3),
     status          text DEFAULT 'active',
     tech_status     text,
     access_code     text,
@@ -291,6 +292,7 @@ ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS full_name       text;
 ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS customer_number text;
 ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS map_id          text;
 ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS role            text NOT NULL DEFAULT 'customer';
+ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS access_level    smallint NOT NULL DEFAULT 1;
 ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS status          text DEFAULT 'active';
 ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS tech_status     text;
 ALTER TABLE public.profiles ADD COLUMN IF NOT EXISTS access_code     text;

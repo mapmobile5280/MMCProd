@@ -1,41 +1,48 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
+import { hasAllPermissions, type AccessLevel, type Permission } from "@/lib/rbac";
+import { loadStaffAccess } from "@/lib/rbac-server";
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
   process.env.SUPABASE_SERVICE_ROLE_KEY!
 );
 
-/** Office roles whose default reach is the whole operator surface. */
-export const OPERATOR_ROLES = ["admin", "manager"] as const;
+/** Legacy operator roles; new routes should pass `permission` instead. */
+export const OPERATOR_ROLES = ["admin", "manager", "supervisor", "operations", "developer"] as const;
 
 /**
- * Roles that may run an in-store sale. A salesperson works the counter, so the
- * job console and the split-payment flow are open to them; HR and technicians
- * are not part of a sale and stay out.
+ * Legacy constants kept for callers that still import them. Access is now
+ * decided by permissions in `role_permissions`, not by these lists.
  */
-export const IN_STORE_OPERATOR_ROLES = [
-  "admin",
-  "manager",
-  "executive",
-  "salesperson",
-] as const;
+export const IN_STORE_OPERATOR_ROLES = ["admin", "manager", "supervisor", "operations", "salesperson", "developer"] as const;
 
-export type Operator = { id: string; email: string | null; role: string };
+export type Operator = {
+  id: string;
+  email: string | null;
+  role: string;
+  accessLevel: AccessLevel;
+  permissions: string[];
+};
 
 export type OperatorCheck =
   | { ok: true; operator: Operator }
   | { ok: false; response: NextResponse };
 
+export interface OperatorOptions {
+  permission?: Permission | Permission[];
+  roles?: readonly string[];
+}
+
 /**
- * Every operator route is gated here: a valid session whose profile role is in
- * the allowed list (admin and manager unless the route asks for more).
- * Technicians and customers get 403, not a redirect, because these are JSON
- * endpoints.
+ * Every operator route is gated here. The caller's role, access level and
+ * permissions are loaded from the RBAC tables, then the route's required
+ * permission is checked. Customers and staff without that permission get 403,
+ * not a redirect, because these are JSON endpoints.
  */
 export async function requireOperator(
   request: Request,
-  options: { roles?: readonly string[] } = {}
+  options: OperatorOptions = {}
 ): Promise<OperatorCheck> {
   const header = request.headers.get("authorization") || "";
   if (!header.toLowerCase().startsWith("bearer ")) {
@@ -51,23 +58,55 @@ export async function requireOperator(
     return { ok: false, response: NextResponse.json({ error: "Invalid session" }, { status: 401 }) };
   }
 
-  const { data: profile } = await supabase
-    .from("profiles")
-    .select("role")
-    .eq("id", data.user.id)
-    .maybeSingle();
+  const { access, error: accessError } = await loadStaffAccess(data.user.id, supabase);
+  if (accessError) {
+    return { ok: false, response: NextResponse.json({ error: "Could not verify staff role" }, { status: 500 }) };
+  }
 
-  const role = profile?.role || "";
-  const allowed = options.roles ?? OPERATOR_ROLES;
-  if (!allowed.includes(role)) {
+  if (!access) {
     return {
       ok: false,
       response: NextResponse.json(
-        { error: options.roles ? "This action needs a higher staff role" : "Admin or manager access required" },
+        { error: options.permission ? "This action needs a higher staff role" : "Admin or manager access required" },
         { status: 403 }
       ),
     };
   }
 
-  return { ok: true, operator: { id: data.user.id, email: data.user.email || null, role } };
+  if (options.roles && !options.roles.includes(access.role)) {
+    return {
+      ok: false,
+      response: NextResponse.json(
+        { error: "This action needs a higher staff role" },
+        { status: 403 }
+      ),
+    };
+  }
+
+  const required = options.permission
+    ? Array.isArray(options.permission)
+      ? options.permission
+      : [options.permission]
+    : [];
+
+  if (required.length > 0 && !hasAllPermissions(access.permissions, required)) {
+    return {
+      ok: false,
+      response: NextResponse.json(
+        { error: "This action needs a higher staff role" },
+        { status: 403 }
+      ),
+    };
+  }
+
+  return {
+    ok: true,
+    operator: {
+      id: data.user.id,
+      email: data.user.email || null,
+      role: access.role,
+      accessLevel: access.accessLevel,
+      permissions: access.permissions,
+    },
+  };
 }

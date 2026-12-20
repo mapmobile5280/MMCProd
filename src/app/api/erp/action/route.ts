@@ -16,7 +16,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
-  const auth = await requireStaff(request);
+  const auth = await requireStaff(request, { permission: "erp.access" });
   if ("response" in auth) return auth.response;
 
   const identity = await resolveErpIdentity({ id: auth.session.userId });

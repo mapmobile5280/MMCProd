@@ -8,6 +8,8 @@ import {
 } from "@/lib/tech-cookie";
 import { guardPaymentRequest } from "@/lib/payment-guard";
 import { rateLimit } from "@/lib/request-guard";
+import { loadStaffAccess } from "@/lib/rbac-server";
+import { isStaffRole } from "@/lib/roles";
 
 export const dynamic = "force-dynamic";
 
@@ -58,12 +60,15 @@ export async function POST(request: Request) {
     .eq("access_code", accessCode)
     .maybeSingle();
 
-  if (
-    error ||
-    !profile ||
-    profile.staff_removed_at ||
-    (profile.role !== "admin" && profile.role !== "technician")
-  ) {
+  if (error || !profile || profile.staff_removed_at || !isStaffRole(profile.role)) {
+    return NextResponse.json(
+      { error: "Invalid credentials or unauthorized" },
+      { status: 401 }
+    );
+  }
+
+  const { access } = await loadStaffAccess(profile.id);
+  if (!access || !access.permissions.includes("tech.access") || !isStaffRole(access.role)) {
     return NextResponse.json(
       { error: "Invalid credentials or unauthorized" },
       { status: 401 }
@@ -72,7 +77,7 @@ export async function POST(request: Request) {
 
   const signed = createTechSessionToken({
     sub: profile.id,
-    role: profile.role,
+    role: access.role,
     mapId: profile.map_id || "ADMIN",
     ver: Number(profile.session_version ?? 0),
   });
@@ -126,6 +131,14 @@ export async function GET(request: Request) {
     profile.staff_removed_at ||
     Number(profile.session_version ?? 0) !== payload.ver
   ) {
+    return NextResponse.json(
+      { error: "Session expired" },
+      { status: 401, headers: { ...NO_STORE, "Set-Cookie": clearedTechSessionCookie() } }
+    );
+  }
+
+  const { access } = await loadStaffAccess(profile.id);
+  if (!access || !access.permissions.includes("tech.access")) {
     return NextResponse.json(
       { error: "Session expired" },
       { status: 401, headers: { ...NO_STORE, "Set-Cookie": clearedTechSessionCookie() } }

@@ -56,7 +56,7 @@ type Thread = {
 };
 
 async function viewerFor(request: NextRequest): Promise<Viewer | null> {
-  const staff = await requireStaff(request);
+  const staff = await requireStaff(request, { permission: "bookings.communicate" });
   if ("session" in staff) {
     const { data: profile } = await supabaseAdmin
       .from("profiles")

@@ -16,7 +16,7 @@ import { supabaseAdmin } from "@/lib/supabase-admin";
  * returned, and the profile is trimmed to what the hub renders.
  */
 export async function GET(request: Request) {
-  const auth = await requireStaff(request);
+  const auth = await requireStaff(request, { permission: "tech.access" });
   if ("response" in auth) return auth.response;
 
   const techId = auth.session.userId;

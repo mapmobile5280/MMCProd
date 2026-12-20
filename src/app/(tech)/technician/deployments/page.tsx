@@ -205,12 +205,17 @@ export default function DeploymentsHub() {
           .eq("id", session.user.id)
           .single();
         
-        if (profile?.role === "admin" || profile?.role === "technician") {
+        const accessRes = await fetch("/api/auth/access", {
+          headers: { Authorization: `Bearer ${session.access_token}` },
+          cache: "no-store",
+        }).catch(() => null);
+        const access = accessRes?.ok ? await accessRes.json().catch(() => null) : null;
+        if (profile && Array.isArray(access?.permissions) && access.permissions.includes("tech.access")) {
           const adminSession = {
             mapId: profile.map_id || "ADMIN",
             id: session.user.id,
-            name: profile.full_name || "Administrator",
-            role: profile.role,
+            name: profile.full_name || "Staff",
+            role: String(access.role || profile.role),
             expiresAt: Date.now() + 10 * 60 * 60 * 1000
           };
           setTechSession(adminSession);

@@ -23,7 +23,7 @@ const MAX_BODY = 2000;
 type Viewer = { role: "tech" | "customer"; id: string; name: string | null };
 
 async function viewerFor(request: NextRequest): Promise<Viewer | null> {
-  const staff = await requireStaff(request);
+  const staff = await requireStaff(request, { permission: "bookings.communicate" });
   if ("session" in staff) {
     const { data: profile } = await supabaseAdmin
       .from("profiles")

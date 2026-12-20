@@ -2,12 +2,19 @@
 
 import { useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase";
+import { isFullAccessRole, normalizeAccessLevel } from "@/lib/rbac";
+
+const CATALOG_EDIT_PERMISSIONS = [
+  "products.manage",
+  "site.manage",
+  "installations.manage",
+];
 
 /**
- * Reports whether the signed-in visitor has the admin role.
+ * Reports whether the signed-in visitor may use inline catalog editors.
  *
- * Public catalog pages use this to show their inline editors only to admins;
- * the writes themselves are still enforced by Supabase row level security.
+ * This only controls the UI. The writes are still enforced by the RBAC
+ * policies on the catalog tables and by server routes.
  */
 export function useIsAdmin() {
   const [isAdmin, setIsAdmin] = useState(false);
@@ -29,11 +36,34 @@ export function useIsAdmin() {
 
       const { data: profile } = await supabase
         .from("profiles")
-        .select("role")
+        .select("role, access_level, staff_removed_at")
         .eq("id", user.id)
         .maybeSingle();
 
-      if (!cancelled) setIsAdmin(profile?.role === "admin");
+      if (cancelled) return;
+      if (!profile || profile.staff_removed_at) {
+        setIsAdmin(false);
+        return;
+      }
+      if (isFullAccessRole(profile.role)) {
+        setIsAdmin(true);
+        return;
+      }
+
+      const { data: grants } = await supabase
+        .from("role_permissions")
+        .select("permission_key, min_level")
+        .eq("role", profile.role);
+
+      if (cancelled) return;
+      const level = normalizeAccessLevel(profile.access_level);
+      setIsAdmin(
+        (grants ?? []).some(
+          (grant) =>
+            CATALOG_EDIT_PERMISSIONS.includes(String(grant.permission_key)) &&
+            Number(grant.min_level ?? 1) <= level
+        )
+      );
     }
 
     check().catch(() => {

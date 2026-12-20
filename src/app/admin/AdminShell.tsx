@@ -25,7 +25,8 @@ import {
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import ErrorBoundary from "@/components/error-boundary";
-import { canOpenConsoleSection, roleLabel, type StaffRole } from "@/lib/roles";
+import { roleLabel, type StaffRole } from "@/lib/roles";
+import { ACCESS_LEVEL_LABELS, canOpenConsoleSection, type AccessLevel } from "@/lib/rbac";
 
 const navigation = [
     { name: 'Dashboard', href: '/admin', icon: LayoutDashboard },
@@ -53,10 +54,14 @@ const navigation = [
 export default function AdminShell({
   children,
   role,
+  accessLevel,
+  permissions,
   erpModules,
 }: {
   children: React.ReactNode;
   role: StaffRole;
+  accessLevel: AccessLevel;
+  permissions: string[];
   erpModules: { id: string; title: string }[];
 }) {
   const pathname = usePathname();
@@ -64,9 +69,11 @@ export default function AdminShell({
   const deniedSection = useSearchParams().get("denied");
   const [open, setOpen] = useState(false);
 
-  // Each role sees the sections it works in; the server gate in layout.tsx has
-  // already decided whether this role gets the console at all.
-  const visibleNavigation = navigation.filter((item) => canOpenConsoleSection(role, item.href));
+  // Each user sees the sections their RBAC permissions open; the server gate
+  // in layout.tsx and each section layout enforce the same map.
+  const visibleNavigation = navigation.filter((item) =>
+    canOpenConsoleSection(permissions, item.href)
+  );
 
   // /admin matches every console page as a prefix, so the longest match wins:
   // otherwise every page would call itself "Dashboard" and highlight it.
@@ -118,6 +125,9 @@ export default function AdminShell({
             </Link>
             <div className="mt-1 text-[10px] font-bold text-foreground/40 uppercase tracking-[0.2em]">
               {roleLabel(role)} Console
+            </div>
+            <div className="mt-1 text-[9px] font-bold text-foreground/30 uppercase tracking-[0.15em]">
+              {ACCESS_LEVEL_LABELS[accessLevel]}
             </div>
           </div>
           <Button

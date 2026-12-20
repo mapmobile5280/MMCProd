@@ -63,9 +63,14 @@ import { logActivity } from "@/lib/audit-logger";
 import {
   roleLabel,
   ROLE_BADGE_CLASS,
-  STAFF_ROLES,
+  CREATABLE_STAFF_ROLES,
   STAFF_TABLE_ROLES,
 } from "@/lib/roles";
+import {
+  ACCESS_LEVELS,
+  ACCESS_LEVEL_LABELS,
+  normalizeAccessLevel,
+} from "@/lib/rbac";
 import { cn } from "@/lib/utils";
 import { useDiagnostics } from "@/hooks/use-diagnostics";
 import ErpCredentialDialog from "@/components/admin/ErpCredentialDialog";
@@ -78,6 +83,7 @@ export default function AdminStaffPage() {
   const [updatingId, setUpdatingId] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState("staff");
   const [subTab, setSubTab] = useState("active");
+  const [permissions, setPermissions] = useState<string[]>([]);
   
   // Create Staff State
   const [isCreateDialogOpen, setIsCreateDialogOpen] = useState(false);
@@ -86,12 +92,26 @@ export default function AdminStaffPage() {
     full_name: "",
     email: "",
     role: "technician",
+    access_level: 1,
     password: "",
     address: "",
     phone: "",
     dob: "",
     age: 0
   });
+
+  const canCreateStaff = permissions.includes("staff.create");
+  const canManageStaff = permissions.includes("staff.manage");
+  const canManageErp = permissions.includes("staff.erp_credentials");
+
+  useEffect(() => {
+    staffFetch("/api/auth/access", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (Array.isArray(data?.permissions)) setPermissions(data.permissions);
+      })
+      .catch(() => {});
+  }, []);
 
   // Calculate age from DOB
   useEffect(() => {
@@ -202,6 +222,7 @@ export default function AdminStaffPage() {
         metadata: {
           email: formData.email,
           role: formData.role,
+          access_level: formData.access_level,
           map_id: map_id,
           phone: formData.phone,
           dob: formData.dob
@@ -214,6 +235,7 @@ export default function AdminStaffPage() {
         full_name: "", 
         email: "", 
         role: "technician", 
+        access_level: 1,
         password: "",
         address: "",
         phone: "",
@@ -229,25 +251,35 @@ export default function AdminStaffPage() {
   };
 
   const handleUpdateRole = async (user: any, newRole: string) => {
-    if (user.role === 'admin') {
-      toast.error("Administrator roles cannot be changed for security reasons.");
+    if (user.role === 'admin' || user.role === 'developer') {
+      toast.error("Admin Operations and Developer roles are protected.");
       return;
     }
     setUpdatingId(user.id);
     try {
       const updates: any = { role: newRole };
-      
-      // Generate access code if switching to technician and they don't have one
+      // Generate access code if switching to installer and they don't have one
       if (newRole === 'technician' && !user.access_code) {
         updates.access_code = Math.floor(1000 + Math.random() * 9000).toString();
       }
 
-      const { error } = await supabase
-        .from("profiles")
-        .update(updates)
-        .eq("id", user.id);
+      const response = await staffFetch("/api/admin/staff/update", {
+        method: "POST",
+        body: JSON.stringify({
+          userId: user.id,
+          role: newRole,
+        }),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.error || "Failed to update staff role");
 
-      if (error) throw error;
+      if (newRole === 'technician' && !user.access_code) {
+        const { error } = await supabase
+          .from("profiles")
+          .update({ access_code: updates.access_code })
+          .eq("id", user.id);
+        if (error) throw error;
+      }
       
       await logActivity({
         action: 'UPDATE_ROLE',
@@ -263,13 +295,48 @@ export default function AdminStaffPage() {
       });
 
       setUsers(users.map(u => u.id === user.id ? { ...u, ...updates } : u));
-      toast.success(`Staff role updated to ${newRole}${updates.access_code ? `. Access Code: ${updates.access_code}` : ''}`);
+      toast.success(`Staff role updated to ${roleLabel(newRole)}${updates.access_code ? `. Access Code: ${updates.access_code}` : ''}`);
       
-      if (newRole === 'customer') {
-        setUsers(users.filter(u => u.id !== user.id));
+      if (newRole === 'suspended') {
+        fetchUsers();
       }
     } catch (error: any) {
       reportError('S92103', error);
+    } finally {
+      setUpdatingId(null);
+    }
+  };
+
+  const handleUpdateAccess = async (user: any, level: number) => {
+    if (user.role === 'admin' || user.role === 'developer') {
+      toast.error("Admin Operations and Developer roles always have full access.");
+      return;
+    }
+    setUpdatingId(user.id);
+    try {
+      const response = await staffFetch("/api/admin/staff/update", {
+        method: "POST",
+        body: JSON.stringify({ userId: user.id, access_level: level }),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.error || "Failed to update access level");
+
+      await logActivity({
+        action: 'UPDATE_ROLE',
+        entityType: 'staff',
+        entityId: user.id,
+        metadata: {
+          previous_access_level: normalizeAccessLevel(user.access_level),
+          new_access_level: level,
+          user_email: user.email,
+          map_id: user.map_id,
+        },
+      });
+
+      setUsers(users.map(u => u.id === user.id ? { ...u, access_level: level } : u));
+      toast.success(`Access level set to ${level}`);
+    } catch (error: any) {
+      reportError('S92104', error);
     } finally {
       setUpdatingId(null);
     }
@@ -280,23 +347,19 @@ export default function AdminStaffPage() {
     
     setUpdatingId(user.id);
     try {
-      const now = new Date().toISOString();
-      const { error } = await supabase
-        .from("profiles")
-        .update({ 
-          staff_removed_at: now
-          // role remains the same, just marked as removed
-        })
-        .eq("id", user.id);
-
-      if (error) throw error;
+      const response = await staffFetch("/api/admin/staff/update", {
+        method: "POST",
+        body: JSON.stringify({ userId: user.id, remove: true }),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.error || "Failed to archive staff");
 
       await logActivity({
         action: 'REMOVE_STAFF',
         entityType: 'staff',
         entityId: user.id,
         metadata: {
-          removed_at: now,
+          removed_at: new Date().toISOString(),
           previous_role: user.role,
           user_email: user.email,
           map_id: user.map_id
@@ -381,6 +444,7 @@ export default function AdminStaffPage() {
                 />
               </div>
               
+              {canCreateStaff ? (
               <Dialog open={isCreateDialogOpen} onOpenChange={setIsCreateDialogOpen}>
                 <DialogTrigger asChild>
                   <Button className="blue-gradient text-white border-none font-black uppercase tracking-widest text-[10px] h-10 px-6 gap-2">
@@ -421,13 +485,13 @@ export default function AdminStaffPage() {
                         </div>
                         <div className="grid grid-cols-2 gap-4">
                           <div className="space-y-2">
-                            <Label className="text-[10px] font-black uppercase tracking-widest text-foreground/40">Role</Label>
+                            <Label className="text-[10px] font-black uppercase tracking-widest text-foreground/40">Staff Type</Label>
                             <Select value={formData.role} onValueChange={(v) => setFormData({...formData, role: v})}>
                               <SelectTrigger className="bg-white/5 border-white/10 text-sm font-bold h-11">
-                                <SelectValue placeholder="Select Role" />
+                                <SelectValue placeholder="Select Staff Type" />
                               </SelectTrigger>
                               <SelectContent className="bg-[#0a0a0a] border-white/10 text-white font-bold uppercase tracking-widest text-[10px]">
-                                {STAFF_ROLES.map((role) => (
+                                {CREATABLE_STAFF_ROLES.map((role) => (
                                   <SelectItem key={role} value={role}>
                                     {roleLabel(role)}
                                   </SelectItem>
@@ -436,16 +500,31 @@ export default function AdminStaffPage() {
                             </Select>
                           </div>
                           <div className="space-y-2">
-                            <Label className="text-[10px] font-black uppercase tracking-widest text-foreground/40">Initial Password</Label>
-                            <Input 
-                              type="password"
-                              placeholder="••••••••" 
-                              value={formData.password}
-                              onChange={(e) => setFormData({...formData, password: e.target.value})}
-                              className="bg-white/5 border-white/10 text-sm font-bold h-11"
-                              required
-                            />
+                            <Label className="text-[10px] font-black uppercase tracking-widest text-foreground/40">Access Level</Label>
+                            <Select value={String(formData.access_level)} onValueChange={(v) => setFormData({...formData, access_level: Number(v)})}>
+                              <SelectTrigger className="bg-white/5 border-white/10 text-sm font-bold h-11">
+                                <SelectValue placeholder="Select Level" />
+                              </SelectTrigger>
+                              <SelectContent className="bg-[#0a0a0a] border-white/10 text-white font-bold uppercase tracking-widest text-[10px]">
+                                {ACCESS_LEVELS.map((level) => (
+                                  <SelectItem key={level} value={String(level)}>
+                                    {ACCESS_LEVEL_LABELS[level]}
+                                  </SelectItem>
+                                ))}
+                              </SelectContent>
+                            </Select>
                           </div>
+                        </div>
+                        <div className="space-y-2">
+                          <Label className="text-[10px] font-black uppercase tracking-widest text-foreground/40">Initial Password</Label>
+                          <Input
+                            type="password"
+                            placeholder="••••••••"
+                            value={formData.password}
+                            onChange={(e) => setFormData({...formData, password: e.target.value})}
+                            className="bg-white/5 border-white/10 text-sm font-bold h-11"
+                            required
+                          />
                         </div>
                       </div>
   
@@ -506,6 +585,7 @@ export default function AdminStaffPage() {
                   </form>
                 </DialogContent>
               </Dialog>
+              ) : null}
             </div>
           </div>
 
@@ -562,6 +642,7 @@ export default function AdminStaffPage() {
                     <th className="p-6 text-[10px] font-black uppercase tracking-widest text-foreground/40">Staff Member</th>
                     <th className="p-6 text-[10px] font-black uppercase tracking-widest text-foreground/40">MAP ID</th>
                     <th className="p-6 text-[10px] font-black uppercase tracking-widest text-foreground/40">Role</th>
+                    <th className="p-6 text-[10px] font-black uppercase tracking-widest text-foreground/40">Access</th>
                     <th className="p-6 text-[10px] font-black uppercase tracking-widest text-foreground/40">Joined</th>
                     <th className="p-6 text-[10px] font-black uppercase tracking-widest text-foreground/40">Status</th>
                     <th className="p-6 text-[10px] font-black uppercase tracking-widest text-foreground/40">ERP</th>
@@ -572,12 +653,12 @@ export default function AdminStaffPage() {
                   {loading ? (
                     Array(5).fill(0).map((_, i) => (
                       <tr key={i} className="animate-pulse">
-                        <td colSpan={7} className="p-8 bg-white/[0.01]"></td>
+                        <td colSpan={8} className="p-8 bg-white/[0.01]"></td>
                       </tr>
                     ))
                   ) : filteredUsers.length === 0 ? (
                     <tr>
-                      <td colSpan={7} className="p-12 text-center text-foreground/40 font-bold uppercase tracking-widest text-sm">
+                      <td colSpan={8} className="p-12 text-center text-foreground/40 font-bold uppercase tracking-widest text-sm">
                         No staff members found
                       </td>
                     </tr>
@@ -617,6 +698,11 @@ export default function AdminStaffPage() {
                         </Badge>
                       </td>
                       <td className="p-6">
+                        <Badge variant="outline" className="border-white/10 bg-white/5 text-[10px] font-black uppercase tracking-widest">
+                          Level {normalizeAccessLevel(user.access_level)}
+                        </Badge>
+                      </td>
+                      <td className="p-6">
                         <div className="text-sm font-bold text-foreground/60 uppercase tracking-tighter italic">
                           {new Date(user.created_at).toLocaleDateString(undefined, { 
                             year: 'numeric', 
@@ -637,9 +723,14 @@ export default function AdminStaffPage() {
                         </div>
                       </td>
                       <td className="p-6">
-                        <ErpCredentialDialog user={user} />
+                        {canManageErp ? <ErpCredentialDialog user={user} /> : <span className="text-[10px] font-bold uppercase tracking-widest text-foreground/30">—</span>}
                       </td>
                       <td className="p-6 text-right">
+                        {!canManageStaff || user.role === 'admin' || user.role === 'developer' ? (
+                          <span className="text-[9px] font-bold uppercase tracking-widest text-foreground/30">
+                            {user.role === 'admin' || user.role === 'developer' ? "Protected" : "View only"}
+                          </span>
+                        ) : (
                         <DropdownMenu>
                           <DropdownMenuTrigger asChild>
                             <Button variant="ghost" size="icon" className="h-8 w-8 hover:bg-white/10 rounded-lg" disabled={updatingId === user.id}>
@@ -647,13 +738,8 @@ export default function AdminStaffPage() {
                             </Button>
                           </DropdownMenuTrigger>
                           <DropdownMenuContent align="end" className="bg-[#0a0a0a] border-white/10 text-white font-bold uppercase tracking-widest text-[10px]">
-                            {user.role === 'admin' ? (
-                              <div className="px-2 py-1.5 text-foreground/40 text-[9px] font-black uppercase tracking-widest italic">
-                                Admin access protected
-                              </div>
-                            ) : (
                               <>
-                                {STAFF_ROLES.filter((role) => role !== 'admin' && role !== user.role).map((role) => (
+                                {CREATABLE_STAFF_ROLES.filter((role) => role !== user.role).map((role) => (
                                   <DropdownMenuItem
                                     key={role}
                                     className="hover:bg-white/5 focus:bg-white/5 cursor-pointer flex items-center gap-2"
@@ -661,6 +747,16 @@ export default function AdminStaffPage() {
                                   >
                                     <ShieldCheck className={cn("h-3 w-3", role === 'technician' ? "text-blue-500" : "text-green-500")} />
                                     Set as {roleLabel(role)}
+                                  </DropdownMenuItem>
+                                ))}
+                                {ACCESS_LEVELS.filter((level) => level !== normalizeAccessLevel(user.access_level)).map((level) => (
+                                  <DropdownMenuItem
+                                    key={`level-${level}`}
+                                    className="hover:bg-white/5 focus:bg-white/5 cursor-pointer flex items-center gap-2"
+                                    onClick={() => handleUpdateAccess(user, level)}
+                                  >
+                                    <ShieldCheck className="h-3 w-3 text-cyan-400" />
+                                    Set Access Level {level}
                                   </DropdownMenuItem>
                                 ))}
                                 {user.role !== 'suspended' && (
@@ -680,9 +776,9 @@ export default function AdminStaffPage() {
                                   Archive Staff
                                 </DropdownMenuItem>
                               </>
-                            )}
                           </DropdownMenuContent>
                         </DropdownMenu>
+                        )}
                       </td>
                     </tr>
                   ))}
