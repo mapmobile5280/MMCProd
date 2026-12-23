@@ -1,14 +1,14 @@
 # Production Launch Tasks
 
 **Site:** https://mapmobileco.vercel.app  
-**Updated:** 2026-12-22  
+**Updated:** 2026-12-23  
 **Goal:** Make payments, products, shipping and booking fully work before hiring staff.
 
 ---
 
-## Current setup status (2026-12-22)
+## Current setup status (2026-12-23)
 
-**Production:** `https://mapmobileco.vercel.app` is live on commit `a61cd71`.  
+**Production:** `https://mapmobileco.vercel.app` is live on commit `18a4c32`.  
 New Resend, Surge and UPS shipper variables are saved in Vercel, but they were added after that deploy. They apply on the next deploy.
 
 ### Configured now
@@ -17,9 +17,9 @@ New Resend, Surge and UPS shipper variables are saved in Vercel, but they were a
 - **Resend email:** `RESEND_API_KEY` and `RESEND_FROM_EMAIL` (`MAPmobile <install@mobileaudiopros.com>`) are in Vercel Production and Preview and `.env.local`. A test email from `onboarding@resend.dev` arrived at `mapmobilecodenver@gmail.com`. `mobileaudiopros.com` is added to Resend with status `not_started`; the old `mapmobile.com` entry was removed.
 - **Surge SMS:** `SURGE_API_KEY` and `SURGE_ACCOUNT_ID` are in Vercel Production and Preview and `.env.local`. Account `MAPmobile Co` exists with time zone `America/Denver`. Only the demo number `+18339222290` exists; there is no real number or campaign yet.
 - **UPS:** `UPS_ENV=production` and `UPS_SHIPPER_*` for `MAPmobile Co`, `1801 California St, Denver, CO 80202` are in Vercel Production and Preview. UPS profile `mapmobilecodenver+ups@gmail.com` is verified, MFA is complete, and username is `mapmobileco`; the password is in `.env.local` as `UPS_PORTAL_PASSWORD`. UPS Developer Portal login works. Missing: `UPS_CLIENT_ID`, `UPS_CLIENT_SECRET` and `UPS_ACCOUNT_NUMBER`.
-- **Stripe:** Live account named `MAPmobile Co` exists. Onboarding is at the business-type step. Production still holds a test key; no live key or live webhook exists.
+- **Stripe:** Live account named `MAPmobile Co` exists. Onboarding is at the business-type step. The owner has an EIN for the tax ID step. Production still holds a test key; no live key or live webhook exists.
 - **Domain:** `mobileaudiopros.com` is not registered. The Cloudflare account has no zones and no saved billing profile. The domain is in the Cloudflare cart at $11.17 for the first year.
-- **Meet the Techs:** `/meet-the-techs` page, nav link, footer link and sitemap entry are added. The page shows three neutral "coming soon" cards because no real staff details exist yet. The portrait area is white by day and black at night, ready for transparent cutout photos.
+- **Meet the Techs:** `/meet-the-techs` is live at `https://mapmobileco.vercel.app/meet-the-techs`. The header ("Techs"), footer ("Meet the Techs") and sitemap links are live. The page shows three neutral "coming soon" cards because no real staff details exist yet. The portrait area is white by day and black at night, ready for transparent cutout photos.
 
 ### Remaining private steps (need the owner)
 
