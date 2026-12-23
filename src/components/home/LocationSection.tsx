@@ -7,6 +7,7 @@ import { MapPin, Phone, Calendar, Clock, X, ChevronLeft, ChevronRight, Loader2 }
 import Image from "next/image";
 import { motion, AnimatePresence } from "framer-motion";
 import { getAvailableSlots, Slot } from "@/lib/availability";
+import { BUSINESS_PHONE_TEL } from "@/lib/business-contact";
 import dynamic from "next/dynamic";
 
 const InstallMap = dynamic(() => import("@/components/ServiceNetworkMap"), { 
@@ -150,7 +151,7 @@ export default function LocationSection() {
                 Check Availability
               </Button>
               <Button asChild variant="outline" className="flex items-center justify-center gap-2 md:gap-4 px-4 md:px-6 h-12 md:h-14 rounded-xl border border-white/10 font-black uppercase tracking-widest text-[10px] md:text-sm bg-transparent hover:bg-white/5 w-full sm:w-auto">
-                <Link href="tel:+15551234567" className="flex items-center gap-2">
+                <Link href={BUSINESS_PHONE_TEL} className="flex items-center gap-2">
                   <Phone className="h-4 w-4 text-primary" /> Call or Text Us
                 </Link>
               </Button>

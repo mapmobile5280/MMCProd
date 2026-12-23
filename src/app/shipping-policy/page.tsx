@@ -16,7 +16,7 @@ export default function ShippingPolicy() {
             <Truck className="h-3 w-3" /> Delivery
           </div>
           <h1 className="text-4xl md:text-6xl font-black uppercase italic mb-6">Shipping Policy</h1>
-          <p className="text-foreground/60 font-medium">Last updated: {new Date().toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' })}</p>
+          <p className="text-foreground/60 font-medium">Last updated: December 23, 2026</p>
         </div>
 
         <div className="glass-card p-8 md:p-12 rounded-[2.5rem] border border-white/5 space-y-12">
@@ -62,8 +62,8 @@ export default function ShippingPolicy() {
             <div className="text-foreground/70 leading-relaxed font-medium space-y-4">
               <p>
                 Installation appointments are scheduled at checkout from the slots available in your area. Product-only
-                orders are packed and dispatched after payment clears; you receive tracking details by email as soon as
-                the carrier scans the parcel.
+                orders are packed and dispatched after payment clears. Contact us for the current shipping status and
+                any tracking number we have from the carrier.
               </p>
             </div>
           </section>

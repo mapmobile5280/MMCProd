@@ -15,7 +15,13 @@ const CONSOLE_PREFIX = "/admin";
  * and must not inherit any of it — the marketing nav was also the main public
  * pointer into the hub.
  */
-export function SiteFrame({ children }: { children: React.ReactNode }) {
+export function SiteFrame({
+  children,
+  assistantEnabled = false,
+}: {
+  children: React.ReactNode;
+  assistantEnabled?: boolean;
+}) {
   const pathname = usePathname() ?? "";
   const isTechRoute =
     pathname === TECH_PREFIX || pathname.startsWith(`${TECH_PREFIX}/`);
@@ -45,7 +51,7 @@ export function SiteFrame({ children }: { children: React.ReactNode }) {
         {children}
       </main>
       <Footer />
-      <AssistantWidget />
+      {assistantEnabled && <AssistantWidget />}
       <CookieBanner />
     </>
   );

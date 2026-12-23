@@ -25,6 +25,9 @@ export default function RootLayout({
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  // The assistant has no AI key in production yet. Keep its button hidden until
+  // OPENAI_API_KEY is configured.
+  const assistantEnabled = Boolean(process.env.OPENAI_API_KEY);
   return (
     <html lang="en" suppressHydrationWarning>
       <head>
@@ -60,7 +63,7 @@ export default function RootLayout({
             <ThemeProvider>
               <SoundProvider>
               <ProfileGate>
-                <SiteFrame>{children}</SiteFrame>
+                <SiteFrame assistantEnabled={assistantEnabled}>{children}</SiteFrame>
               </ProfileGate>
               <Toaster position="top-center" />
               </SoundProvider>

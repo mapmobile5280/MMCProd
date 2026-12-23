@@ -100,7 +100,7 @@ These items stop the public site from taking real orders or notifying customers.
 - [ ] Deploy and confirm `/api/shipping/rates` returns `upsConfigured: true` with live UPS rates.
 - [ ] Review the rate table: base fee $15, $0.85/lb, $6.50 residential surcharge. The standard row currently covers every state.
 - [ ] Decide whether the shop buys shipping labels in a carrier portal. The site does not buy labels or create carrier tracking numbers yet.
-- [ ] Update the shipping policy if it promises tracking emails that the site cannot send.
+- [x] Update the shipping policy if it promises tracking emails that the site cannot send. It now asks customers to contact us for shipping status and any tracking number from the carrier.
 
 ### Booking
 
@@ -118,7 +118,7 @@ These items stop the public site from taking real orders or notifying customers.
 
 - [x] Add `NEXT_PUBLIC_MAPBOX_ACCESS_TOKEN` and `MAPBOX_ACCESS_TOKEN` in Vercel Production and Preview.
 - [x] Confirm the production map loads with real Mapbox requests and no `pk.no-mapbox-token` placeholder.
-- [ ] Replace the placeholder home-page phone link `tel:+15551234567` with `BUSINESS_PHONE_TEL`.
+- [x] Replace the placeholder home-page phone link `tel:+15551234567` with `BUSINESS_PHONE_TEL`.
 - [ ] Check the support inbox: the site shows both `support@MAPmobile.com` and `install@MAPmobileco.com`. Pick one public support address, and use `mobileaudiopros.com` once the domain and inbox are ready.
 
 ### Core smoke test before hiring
@@ -137,6 +137,13 @@ These items stop the public site from taking real orders or notifying customers.
 ---
 
 ## 2. What was fixed in this pass
+
+### Launch fixes (2026-12-23)
+
+- Home-page phone button now uses `BUSINESS_PHONE_TEL` instead of the placeholder number.
+- Shipping Policy has a fixed “Last updated” date and no longer promises tracking emails the site cannot send.
+- The assistant widget is hidden unless `OPENAI_API_KEY` is configured.
+- Confirmed `.env.local` is not tracked in Git (only `.env.example` placeholders are), and `/api/dev/tech-location` returns 404 on production.
 
 ### Payment hardening (2026-12-23)
 
@@ -181,7 +188,7 @@ These items stop the public site from taking real orders or notifying customers.
 
 - [ ] Review Shipping Policy against the real checkout, carrier and tracking process.
 - [ ] Review Refund Policy, Terms of Service, Privacy Policy, Cookie Policy and Warranty pages with the business owner or counsel.
-- [ ] Fix the Shipping Policy “Last updated” date; it currently changes on every render.
+- [x] Fix the Shipping Policy “Last updated” date; it now shows December 23, 2026.
 - [ ] Publish business license, insurance and warranty contact details only if verified.
 - [ ] Check the cookie banner and analytics/consent behavior.
 
@@ -238,7 +245,7 @@ These items stop the public site from taking real orders or notifying customers.
 
 ### AI assistant, voice and other optional keys
 
-- [ ] Assistant is not configured in production. Add `OPENAI_API_KEY`, `OPENAI_MODEL`, `OPENAI_TTS_MODEL` and `OPENAI_TTS_VOICE`, or hide the assistant widget while unconfigured.
+- [x] Hide the assistant widget while unconfigured. It stays hidden when `OPENAI_API_KEY` is unset. Add `OPENAI_API_KEY`, `OPENAI_MODEL`, `OPENAI_TTS_MODEL` and `OPENAI_TTS_VOICE` and redeploy to show it.
 - [ ] Voice notes/assistant voice need `ELEVENLABS_API_KEY` and `ELEVENLABS_VOICE_ID` if enabled.
 - [ ] Optional background music keys are not set; leave off unless wanted.
 - [ ] Confirm the assistant never quotes unverified prices, stock or appointment times.
@@ -248,7 +255,7 @@ These items stop the public site from taking real orders or notifying customers.
 - [ ] Add an uptime/health check and alerting for checkout, webhook and database failures.
 - [ ] Run and verify a database backup and restore drill.
 - [ ] Confirm `.env.local` and production secrets are not in Git or logs.
-- [ ] Confirm dev-only endpoints are off in production: `DEV_GEO_JOYSTICK`, `/api/dev/tech-location` and `ALLOW_TEST_PROFILES`.
+- [x] Confirm dev-only endpoints are off in production: `/api/dev/tech-location` returns 404 on a production POST; `DEV_GEO_JOYSTICK` needs local development mode, and `ALLOW_TEST_PROFILES` is only read by the local seed script.
 - [ ] Confirm rate limits work for contact, payment, promo and guest access routes.
 - [ ] Confirm Stripe webhook retries are visible and failed events can be replayed.
 - [ ] Confirm Vercel cron logs and `CRON_SECRET` rotation plan.
