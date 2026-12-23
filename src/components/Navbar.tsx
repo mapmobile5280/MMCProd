@@ -73,6 +73,7 @@ export function Navbar() {
     { name: "Home", href: "/" },
     { name: "Installations", href: "/installations" },
     { name: "Products", href: "/products" },
+    { name: "Techs", href: "/meet-the-techs" },
     { name: "About", href: "/about" },
     { name: "Contact", href: "/contact" },
   ];

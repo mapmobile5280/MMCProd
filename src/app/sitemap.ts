@@ -10,6 +10,7 @@ const PUBLIC_PATHS: Array<{ path: string; priority: number }> = [
   { path: "/", priority: 1 },
   { path: "/products", priority: 0.9 },
   { path: "/installations", priority: 0.9 },
+  { path: "/meet-the-techs", priority: 0.7 },
   { path: "/book", priority: 0.8 },
   { path: "/about", priority: 0.6 },
   { path: "/contact", priority: 0.6 },

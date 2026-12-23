@@ -1,8 +1,38 @@
 # Production Launch Tasks
 
 **Site:** https://mapmobileco.vercel.app  
-**Updated:** 2026-12-20  
+**Updated:** 2026-12-22  
 **Goal:** Make payments, products, shipping and booking fully work before hiring staff.
+
+---
+
+## Current setup status (2026-12-22)
+
+**Production:** `https://mapmobileco.vercel.app` is live on commit `a61cd71`.  
+New Resend, Surge and UPS shipper variables are saved in Vercel, but they were added after that deploy. They apply on the next deploy.
+
+### Configured now
+
+- **Mapbox:** `NEXT_PUBLIC_MAPBOX_ACCESS_TOKEN` and `MAPBOX_ACCESS_TOKEN` are in Vercel Production and Preview. Production map requests succeed, with no `pk.no-mapbox-token` placeholder.
+- **Resend email:** `RESEND_API_KEY` and `RESEND_FROM_EMAIL` (`MAPmobile <install@mobileaudiopros.com>`) are in Vercel Production and Preview and `.env.local`. A test email from `onboarding@resend.dev` arrived at `mapmobilecodenver@gmail.com`. `mobileaudiopros.com` is added to Resend with status `not_started`; the old `mapmobile.com` entry was removed.
+- **Surge SMS:** `SURGE_API_KEY` and `SURGE_ACCOUNT_ID` are in Vercel Production and Preview and `.env.local`. Account `MAPmobile Co` exists with time zone `America/Denver`. Only the demo number `+18339222290` exists; there is no real number or campaign yet.
+- **UPS:** `UPS_ENV=production` and `UPS_SHIPPER_*` for `MAPmobile Co`, `1801 California St, Denver, CO 80202` are in Vercel Production and Preview. UPS profile `mapmobilecodenver+ups@gmail.com` is verified, MFA is complete, and username is `mapmobileco`; the password is in `.env.local` as `UPS_PORTAL_PASSWORD`. UPS Developer Portal login works. Missing: `UPS_CLIENT_ID`, `UPS_CLIENT_SECRET` and `UPS_ACCOUNT_NUMBER`.
+- **Stripe:** Live account named `MAPmobile Co` exists. Onboarding is at the business-type step. Production still holds a test key; no live key or live webhook exists.
+- **Domain:** `mobileaudiopros.com` is not registered. The Cloudflare account has no zones and no saved billing profile. The domain is in the Cloudflare cart at $11.17 for the first year.
+- **Meet the Techs:** `/meet-the-techs` page, nav link, footer link and sitemap entry are added. The page shows three neutral "coming soon" cards because no real staff details exist yet. The portrait area is white by day and black at night, ready for transparent cutout photos.
+
+### Remaining private steps (need the owner)
+
+1. **Register `mobileaudiopros.com`:** open Cloudflare checkout and enter the registrant legal name, phone, address and payment card. After the domain is in the Cloudflare account, add these Resend DNS records:
+   - TXT `resend._domainkey` — full DKIM value from Resend
+   - MX `send`, priority 10 → `feedback-smtp.us-east-1.amazonses.com`
+   - TXT `send` → `v=spf1 include:amazonses.com ~all`
+   - CNAME `rsend` → `send.forge.rmta.net`
+   Then verify the domain in Resend and send a test from `install@mobileaudiopros.com`.
+2. **Activate Stripe live mode:** finish onboarding with the legal business type, tax ID, bank account and phone code. Then create live keys and a live webhook at `https://mapmobileco.vercel.app/api/webhook/stripe`, and save them in Vercel.
+3. **Open the UPS shipping account:** add a credit card on the UPS “Open a Shipping Account” page, or supply an existing UPS shipping account number. Then create the Developer Portal app, add the Rating API product, and save `UPS_CLIENT_ID`, `UPS_CLIENT_SECRET` and `UPS_ACCOUNT_NUMBER`.
+4. **Enable real Surge SMS:** buy or register a local number, add billing, and complete the business/A2P campaign registration.
+5. **Add real tech profiles:** provide real technician names, transparent cutout photos (no background), roles, specialties and bios for `src/data/technicians.ts`. The page uses a white photo backdrop by day and a black backdrop at night.
 
 ---
 
@@ -10,8 +40,11 @@
 
 These items stop the public site from taking real orders or notifying customers.
 
-### Payments — Stripe is still in test mode
+### Payments — blocked until Stripe live activation
 
+- [x] Create the live Stripe account named `MAPmobile Co` and start onboarding.
+- [ ] Complete Stripe live onboarding with business type, tax ID, bank account and phone verification.
+- [ ] Create live API keys after activation.
 - [ ] Set `STRIPE_SECRET_KEY` to a live key (`sk_live_...` or `rk_live_...`) in Vercel Production.
 - [ ] Set `NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY` to the matching live publishable key (`pk_live_...`).
 - [ ] Redeploy after changing the keys.
@@ -39,14 +72,18 @@ These items stop the public site from taking real orders or notifying customers.
 - [ ] Confirm the Stripe Tax registrations in the live Stripe account match the policy above.
 - [ ] Review the fallback rate: `CO_TAX_FALLBACK_RATE_PERCENT` (optional override, default 8.81) and `TAX_FALLBACK_STATES` (default `CO`).
 
-### Email and SMS — confirmations are not configured in production
+### Email and SMS — keys saved; sending domain and real SMS still need setup
 
-- [ ] Add `RESEND_API_KEY` in Vercel Production.
-- [ ] Add `RESEND_FROM_EMAIL` using a verified sending domain (for example `MAPmobile <install@MAPmobileco.com>`).
+- [x] Add `RESEND_API_KEY` in Vercel Production and Preview.
+- [x] Add `RESEND_FROM_EMAIL` (`MAPmobile <install@mobileaudiopros.com>`) in Vercel Production and Preview.
+- [x] Create Surge account `MAPmobile Co`, set time zone `America/Denver`, and add `SURGE_API_KEY` and `SURGE_ACCOUNT_ID` in Vercel Production and Preview.
+- [x] Send one Resend test email to the account owner; it arrived in Gmail.
+- [ ] Register `mobileaudiopros.com` and add the Resend DNS records.
+- [ ] Verify `mobileaudiopros.com` in Resend (current status: `not_started`).
+- [ ] Deploy after the domain is verified so the saved keys take effect.
+- [ ] Buy or register a real Surge phone number and complete business/A2P campaign registration and billing.
 - [ ] Send a test appointment confirmation, reminder and reschedule notice.
 - [ ] Test guest access codes, contact-form notifications, admin messages and password reset/verification mail.
-- [ ] Add `SURGE_API_KEY` in Vercel Production for appointment SMS.
-- [ ] Add `SURGE_ACCOUNT_ID` only if the key can see more than one Surge account.
 - [ ] Confirm SMS opt-out language and opt-out handling.
 - [ ] Check Supabase Auth email delivery and rate limits for signup, verification and password reset.
 
@@ -55,8 +92,11 @@ These items stop the public site from taking real orders or notifying customers.
 - [x] Backfill product weights from the dealer catalog: 1,439 of 1,441 active products now have a weight.
 - [x] Stop charging the Colorado retail delivery fee twice.
 - [ ] Set a real weight for `Viper 350 PLUS — 1-Way Security and Keyless Entry Kit` (currently uses the 2.5 lb fallback). `Digital Test Product` is digital and needs no weight.
-- [ ] Decide on UPS live rates. UPS keys are not set in production, so checkout uses the internal rate table and shows the standard-shipping notice.
-- [ ] If live UPS rates are wanted, add `UPS_CLIENT_ID`, `UPS_CLIENT_SECRET`, `UPS_ACCOUNT_NUMBER`, `UPS_SHIPPER_NAME`, `UPS_SHIPPER_ADDRESS`, `UPS_SHIPPER_CITY`, `UPS_SHIPPER_STATE`, `UPS_SHIPPER_ZIP`, `UPS_SHIPPER_COUNTRY` and `UPS_ENV=production`.
+- [x] Set `UPS_ENV=production` and `UPS_SHIPPER_NAME`, `UPS_SHIPPER_ADDRESS`, `UPS_SHIPPER_CITY`, `UPS_SHIPPER_STATE`, `UPS_SHIPPER_ZIP`, `UPS_SHIPPER_COUNTRY` in Vercel Production and Preview.
+- [ ] Decide on UPS live rates. Checkout currently uses the internal rate table and shows the standard-shipping notice.
+- [ ] Open a UPS shipping account (needs a payment card) or supply an existing UPS account number; then create the Developer Portal app and add the Rating API product.
+- [ ] Add `UPS_CLIENT_ID`, `UPS_CLIENT_SECRET` and `UPS_ACCOUNT_NUMBER` in Vercel Production and Preview.
+- [ ] Deploy and confirm `/api/shipping/rates` returns `upsConfigured: true` with live UPS rates.
 - [ ] Review the rate table: base fee $15, $0.85/lb, $6.50 residential surcharge. The standard row currently covers every state.
 - [ ] Decide whether the shop buys shipping labels in a carrier portal. The site does not buy labels or create carrier tracking numbers yet.
 - [ ] Update the shipping policy if it promises tracking emails that the site cannot send.
@@ -75,10 +115,10 @@ These items stop the public site from taking real orders or notifying customers.
 
 ### Maps and contact details
 
-- [ ] Add `NEXT_PUBLIC_MAPBOX_ACCESS_TOKEN` in Vercel Production. Without it, the service map and tracking map use `pk.no-mapbox-token`.
-- [ ] Add `MAPBOX_ACCESS_TOKEN` for server-side technician routing if routing is enabled.
+- [x] Add `NEXT_PUBLIC_MAPBOX_ACCESS_TOKEN` and `MAPBOX_ACCESS_TOKEN` in Vercel Production and Preview.
+- [x] Confirm the production map loads with real Mapbox requests and no `pk.no-mapbox-token` placeholder.
 - [ ] Replace the placeholder home-page phone link `tel:+15551234567` with `BUSINESS_PHONE_TEL`.
-- [ ] Check the support inbox: the site shows both `support@MAPmobile.com` and `install@MAPmobileco.com`. Pick one public support address.
+- [ ] Check the support inbox: the site shows both `support@MAPmobile.com` and `install@MAPmobileco.com`. Pick one public support address, and use `mobileaudiopros.com` once the domain and inbox are ready.
 
 ### Core smoke test before hiring
 
@@ -112,6 +152,8 @@ These items stop the public site from taking real orders or notifying customers.
 
 ### Storefront content and catalog
 
+- [x] Add the `/meet-the-techs` page with profile cards and an about modal, plus nav, footer and sitemap links.
+- [ ] Replace the "coming soon" cards on `/meet-the-techs` with real staff profiles in `src/data/technicians.ts` and transparent cutout photos in `public/team/`.
 - [ ] Remove or deactivate `Digital Test Product` from the public catalog before launch.
 - [ ] Add real product images for `Soundstream SM-5.1500D` and `PAC-Audio LP5-4`; confirm the fallback image is acceptable in the meantime.
 - [ ] Review the 100 active products with zero stock. Hide them, restock them or keep them visible with an out-of-stock label.
