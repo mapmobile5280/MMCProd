@@ -3,7 +3,15 @@ import { stripe, stripeGatewayBlocked, stripeMode } from '@/lib/stripe';
 import { createClient } from '@supabase/supabase-js';
 import Stripe from 'stripe';
 import { getCustomerNumber } from '@/lib/customer-number';
-import { recordBookingPayment } from '@/lib/payment-settlement';
+import {
+  insertLedgerOnce,
+  isSettleableIntentType,
+  recordBookingPayment,
+  settleRestockingFee,
+  settleSplitCard,
+  settleTechnicianCharge,
+} from '@/lib/payment-settlement';
+import { createReviewOrder, settleDigitalPurchase } from '@/lib/payment-records';
 import { redeemBookingPromo } from '@/lib/promo';
 import { billablePaidAmount, depositFor, round2, type LedgerRow } from '@/lib/payment-plans';
 import { saveCardOnFileFromPaymentIntent } from '@/lib/card-on-file';
@@ -101,27 +109,140 @@ export async function POST(request: NextRequest) {
 }
 
 async function processPayment(metadata: Stripe.Metadata, paymentId: string, amountCents: number, email?: string) {
-  // These intents settle through their own route and already hold a ledger row:
-  // a card authorization is never captured here, a technician charge is
-  // recorded by its confirm step, and the card part of an in-store split is
-  // written by the split route with its tender, salesman and note.
-  if (
-    metadata.type === 'card_hold' ||
-    metadata.type === 'technician_additional_charge' ||
-    metadata.type === 'in_store_split_card' ||
-    metadata.type === 'restocking_fee'
-  )
+  const type = String(metadata.type || '');
+  const amount = amountCents / 100;
+
+  // Digital products are normal orders too: Product Only, with a ledger row,
+  // so they show in admin and can be refunded through the website.
+  if (type === 'digital_product') {
+    const result = await settleDigitalPurchase(paymentId, amountCents, metadata, email);
+    if (!result.ok) throw new Error(`Failed to settle digital purchase: ${result.error}`);
     return;
+  }
 
-  // Handle Booking
   if (metadata.booking_id) {
-    await handleBookingPayment(paymentId, metadata.booking_id, amountCents, metadata, email);
+    const bookingId = metadata.booking_id;
+
+    // A card authorization becomes money only when it is captured; at that
+    // point it is the same late-cancellation fee as a normal restocking charge.
+    if (type === 'card_hold' || type === 'restocking_fee') {
+      const result = await settleRestockingFee({
+        bookingId,
+        paymentIntentId: paymentId,
+        amount,
+        metadata: {
+          policy_version: metadata.policy_version || undefined,
+          restocking_fee_attempt: metadata.attempt || undefined,
+        },
+      });
+      if (!result.ok) {
+        if (result.error === 'Booking not found') {
+          await createReviewOrder(paymentId, amountCents, metadata, email, 'booking_not_found');
+          return;
+        }
+        throw new Error(`Failed to settle restocking fee: ${result.error}`);
+      }
+      if (!result.alreadyRecorded) {
+        await supabase.from('audits').insert({
+          action: 'RESTOCKING_FEE',
+          entity_type: 'booking',
+          entity_id: bookingId,
+          metadata: { amount, payment_intent_id: paymentId, source: 'stripe_webhook' },
+        });
+      }
+      return;
+    }
+
+    if (type === 'technician_additional_charge') {
+      const result = await settleTechnicianCharge({
+        bookingId,
+        paymentIntentId: paymentId,
+        amount,
+        notes: metadata.notes || null,
+        performedBy: metadata.performed_by || null,
+      });
+      if (!result.ok) {
+        if (result.error === 'Booking not found') {
+          await createReviewOrder(paymentId, amountCents, metadata, email, 'booking_not_found');
+          return;
+        }
+        throw new Error(`Failed to settle technician charge: ${result.error}`);
+      }
+      if (!result.alreadyRecorded) {
+        await supabase.from('audits').insert({
+          action: 'PURCHASE',
+          entity_type: 'payment',
+          entity_id: bookingId,
+          metadata: {
+            payment_intent_id: paymentId,
+            amount,
+            payment_type: 'technician_additional_charge',
+            notes: metadata.notes || '',
+            new_total_amount: result.newTotalAmount,
+            source: 'stripe_webhook',
+          },
+        });
+      }
+      return;
+    }
+
+    if (type === 'in_store_split_card') {
+      const notes = [
+        `In-store split (card) · job ${bookingId.slice(0, 8)}`,
+        metadata.salesman ? `salesman ${metadata.salesman}` : null,
+        metadata.note || null,
+        metadata.operator_email ? `by ${metadata.operator_email}` : null,
+      ]
+        .filter(Boolean)
+        .join(' · ')
+        .slice(0, 300);
+      const result = await settleSplitCard({
+        bookingId,
+        paymentIntentId: paymentId,
+        amount,
+        performedBy: metadata.operator_id || null,
+        performerMapId: metadata.salesman || null,
+        notes,
+      });
+      if (!result.ok) {
+        if (result.error === 'Booking not found') {
+          await createReviewOrder(paymentId, amountCents, metadata, email, 'booking_not_found');
+          return;
+        }
+        throw new Error(`Failed to settle in-store card payment: ${result.error}`);
+      }
+      if (!result.alreadyRecorded) {
+        await supabase.from('audits').insert({
+          action: 'PURCHASE',
+          entity_type: 'booking',
+          entity_id: bookingId,
+          metadata: {
+            amount,
+            payment_id: paymentId,
+            payment_type: 'in_store_split_card',
+            source: 'stripe_webhook',
+          },
+        });
+      }
+      return;
+    }
+
+    // Booking, deposit, arrival fee, split payment and cart-with-install all
+    // share the one idempotent ledger rule.
+    await handleBookingPayment(paymentId, bookingId, amountCents, metadata, email);
+    return;
   }
 
-  // Handle Cart Items (if no booking_id, it's a cart-only purchase)
-  if (metadata.cart_items && !metadata.booking_id) {
+  // Legacy cart-only purchase with no booking_id yet.
+  if (metadata.cart_items) {
     await handleCartPurchase(paymentId, metadata.cart_items, amountCents, metadata, email);
+    return;
   }
+
+  // Every successful PaymentIntent must leave a record. Unknown or incomplete
+  // metadata creates a flagged review order instead of disappearing silently.
+  const review = await createReviewOrder(paymentId, amountCents, metadata, email, 'unknown_payment_type');
+  if (!review.ok) throw new Error(`Failed to record unmatched payment: ${review.error}`);
 }
 
 async function handleCartPurchase(paymentId: string, cartItemsStr: string, amountCents: number, metadata: Stripe.Metadata, stripeEmail?: string) {
@@ -130,20 +251,23 @@ async function handleCartPurchase(paymentId: string, cartItemsStr: string, amoun
     cartItems = JSON.parse(cartItemsStr);
   } catch {
     console.error('Failed to parse cart_items');
+    await createReviewOrder(paymentId, amountCents, metadata, stripeEmail, 'invalid_cart_metadata');
     return;
   }
 
   if (!Array.isArray(cartItems) || cartItems.length === 0) {
     console.error('Invalid cart_items');
+    await createReviewOrder(paymentId, amountCents, metadata, stripeEmail, 'invalid_cart_metadata');
     return;
   }
 
   // Stripe can deliver the same event twice. One payment must make one order,
-  // so an order already saved for this intent is returned unchanged.
+  // so an order already saved for this intent is returned unchanged. The unique
+  // index on stripe_payment_id also blocks a racing delivery at the database.
   const { data: existingOrder } = await supabase
     .from('bookings')
     .select('id')
-    .eq('metadata->>stripe_payment_id', paymentId)
+    .eq('stripe_payment_id', paymentId)
     .maybeSingle();
   if (existingOrder) {
     console.info('Cart purchase already recorded for intent:', paymentId);
@@ -158,6 +282,7 @@ async function handleCartPurchase(paymentId: string, cartItemsStr: string, amoun
 
   if (productsError || !products) {
     console.error('Failed to fetch products:', productsError);
+    await createReviewOrder(paymentId, amountCents, metadata, stripeEmail, 'cart_products_missing');
     return;
   }
 
@@ -180,14 +305,19 @@ async function handleCartPurchase(paymentId: string, cartItemsStr: string, amoun
       customer_legal_name: metadata.guest_name || null,
       scheduled_time: 'No Installation',
       install_type: 'Product Only',
+      stripe_payment_id: paymentId,
       metadata: { ...metadata, stripe_payment_id: paymentId }
     })
     .select()
     .single();
 
   if (bookingError) {
+    if (bookingError.code === '23505' || /duplicate key/i.test(bookingError.message || '')) {
+      console.info('Cart purchase already recorded for intent:', paymentId);
+      return;
+    }
     console.error('Failed to create booking for cart purchase:', bookingError);
-    return;
+    throw new Error(`Failed to create booking for cart purchase: ${bookingError.message}`);
   }
 
   await redeemBookingPromo(supabase, booking.id);
@@ -218,24 +348,19 @@ async function handleCartPurchase(paymentId: string, cartItemsStr: string, amoun
     }
   }
 
-  // Keep the payment ledger complete for product-only orders. ON CONFLICT
-  // makes this idempotent if Stripe delivers the event more than once.
-  const { error: paymentRecordError } = await supabase
-    .from('booking_payments')
-    .upsert(
-      {
-        booking_id: booking.id,
-        payment_intent_id: paymentId,
-        amount: amountCents / 100,
-        status: 'succeeded',
-        payment_type: 'full',
-        payment_method: 'card',
-      },
-      { onConflict: 'payment_intent_id', ignoreDuplicates: true }
-    );
+  // Keep the payment ledger complete for product-only orders. The unique
+  // constraint makes this idempotent if Stripe delivers the event more than once.
+  const paymentRecord = await insertLedgerOnce({
+    booking_id: booking.id,
+    payment_intent_id: paymentId,
+    amount: amountCents / 100,
+    status: 'succeeded',
+    payment_type: 'full',
+    payment_method: 'card',
+  });
 
-  if (paymentRecordError) {
-    console.error('Failed to record cart purchase payment:', paymentRecordError);
+  if (!paymentRecord.ok) {
+    throw new Error(`Failed to record cart purchase payment: ${paymentRecord.error}`);
   }
 
   // Log Audit for Purchase
@@ -455,6 +580,7 @@ async function handleBookingPayment(paymentId: string, bookingId: string, amount
 
     if (bookingFetchError || !booking) {
       console.error('Booking not found:', bookingId);
+      await createReviewOrder(paymentId, amountCents, metadata, stripeEmail, 'booking_not_found');
       return;
     }
 
@@ -571,6 +697,20 @@ async function handleBookingPayment(paymentId: string, bookingId: string, amount
         customer_number: customerNumber
       }
     });
+
+    if (!settlement.alreadyRecorded && metadata.type && !isSettleableIntentType(metadata.type)) {
+      await supabase.from('audits').insert({
+        action: 'PAYMENT_REVIEW',
+        entity_type: 'booking',
+        entity_id: bookingId,
+        metadata: {
+          payment_intent_id: paymentId,
+          amount: capturedAmount,
+          reason: 'unknown_intent_type',
+          intent_type: metadata.type,
+        },
+      });
+    }
 
     if (!updateError && confirmsBooking && !booking.metadata?.appointment_confirmation_sent_at) {
       try {

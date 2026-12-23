@@ -26,7 +26,10 @@ const TECH = "22222222-2222-4222-8222-222222222222";
 const MANAGER = "33333333-3333-4333-8333-333333333333";
 
 const db = new ScratchSupabase({
-  unique: [{ table: "booking_payments", column: "payment_intent_id" }],
+  unique: [
+    { table: "booking_payments", column: "payment_intent_id" },
+    { table: "bookings", column: "stripe_payment_id" },
+  ],
 });
 
 let cookieUser: { id: string; email: string } | null = null;
@@ -763,6 +766,7 @@ describe("technician payment routes", () => {
 
   test("the signed-in technician is credited, not a name sent by the browser", async () => {
     const booking = seedBooking({ total_amount: 100, paid_amount: 20 });
+    seedLedger(booking.id, [{ amount: 20, payment_type: "full" }]);
     seedIntent("pi_tech_ok", {
       amount: 2500,
       status: "succeeded",
@@ -786,8 +790,8 @@ describe("technician payment routes", () => {
 
     expect(response.status).toBe(200);
     const rows = ledgerRows(booking.id);
-    expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({
+    expect(rows).toHaveLength(2);
+    expect(rows.find((row) => row.payment_intent_id === "pi_tech_ok")).toMatchObject({
       amount: 25,
       payment_type: "additional",
       performed_by: TECH,
@@ -874,20 +878,85 @@ describe("POST /api/webhook/stripe", () => {
     expect(ledgerRows(booking.id)).toHaveLength(0);
   });
 
-  test("handled-elsewhere intent types never settle through the webhook", async () => {
-    const booking = seedBooking({ paid_amount: 0, payment_status: "unpaid", total_amount: 100 });
-    const types = [
-      "card_hold",
-      "technician_additional_charge",
-      "in_store_split_card",
-      "restocking_fee",
+  test("special intent types settle once through the webhook and duplicates are blocked", async () => {
+    const booking = seedBooking({
+      paid_amount: 0,
+      payment_status: "unpaid",
+      total_amount: 100,
+      technician_notes: null,
+    });
+    const cases = [
+      { type: "restocking_fee", amount: 2500 },
+      { type: "technician_additional_charge", amount: 2500 },
+      { type: "in_store_split_card", amount: 2500 },
+      { type: "card_hold", amount: 2000 },
     ];
 
-    for (const type of types) {
+    // Deliver every event twice, like a Stripe webhook retry.
+    for (const entry of cases) {
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        webhookEvent = stripeEvent("payment_intent.succeeded", {
+          id: `pi_${entry.type}`,
+          amount: entry.amount,
+          metadata: { type: entry.type, booking_id: booking.id },
+        });
+        const req = request("/api/webhook/stripe", { body: {} });
+        req.headers.set("stripe-signature", "sig_test");
+        const response = await webhookRoute(req);
+        expect(response.status).toBe(200);
+      }
+    }
+
+    const rows = ledgerRows(booking.id);
+    expect(rows).toHaveLength(4);
+    expect(rows.find((row) => row.payment_intent_id === "pi_technician_additional_charge")).toMatchObject({
+      amount: 25,
+      payment_type: "additional",
+    });
+    expect(rows.find((row) => row.payment_intent_id === "pi_in_store_split_card")).toMatchObject({
+      amount: 25,
+      payment_type: "split_card",
+    });
+    expect(rows.find((row) => row.payment_intent_id === "pi_restocking_fee")).toMatchObject({
+      amount: 25,
+      payment_type: "restocking_fee",
+    });
+    expect(rows.find((row) => row.payment_intent_id === "pi_card_hold")).toMatchObject({
+      amount: 20,
+      payment_type: "restocking_fee",
+    });
+    expect(db.row("bookings", booking.id)).toMatchObject({
+      total_amount: 125,
+      paid_amount: 50,
+      payment_status: "partial",
+    });
+  });
+
+  test("store credit applied at checkout is recorded as its own tender row", async () => {
+    const booking = seedBooking({
+      paid_amount: 0,
+      payment_status: "unpaid",
+      status: "pending",
+      total_amount: 100,
+      metadata: {
+        appointment_confirmation_sent_at: "2026-12-01T00:00:00.000Z",
+        store_credit_amount: 30,
+        store_credit_id: "promo-credit-1",
+        store_credit_code: "CREDIT-ABC123",
+        promo_source: "store_credit",
+      },
+    });
+
+    for (let attempt = 0; attempt < 2; attempt += 1) {
       webhookEvent = stripeEvent("payment_intent.succeeded", {
-        id: `pi_${type}`,
-        amount: 2500,
-        metadata: { type, booking_id: booking.id },
+        id: "pi_card_with_credit",
+        amount: 7000,
+        metadata: {
+          type: "cart_purchase",
+          booking_id: booking.id,
+          booking_amount: "70",
+          total_booking_amount: "100",
+        },
       });
       const req = request("/api/webhook/stripe", { body: {} });
       req.headers.set("stripe-signature", "sig_test");
@@ -895,12 +964,130 @@ describe("POST /api/webhook/stripe", () => {
       expect(response.status).toBe(200);
     }
 
-    expect(ledgerRows(booking.id)).toHaveLength(0);
-    expect(db.row("bookings", booking.id)).toMatchObject({
-      paid_amount: 0,
-      payment_status: "unpaid",
+    const rows = ledgerRows(booking.id);
+    expect(rows).toHaveLength(2);
+    expect(rows.find((row) => row.payment_intent_id === "pi_card_with_credit")).toMatchObject({
+      amount: 70,
       payment_method: "card",
     });
+    expect(rows.find((row) => row.payment_intent_id === "store-credit-apply-promo-credit-1")).toMatchObject({
+      amount: 30,
+      payment_method: "store_credit",
+      payment_type: "store_credit",
+    });
+    expect(db.row("bookings", booking.id)).toMatchObject({
+      paid_amount: 100,
+      payment_status: "paid",
+      status: "confirmed",
+    });
+  });
+
+  test("a digital product PaymentIntent creates one order, one item and one ledger row", async () => {
+    const productId = "7d1a9c1e-0001-4d1a-8a1a-000000000001";
+    db.seed("products", [
+      {
+        id: productId,
+        name: "Digital Test",
+        price: 1,
+        is_digital: true,
+        active: true,
+        stock_quantity: 0,
+      },
+    ]);
+
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      webhookEvent = stripeEvent("payment_intent.succeeded", {
+        id: "pi_digital_test",
+        amount: 100,
+        metadata: {
+          type: "digital_product",
+          product_id: productId,
+          product_name: "Digital Test",
+          is_digital: "true",
+          test_product: "true",
+          user_id: OWNER,
+          customer_email: "owner@example.test",
+        },
+      });
+      const req = request("/api/webhook/stripe", { body: {} });
+      req.headers.set("stripe-signature", "sig_test");
+      const response = await webhookRoute(req);
+      expect(response.status).toBe(200);
+    }
+
+    const orders = db.rows("bookings").filter((row) => row.stripe_payment_id === "pi_digital_test");
+    expect(orders).toHaveLength(1);
+    expect(orders[0]).toMatchObject({
+      user_id: OWNER,
+      total_amount: 1,
+      paid_amount: 1,
+      payment_status: "paid",
+      status: "confirmed",
+      install_type: "Product Only",
+      scheduled_time: "No Installation",
+    });
+    expect(orders[0].metadata).toMatchObject({
+      source: "digital_purchase",
+      product_id: productId,
+      is_digital: true,
+    });
+
+    const items = db.rows("booking_items").filter((row) => row.booking_id === orders[0].id);
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({ product_id: productId, quantity: 1, price: 1 });
+
+    const rows = ledgerRows(orders[0].id);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      payment_intent_id: "pi_digital_test",
+      amount: 1,
+      payment_type: "full",
+      status: "succeeded",
+    });
+
+    const audits = db
+      .rows("audits")
+      .filter((row) => row.entity_id === orders[0].id && row.action === "PURCHASE");
+    expect(audits).toHaveLength(1);
+  });
+
+  test("a successful PaymentIntent with unknown metadata creates a flagged review order", async () => {
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      webhookEvent = stripeEvent("payment_intent.succeeded", {
+        id: "pi_mystery",
+        amount: 4200,
+        receipt_email: "guest@example.test",
+        metadata: { type: "mystery_charge" },
+      });
+      const req = request("/api/webhook/stripe", { body: {} });
+      req.headers.set("stripe-signature", "sig_test");
+      const response = await webhookRoute(req);
+      expect(response.status).toBe(200);
+    }
+
+    const orders = db.rows("bookings").filter((row) => row.stripe_payment_id === "pi_mystery");
+    expect(orders).toHaveLength(1);
+    expect(orders[0]).toMatchObject({
+      customer_email: "guest@example.test",
+      total_amount: 42,
+      paid_amount: 42,
+      payment_status: "paid",
+      status: "pending",
+    });
+    expect(orders[0].metadata).toMatchObject({
+      source: "payment_review",
+      needs_review: true,
+      review_reason: "unknown_payment_type",
+    });
+
+    const rows = ledgerRows(orders[0].id);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ amount: 42, payment_intent_id: "pi_mystery" });
+
+    const reviews = db
+      .rows("audits")
+      .filter((row) => row.entity_id === orders[0].id && row.action === "PAYMENT_REVIEW");
+    expect(reviews).toHaveLength(1);
   });
 
   test("a matching payment event still settles the booking", async () => {

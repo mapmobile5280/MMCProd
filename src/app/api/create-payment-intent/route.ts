@@ -10,7 +10,7 @@ import { findOrCreateStripeCustomer } from '@/lib/stripe-customer';
 import { calculateOrderTax } from '@/lib/stripe-tax';
 import { CARD_ON_FILE_POLICY_VERSION } from '@/lib/restocking-policy';
 import { guardPaymentRequest } from '@/lib/payment-guard';
-import { reserveBookingPromo, resolvePromo } from '@/lib/promo';
+import { redeemBookingPromo, reserveBookingPromo, resolvePromo } from '@/lib/promo';
 import { incompleteProfileResponse } from '@/lib/require-profile';
 import { quoteShippingFee, type ShippingQuote, type ShippingRateRowLike } from '@/lib/shipping-rate-match';
 import { findBookingSlotConflict } from '@/lib/availability-server';
@@ -284,6 +284,8 @@ async function failAndCleanup(bookingId: string, message: string, status = 500) 
 type ArrivalFeeCharge = {
   bookingId: string;
   totalAmount: number;
+  /** Order total stored on the booking when the card part differs (store credit). */
+  bookingTotal?: number;
   paidAmount?: number;
   receiptEmail?: string | null;
   serviceName?: string | null;
@@ -328,7 +330,7 @@ async function createArrivalIntent(charge: ArrivalFeeCharge) {
       deposit_cents: String(Math.round(depositAmount * 100)),
       arrival_fee_cents: String(Math.round(ARRIVAL_FEE * 100)),
       remaining_balance: String(remainingBalance),
-      total_booking_amount: String(totalAmount),
+      total_booking_amount: String(charge.bookingTotal ?? totalAmount),
       ...(charge.serviceName ? { service_name: charge.serviceName } : {}),
       ...(charge.vehicleInfo ? { vehicle: charge.vehicleInfo } : {}),
       ...(charge.locationInfo ? { location: charge.locationInfo } : {}),
@@ -770,8 +772,9 @@ export async function POST(request: NextRequest) {
 
       // A promo code is re-checked against the database subtotal, never the
       // subtotal the browser sent, so a tampered cart cannot inflate a discount.
-      let promo: { id: string; code: string } | null = null;
+      let promo: { id: string; code: string; source: string } | null = null;
       let promoDiscount = 0;
+      let requestedStoreCredit = 0;
 
       if (promoCode) {
         const promoResult = await resolvePromo(supabase, promoCode, {
@@ -784,8 +787,16 @@ export async function POST(request: NextRequest) {
           return NextResponse.json({ error: promoResult.error }, { status: 400 });
         }
 
-        promo = { id: promoResult.promo.id, code: promoResult.promo.code };
-        promoDiscount = promoResult.discount;
+        const source = String(promoResult.promo.source || '');
+        promo = { id: promoResult.promo.id, code: promoResult.promo.code, source };
+        // Store credit, gift cards and service credits are tenders, not
+        // discounts. The order keeps its full total and the credit is recorded
+        // as its own ledger row beside the card charge.
+        if (['store_credit', 'gift_card', 'service_credit'].includes(source)) {
+          requestedStoreCredit = promoResult.discount;
+        } else {
+          promoDiscount = promoResult.discount;
+        }
       }
 
       // Shipping is priced here, from the rate table and the delivery address.
@@ -860,10 +871,20 @@ export async function POST(request: NextRequest) {
 
       const taxAmount = taxResult.tax.taxAmount;
       const total = round2(Math.max(0, priced.subtotal - promoDiscount) + shipping + taxAmount);
+      const storeCreditApplied = round2(Math.min(requestedStoreCredit, total));
+      const cardTotal = round2(Math.max(0, total - storeCreditApplied));
+      const promoValue = round2(promoDiscount + storeCreditApplied);
 
       if (Math.round(total * 100) < MIN_CHARGE_CENTS) {
         return NextResponse.json(
           { error: 'Order total must be at least $0.50' },
+          { status: 400 }
+        );
+      }
+
+      if (cardTotal > 0 && Math.round(cardTotal * 100) < MIN_CHARGE_CENTS) {
+        return NextResponse.json(
+          { error: 'After store credit, at least $0.50 must be paid by card.' },
           { status: 400 }
         );
       }
@@ -916,7 +937,11 @@ export async function POST(request: NextRequest) {
             product_subtotal: priced.productSubtotal,
             promo_code: promo?.code || null,
             promo_id: promo?.id || null,
-            promo_discount: promoDiscount,
+            promo_discount: promoValue,
+            promo_source: promo?.source || null,
+            store_credit_amount: storeCreditApplied,
+            store_credit_code: storeCreditApplied > 0 ? promo?.code || null : null,
+            store_credit_id: storeCreditApplied > 0 ? promo?.id || null : null,
             shipping_fee: shipping,
             tax_amount: taxAmount,
             tax_calculation_id: taxResult.tax.calculationId,
@@ -952,7 +977,7 @@ export async function POST(request: NextRequest) {
           bookingId: booking.id,
           userId: user?.id || null,
           email: user?.email || details.guestEmail || null,
-          discount: promoDiscount,
+          discount: promoValue,
           expiresAt:
             booking.expires_at || new Date(Date.now() + CHECKOUT_TTL_MS).toISOString(),
         });
@@ -965,12 +990,67 @@ export async function POST(request: NextRequest) {
         console.error('Failed to create booking items:', itemsError);
       }
 
+      // Store credit covers the whole order: no card charge, but the same
+      // order and ledger record are still written.
+      if (plan === 'full' && cardTotal <= 0 && partialAmount === undefined) {
+        const creditReference = `store-credit-apply-${promo?.id || booking.id}`;
+        const { error: creditError } = await supabase.from('booking_payments').insert({
+          booking_id: booking.id,
+          payment_intent_id: creditReference,
+          amount: storeCreditApplied,
+          payment_method: 'store_credit',
+          payment_type: 'store_credit',
+          status: 'succeeded',
+          notes: `Store credit ${promo?.code || ''} applied to order`.trim(),
+        });
+        if (creditError && creditError.code !== '23505' && !/duplicate key/i.test(creditError.message || '')) {
+          console.error('Failed to record store credit payment:', creditError);
+          return failAndCleanup(booking.id, 'The store credit payment could not be recorded. Please try again.', 500);
+        }
+
+        await redeemBookingPromo(supabase, booking.id);
+        await supabase
+          .from('bookings')
+          .update({
+            paid_amount: storeCreditApplied,
+            payment_status: 'paid',
+            status: 'confirmed',
+            payment_method: 'store_credit',
+            expires_at: null,
+          })
+          .eq('id', booking.id);
+
+        await supabase.from('audits').insert({
+          action: 'PURCHASE',
+          entity_type: 'booking',
+          entity_id: booking.id,
+          metadata: {
+            amount: storeCreditApplied,
+            type: 'store_credit',
+            promo_code: promo?.code || null,
+            total_amount: total,
+            customer_number: null,
+          },
+        });
+
+        return NextResponse.json({
+          paidByCredit: true,
+          bookingId: booking.id,
+          amount: 0,
+          storeCredit: storeCreditApplied,
+          totalAmount: total,
+          subtotal: priced.subtotal,
+          discount: 0,
+          shippingFee: shipping,
+        });
+      }
+
       // Split payment: any amount up to what this plan charges today is taken
       // now and the booking stays pending. A full payment can be divided across
       // several charges, and so can the 30% down payment: once the deposit is
       // covered, the scheduled job is confirmed.
-      const totalCents = Math.round(total * 100);
-      const depositCents = Math.round(depositDue(total) * 100);
+      const totalCents = Math.round(cardTotal * 100);
+      const depositCents = Math.round(depositDue(cardTotal) * 100);
       const splitCapCents = plan === 'deposit' ? depositCents : totalCents;
       const requestedCents = Math.round(Number(partialAmount) * 100);
       const wantsSplit =
@@ -1030,7 +1110,12 @@ export async function POST(request: NextRequest) {
             booking_amount: String(requestedCents / 100),
             total_booking_amount: String(total),
             promo_code: promo?.code || '',
-            promo_discount: String(promoDiscount),
+            promo_id: promo?.id || '',
+            promo_source: promo?.source || '',
+            promo_discount: String(promoValue),
+            store_credit_amount: String(storeCreditApplied),
+            store_credit_code: storeCreditApplied > 0 ? promo?.code || '' : '',
+            store_credit_id: storeCreditApplied > 0 ? promo?.id || '' : '',
             remaining_after_this: String(remainingBalance),
             guest_email: details.guestEmail || '',
             guest_name: details.guestName || '',
@@ -1064,11 +1149,12 @@ export async function POST(request: NextRequest) {
           );
         }
 
-        const { paymentIntent, amountDue, depositAmount, feeAmount, totalAmount, remainingBalance } =
+        const { paymentIntent, amountDue, depositAmount, feeAmount, remainingBalance } =
           await createArrivalIntent({
             bookingId: booking.id,
             customerId: stripeCustomer?.id,
-            totalAmount: total,
+            totalAmount: cardTotal,
+            bookingTotal: total,
             receiptEmail: user?.email || details.guestEmail,
             guestEmail: details.guestEmail,
             guestName: details.guestName,
@@ -1084,7 +1170,7 @@ export async function POST(request: NextRequest) {
           amount: amountDue,
           depositAmount,
           arrivalFee: feeAmount,
-          totalAmount,
+          totalAmount: total,
           remainingBalance,
           subtotal: priced.subtotal,
           shippingFee: shipping,
@@ -1101,8 +1187,8 @@ export async function POST(request: NextRequest) {
             );
           }
 
-          const depositAmount = depositDue(total);
-          const remainingBalance = Math.max(0, round2(total - depositAmount));
+          const depositAmount = depositDue(cardTotal);
+          const remainingBalance = Math.max(0, round2(cardTotal - depositAmount));
           const paymentIntent = await createIntent({
             amount: Math.round(depositAmount * 100),
             currency: 'usd',
@@ -1119,6 +1205,13 @@ export async function POST(request: NextRequest) {
               booking_amount: String(depositAmount),
               remaining_balance: String(remainingBalance),
               total_booking_amount: String(total),
+              promo_code: promo?.code || '',
+              promo_id: promo?.id || '',
+              promo_source: promo?.source || '',
+              promo_discount: String(promoValue),
+              store_credit_amount: String(storeCreditApplied),
+              store_credit_code: storeCreditApplied > 0 ? promo?.code || '' : '',
+              store_credit_id: storeCreditApplied > 0 ? promo?.id || '' : '',
               card_on_file_consent: String(Boolean(details.cardOnFileConsent)),
               card_on_file_policy_version: details.cardOnFilePolicyVersion || CARD_ON_FILE_POLICY_VERSION,
               tax_amount: String(taxAmount),
@@ -1140,7 +1233,7 @@ export async function POST(request: NextRequest) {
         }
 
         const paymentIntent = await createIntent({
-          amount: Math.round(total * 100),
+          amount: Math.round(cardTotal * 100),
           currency: 'usd',
           automatic_payment_methods: { enabled: true },
           ...(stripeCustomer
@@ -1159,9 +1252,15 @@ export async function POST(request: NextRequest) {
             retail_delivery_fee: String(taxResult.tax.retailDeliveryFee),
             shipping_service: shippingService || '',
             shipping_address: shippingAddress || '',
-            booking_amount: String(total),
+            booking_amount: String(cardTotal),
+            total_booking_amount: String(total),
             promo_code: promo?.code || '',
-            promo_discount: String(promoDiscount),
+            promo_id: promo?.id || '',
+            promo_source: promo?.source || '',
+            promo_discount: String(promoValue),
+            store_credit_amount: String(storeCreditApplied),
+            store_credit_code: storeCreditApplied > 0 ? promo?.code || '' : '',
+            store_credit_id: storeCreditApplied > 0 ? promo?.id || '' : '',
             guest_email: details.guestEmail || '',
             guest_name: details.guestName || '',
             guest_checkout: String(!user),
@@ -1185,7 +1284,8 @@ export async function POST(request: NextRequest) {
           clientSecret: paymentIntent.client_secret,
           paymentIntentId: paymentIntent.id,
           bookingId: booking.id,
-          amount: total,
+          amount: cardTotal,
+          storeCredit: storeCreditApplied,
           subtotal: priced.subtotal,
           productSubtotal: priced.productSubtotal,
           promoCode: promo?.code || null,

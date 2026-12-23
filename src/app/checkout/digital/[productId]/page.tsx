@@ -191,6 +191,19 @@ export default function DigitalCheckoutPage() {
     };
   }, [productId]);
 
+  const confirmDigitalOrder = async (paymentIntentId: string) => {
+    try {
+      await fetch("/api/digital-payment/confirm", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ paymentIntentId }),
+      });
+    } catch {
+      // The Stripe webhook records the same order as a backstop.
+    }
+    setPaidIntentId(paymentIntentId);
+  };
+
   const startPayment = async () => {
     if (!product || starting) return;
     setStarting(true);
@@ -324,7 +337,7 @@ export default function DigitalCheckoutPage() {
           >
             <DigitalPaymentForm
               amount={amount}
-              onSuccess={(paymentIntentId) => setPaidIntentId(paymentIntentId)}
+              onSuccess={(paymentIntentId) => void confirmDigitalOrder(paymentIntentId)}
             />
           </Elements>
         ) : (

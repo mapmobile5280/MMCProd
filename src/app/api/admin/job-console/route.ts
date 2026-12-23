@@ -376,13 +376,18 @@ export async function POST(request: NextRequest) {
 
       // A split sale holds two kinds of money, so the refund has to say which
       // one goes back. "auto" keeps the old behaviour: card first, then cash.
-      const tender = ["auto", "card", "cash"].includes(body.tender) ? body.tender : "auto";
+      const tender = ["auto", "card", "cash", "store_credit"].includes(body.tender)
+        ? body.tender
+        : "auto";
 
       // Cash can only go back if counter money was actually taken. Anything
       // that did not come from a Stripe intent (cash, check, a manual card row)
       // is money the store can hand back; Stripe refunds are not.
-      const counterMoney = (row: { payment_intent_id: string | null }) =>
-        !String(row.payment_intent_id || "").startsWith("pi_");
+      // Store credit is a separate tender, not cash, so a cash refund must not
+      // spend the store credit that was applied to the order.
+      const counterMoney = (row: { payment_intent_id: string | null; payment_method?: string | null }) =>
+        !String(row.payment_intent_id || "").startsWith("pi_") &&
+        row.payment_method !== "store_credit";
 
       const cashCollected = round2(
         (ledger || [])
@@ -395,7 +400,8 @@ export async function POST(request: NextRequest) {
             .filter(
               (row) =>
                 Number(row.amount) < 0 &&
-                !String(row.payment_intent_id || "").startsWith("stripe-refund")
+                !String(row.payment_intent_id || "").startsWith("stripe-refund") &&
+                row.payment_method !== "store_credit"
             )
             .reduce((sum, row) => sum + Number(row.amount), 0)
         )
@@ -424,16 +430,16 @@ export async function POST(request: NextRequest) {
       let cardAvailable = 0;
       let totalAvailable = 0;
 
-      // A cash refund never touches the gateway, so a server without Stripe can
-      // still give cash back.
-      if (!stripe && cardPayments.length && tender !== "cash") {
+      // Cash and store-credit refunds never touch the gateway, so a server
+      // without Stripe can still record them.
+      if (!stripe && cardPayments.length && tender !== "cash" && tender !== "store_credit") {
         return NextResponse.json(
           { error: "Card money cannot be returned right now: Stripe is not configured." },
           { status: 503 }
         );
       }
 
-      if (stripe && tender !== "cash") {
+      if (stripe && tender !== "cash" && tender !== "store_credit") {
         // Only a card refund needs the live gateway. Stop before any Stripe
         // read when the deployment is on a test key in production.
         const gatewayBlocked = stripeGatewayBlocked();
@@ -485,6 +491,42 @@ export async function POST(request: NextRequest) {
       let refundedViaStripe = false;
       let stripeRefundId: string | null = null;
       let refundStatus: string | null = null;
+      let creditCode: string | null = null;
+      let creditId: string | null = null;
+
+      if (tender === "store_credit") {
+        // Refunding to store credit issues a one-use code with its own unique
+        // id. The negative ledger row records the tender in the same ledger.
+        creditCode = normalizePromoCode(`CREDIT-${randomUUID().slice(0, 6)}`);
+        const endsAt = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString();
+        const { data: promo, error: creditError } = await supabase
+          .from("promo_codes")
+          .insert({
+            code: creditCode,
+            kind: "fixed",
+            value: amount,
+            min_subtotal: 0,
+            ends_at: endsAt,
+            max_redemptions: 1,
+            per_customer_limit: 1,
+            active: true,
+            customer_id: booking.user_id || null,
+            email: booking.customer_email || null,
+            source: "store_credit",
+            note: String(body.reason || `Refund on job ${booking.id}`).slice(0, 200),
+          })
+          .select("id, code")
+          .single();
+        if (creditError || !promo) {
+          return NextResponse.json(
+            { error: creditError?.message || "The store credit code could not be issued." },
+            { status: 400 }
+          );
+        }
+        creditId = promo.id;
+        creditCode = promo.code;
+      }
+
       if (paymentIntentId && stripe) {
         const refund = await stripe.refunds.create(
           {
@@ -508,32 +550,52 @@ export async function POST(request: NextRequest) {
       const { error } = await supabase.from("booking_payments").insert({
         booking_id: booking.id,
         amount: -amount,
-        // Keyed by the Stripe refund so the row can be traced back to Stripe.
-        payment_intent_id: stripeRefundId ? `stripe-refund-${stripeRefundId}` : `refund-${randomUUID()}`,
-        payment_method: stripeRefundId ? "card" : "cash",
+        // Keyed by the Stripe refund or the credit code id so every refund
+        // has its own traceable row and a retry cannot duplicate it.
+        payment_intent_id: stripeRefundId
+          ? `stripe-refund-${stripeRefundId}`
+          : creditId
+            ? `store-credit-refund-${creditId}`
+            : `refund-${randomUUID()}`,
+        payment_method: stripeRefundId ? "card" : creditId ? "store_credit" : "cash",
         payment_type: "refund",
         performed_by: auth.operator.id,
         // A pending refund only counts once Stripe says it succeeded.
         status: refundStatus && refundStatus !== "succeeded" ? "pending" : "succeeded",
-        notes: String(body.reason || "Refund issued from the job console").slice(0, 300),
+        notes: [
+          String(body.reason || "Refund issued from the job console").slice(0, 240),
+          creditCode ? `store credit ${creditCode}` : null,
+        ]
+          .filter(Boolean)
+          .join(" · ")
+          .slice(0, 300),
       });
       if (error) return NextResponse.json({ error: error.message }, { status: 400 });
 
       const balance = await recomputeBookingBalance(booking.id);
+      const via = refundedViaStripe ? "stripe" : creditCode ? "store credit" : "cash";
       await writeJobConsoleAudit(booking.id, actor, {
         action: "Refund",
-        detail: `$${amount.toFixed(2)} via ${refundedViaStripe ? "Stripe" : "cash"}${body.reason ? ` · ${body.reason}` : ""}`,
+        detail: `$${amount.toFixed(2)} via ${via}${creditCode ? ` · ${creditCode}` : ""}${body.reason ? ` · ${body.reason}` : ""}`,
         metadata: {
           amount,
-          via: refundedViaStripe ? "stripe" : "cash",
+          via: refundedViaStripe ? "stripe" : creditCode ? "store_credit" : "cash",
           payment_intent_id: paymentIntentId,
+          credit_id: creditId,
+          credit_code: creditCode,
           collected_before: collected,
           reason: body.reason ? String(body.reason).slice(0, 200) : null,
         },
       });
 
       return NextResponse.json(
-        { ok: true, refundedViaStripe, refundStatus, balance },
+        {
+          ok: true,
+          refundedViaStripe,
+          refundStatus,
+          ...(creditCode ? { code: creditCode, creditCode } : {}),
+          balance,
+        },
         { headers: { "Cache-Control": "no-store" } }
       );
     }
@@ -561,7 +623,7 @@ export async function POST(request: NextRequest) {
           source: body.mode === "gift_card" ? "gift_card" : "service_credit",
           note: String(body.reason || `Adjustment on job ${booking.id}`).slice(0, 200),
         })
-        .select("code, value, ends_at")
+        .select("id, code, value, ends_at")
         .single();
 
       if (error) return NextResponse.json({ error: error.message }, { status: 400 });
@@ -571,6 +633,7 @@ export async function POST(request: NextRequest) {
         detail: `${promo.code} for $${amount.toFixed(2)}${body.reason ? ` · ${body.reason}` : ""}`,
         metadata: {
           code: promo.code,
+          credit_id: promo.id || null,
           amount,
           mode: body.mode === "gift_card" ? "gift_card" : "credit",
           reason: body.reason ? String(body.reason).slice(0, 200) : null,

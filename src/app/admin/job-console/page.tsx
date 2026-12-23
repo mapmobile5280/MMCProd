@@ -243,7 +243,13 @@ export default function JobConsolePage() {
     const held = Number(detail.job.paid_amount || 0);
     const label = adjust.mode === "gift_card" ? "gift card" : "credit code";
     const tenderLabel =
-      adjust.tender === "card" ? " to the card through Stripe" : adjust.tender === "cash" ? " as cash" : "";
+      adjust.tender === "card"
+        ? " to the card through Stripe"
+        : adjust.tender === "cash"
+          ? " as cash"
+          : adjust.tender === "store_credit"
+            ? " as store credit"
+            : "";
     const message =
       adjust.mode === "refund"
         ? `Refund $${amount.toFixed(2)}${tenderLabel} on job ${job}? ${
@@ -484,6 +490,7 @@ export default function JobConsolePage() {
                       <option value="auto">Refund original tender</option>
                       <option value="card">Refund card (Stripe)</option>
                       <option value="cash">Refund as cash</option>
+                      <option value="store_credit">Refund as store credit</option>
                     </select>
                   )}
                   <Input value={adjust.reason} onChange={(e) => setAdjust({ ...adjust, reason: e.target.value })} placeholder="Reason" className="h-10 bg-white/5 font-bold sm:col-span-2" />
@@ -504,7 +511,7 @@ export default function JobConsolePage() {
                   )}
                 </Button>
                 <p className="text-[9px] uppercase tracking-widest text-foreground/40">
-                  Card refunds go through Stripe and can't exceed what was captured; cash refunds are recorded in the ledger and can't exceed the cash taken. A split sale can be refunded card or cash. Codes are one-use and tied to this customer.
+                  Card refunds go through Stripe and can't exceed what was captured; cash and store-credit refunds are recorded in the same ledger with their tender. Cash refunds can't exceed the cash taken, and store-credit refunds issue a one-use code tied to this customer.
                 </p>
               </CardContent>
             </Card>

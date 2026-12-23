@@ -4,6 +4,7 @@ import { createClient } from "@supabase/supabase-js";
 import { stripe, stripeGatewayBlocked, stripeMode } from "@/lib/stripe";
 import { guardPaymentRequest } from "@/lib/payment-guard";
 import { DIGITAL_TEST_PRODUCT_ID } from "@/lib/digital-product";
+import { getServerUser } from "@/lib/supabase-server";
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -109,17 +110,26 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: gatewayBlocked }, { status: 503 });
     }
 
+    // Attach the signed-in buyer when there is one, so the order lands in
+    // their account. Guests can still buy with an emailed receipt.
+    const user = await getServerUser();
     const params: Stripe.PaymentIntentCreateParams = {
       amount: amountCents,
       currency: "usd",
       automatic_payment_methods: { enabled: true },
       description: `Digital product: ${String(product.name).slice(0, 120)}`,
+      ...(user?.email ? { receipt_email: user.email } : {}),
       metadata: {
         type: "digital_product",
         product_id: String(product.id),
         product_name: String(product.name).slice(0, 120),
         is_digital: "true",
         test_product: product.id === DIGITAL_TEST_PRODUCT_ID ? "true" : "false",
+        ...(user?.id ? { user_id: user.id } : {}),
+        ...(user?.email ? { customer_email: user.email } : {}),
+        ...(user?.user_metadata?.full_name
+          ? { customer_name: String(user.user_metadata.full_name).slice(0, 120) }
+          : {}),
       },
     };
 

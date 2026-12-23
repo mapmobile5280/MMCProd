@@ -1453,6 +1453,24 @@ function CartCheckoutContent() {
 
       setBookingId(data.bookingId);
 
+      // Store credit covered the whole order: there is no card form to show,
+      // the order is already paid and confirmed.
+      if (data.paidByCredit) {
+        setSplitLegs([]);
+        setSplitIndex(0);
+        setSplitPaidCents(0);
+        setSplitResumeIndex(null);
+        resetOrderDraft();
+        const { data: sessionData } = await supabase.auth.getSession();
+        setSuccessHasProfile(Boolean(sessionData.session?.user));
+        setSuccessRemaining(0);
+        setSuccessPlan(paymentMethod);
+        setPaymentSuccess(true);
+        clearCart();
+        toast.success("Store credit applied. Your order is confirmed!");
+        return;
+      }
+
       setPayableAmount(Number(data.amount ?? totalWithShipping));
 
       // Keep the card split on screen so a failed card can be retried later.

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { stripe, stripeGatewayBlocked } from '@/lib/stripe';
 import { supabaseAdmin as supabase } from '@/lib/supabase-admin';
 import { requireStaff } from '@/lib/api-auth';
+import { settleTechnicianCharge } from '@/lib/payment-settlement';
 
 export async function POST(request: NextRequest) {
   // Only a signed-in staff member may record a charge on a job.
@@ -48,136 +49,84 @@ export async function POST(request: NextRequest) {
     }
 
     if (paymentIntent.status !== 'succeeded') {
-      return NextResponse.json({ 
-        success: false, 
+      return NextResponse.json({
+        success: false,
         status: paymentIntent.status,
-        message: 'Payment not yet complete'
+        message: 'Payment not yet complete',
       });
     }
 
     const paymentAmount = paymentIntent.amount / 100;
 
-    // A retried confirm must not record the charge, or raise the job total,
-    // a second time.
-    const { data: existingPayment } = await supabase
-      .from('booking_payments')
-      .select('id')
-      .eq('payment_intent_id', paymentIntentId)
-      .maybeSingle();
+    // A retried confirm or a racing webhook must not record the charge, or
+    // raise the job total, a second time. The receipt row is the gate.
+    const settlement = await settleTechnicianCharge({
+      bookingId,
+      paymentIntentId,
+      amount: paymentAmount,
+      notes: notes || null,
+      performedBy,
+      performerMapId: performerMapId || null,
+    });
 
-    if (existingPayment) {
+    if (!settlement.ok) {
+      return NextResponse.json({ error: settlement.error }, { status: 400 });
+    }
+
+    if (settlement.alreadyRecorded) {
       return NextResponse.json({
         success: true,
         status: paymentIntent.status,
         alreadyRecorded: true,
         amount: paymentAmount,
+        newTotalAmount: settlement.newTotalAmount,
       });
     }
 
-    const { data: booking, error: bookingError } = await supabase
-      .from('bookings')
-      .select('total_amount, paid_amount, payment_status, technician_notes')
-      .eq('id', bookingId)
-      .single();
-
-    if (bookingError || !booking) {
-      return NextResponse.json({ error: 'Booking not found' }, { status: 404 });
-    }
-
-    const { error: paymentRecordError } = await supabase
-      .from('booking_payments')
-      .insert({
-        booking_id: bookingId,
+    const { error: auditError } = await supabase.from('audits').insert({
+      performed_by: performedBy || null,
+      performer_map_id: performerMapId || null,
+      action: 'PURCHASE',
+      entity_type: 'payment',
+      entity_id: bookingId,
+      metadata: {
         payment_intent_id: paymentIntentId,
         amount: paymentAmount,
-        payment_type: 'additional',
-        status: 'succeeded',
-        payment_method: paymentIntent.payment_method_types?.[0] || 'card',
-        notes: notes || null,
-        performed_by: performedBy || null,
-        performer_map_id: performerMapId || null,
-      });
-
-    if (paymentRecordError) {
-      console.error('Error recording payment:', paymentRecordError);
-    }
-
-    const newTotalAmount = Number(booking.total_amount) + paymentAmount;
-    // The customer has already paid this extra charge, so the paid total has to
-    // rise with the job total or the job shows a balance that does not exist.
-    const newPaidAmount = Number(booking.paid_amount || 0) + paymentAmount;
-    const existingNotes = booking.technician_notes || '';
-    const timestamp = new Date().toLocaleString();
-    const updatedNotes = existingNotes 
-      ? `${existingNotes}\n---\n[${timestamp}] Additional charge: $${paymentAmount.toFixed(2)}${notes ? ` - ${notes}` : ''}`
-      : `[${timestamp}] Additional charge: $${paymentAmount.toFixed(2)}${notes ? ` - ${notes}` : ''}`;
-
-    const { error: updateError } = await supabase
-      .from('bookings')
-      .update({ 
-        total_amount: newTotalAmount,
-        paid_amount: newPaidAmount,
-        payment_status: newPaidAmount >= newTotalAmount ? 'paid' : booking.payment_status,
-        technician_notes: updatedNotes,
-      })
-      .eq('id', bookingId);
-
-    if (updateError) {
-      console.error('Failed to update booking:', updateError);
-      return NextResponse.json({ 
-        success: true, 
-        status: paymentIntent.status,
-        warning: 'Payment succeeded but booking update failed'
-      });
-    }
-
-    const { error: auditError } = await supabase
-      .from('audits')
-      .insert({
-        performed_by: performedBy || null,
-        performer_map_id: performerMapId || null,
-        action: 'PURCHASE',
-        entity_type: 'payment',
-        entity_id: bookingId,
-        metadata: {
-          payment_intent_id: paymentIntentId,
-          amount: paymentAmount,
-          payment_type: 'technician_additional_charge',
-          notes: notes || '',
-          new_total_amount: newTotalAmount,
-        }
-      });
+        payment_type: 'technician_additional_charge',
+        notes: notes || '',
+        new_total_amount: settlement.newTotalAmount,
+      },
+    });
 
     if (auditError) {
       console.error('Error logging audit:', auditError);
     }
 
-    const { error: updateAuditError } = await supabase
-      .from('audits')
-      .insert({
-        performed_by: performedBy || null,
-        performer_map_id: performerMapId || null,
-        action: 'UPDATE_BOOKING',
-        entity_type: 'booking',
-        entity_id: bookingId,
-        metadata: {
-          change_type: 'additional_charge',
-          amount_added: paymentAmount,
-          previous_total: Number(booking.total_amount),
-          new_total: newTotalAmount,
-          notes: notes || '',
-        }
-      });
+    const { error: updateAuditError } = await supabase.from('audits').insert({
+      performed_by: performedBy || null,
+      performer_map_id: performerMapId || null,
+      action: 'UPDATE_BOOKING',
+      entity_type: 'booking',
+      entity_id: bookingId,
+      metadata: {
+        change_type: 'additional_charge',
+        amount_added: paymentAmount,
+        previous_total:
+          Math.round((settlement.newTotalAmount - paymentAmount) * 100) / 100,
+        new_total: settlement.newTotalAmount,
+        notes: notes || '',
+      },
+    });
 
     if (updateAuditError) {
       console.error('Error logging update audit:', updateAuditError);
     }
 
-    return NextResponse.json({ 
-      success: true, 
+    return NextResponse.json({
+      success: true,
       status: paymentIntent.status,
       amount: paymentAmount,
-      newTotalAmount,
+      newTotalAmount: settlement.newTotalAmount,
     });
   } catch (err: unknown) {
     console.error('Technician payment confirm error:', err);
