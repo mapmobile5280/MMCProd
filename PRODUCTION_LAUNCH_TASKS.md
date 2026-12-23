@@ -185,9 +185,9 @@ These items stop the public site from taking real orders or notifying customers.
 
 ### Admin, RBAC and ERP
 
-- [ ] Test each staff type and access level 1–3: Installer, Sales, Manager, Supervisor, Operations and Admin Operations.
+- [ ] Test each staff type and access level 1–3: Installer, Sales, Manager, Supervisor, Operations and Admin.
 - [ ] Confirm each role sees only the tools its permissions allow, and server routes reject the rest.
-- [ ] Test staff create, role/access update, archive and protected Admin Operations/Developer accounts.
+- [ ] Test staff create, role/access update, archive and protected Admin/Developer accounts.
 - [ ] Test ERP terminal credentials, terminal PIN/employee number and ERP screens.
 - [ ] Test admin promos, live orders, messages, installations, install views, job console, site settings, diagnostics and audit trail.
 - [ ] Set `VERCEL_API_TOKEN`, `VERCEL_PROJECT_ID` and `VERCEL_TEAM_ID` only if the admin site page should read deployment data.

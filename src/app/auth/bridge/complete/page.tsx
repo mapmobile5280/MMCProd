@@ -6,7 +6,7 @@ import Link from "next/link";
 import { supabase } from "@/lib/supabase";
 import { safeNextPath } from "@/lib/redirect";
 import { profileNeedsOnboarding } from "@/lib/profile-requirements";
-import { isStaffRole, roleHome } from "@/lib/roles";
+import { developerAllowedHere, isStaffRole, roleHome } from "@/lib/roles";
 import { Car, Loader2, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
@@ -73,6 +73,11 @@ function FinishSignIn() {
       // Google only hands over a name and an email, so a customer who has not
       // given us a phone and a birthday yet finishes the account first.
       const role = payload?.profile?.role as string | undefined;
+      if (role === "developer" && !developerAllowedHere()) {
+        await supabase.auth.signOut();
+        window.location.replace("/login?error=developer-prod");
+        return;
+      }
       const staffDoor = params.get("mode") === "staff";
       // The staff door admits staff only, exactly like the staff password form:
       // a Google account that belongs to a customer is turned away instead of

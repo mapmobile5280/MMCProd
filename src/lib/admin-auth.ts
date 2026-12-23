@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { hasAllPermissions, type AccessLevel, type Permission } from "@/lib/rbac";
 import { loadStaffAccess } from "@/lib/rbac-server";
+import { developerAllowedHere } from "@/lib/roles";
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -68,6 +69,16 @@ export async function requireOperator(
       ok: false,
       response: NextResponse.json(
         { error: options.permission ? "This action needs a higher staff role" : "Admin or manager access required" },
+        { status: 403 }
+      ),
+    };
+  }
+
+  if (access.role === "developer" && !developerAllowedHere()) {
+    return {
+      ok: false,
+      response: NextResponse.json(
+        { error: "The developer account does not work on production" },
         { status: 403 }
       ),
     };

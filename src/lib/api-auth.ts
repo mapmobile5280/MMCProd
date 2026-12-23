@@ -3,7 +3,7 @@ import { supabaseAdmin } from "./supabase-admin";
 import { isTechSessionCurrent, verifyTechSessionToken } from "./tech-session";
 import { readTechCookie } from "./tech-cookie";
 import { isMutatingMethod, isSameOrigin } from "./request-guard";
-import { isStaffRole, type StaffRole } from "./roles";
+import { developerAllowedHere, isStaffRole, type StaffRole } from "./roles";
 import { hasAllPermissions, type AccessLevel, type Permission } from "./rbac";
 import { loadStaffAccess } from "./rbac-server";
 
@@ -42,6 +42,15 @@ function checkAccess(
   options: StaffAuthOptions
 ): { session: StaffSession } | { response: NextResponse } {
   if (!isStaffRole(access.role)) return { response: deniedPermission() };
+
+  if (access.role === "developer" && !developerAllowedHere()) {
+    return {
+      response: NextResponse.json(
+        { error: "The developer account does not work on production" },
+        { status: 403 }
+      ),
+    };
+  }
 
   if (options.roles && !options.roles.includes(access.role)) {
     return { response: NextResponse.json({ error: "Insufficient role" }, { status: 403 }) };

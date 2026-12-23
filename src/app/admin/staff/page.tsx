@@ -252,7 +252,7 @@ export default function AdminStaffPage() {
 
   const handleUpdateRole = async (user: any, newRole: string) => {
     if (user.role === 'admin' || user.role === 'developer') {
-      toast.error("Admin Operations and Developer roles are protected.");
+      toast.error("Admin and Developer roles are protected.");
       return;
     }
     setUpdatingId(user.id);
@@ -309,7 +309,7 @@ export default function AdminStaffPage() {
 
   const handleUpdateAccess = async (user: any, level: number) => {
     if (user.role === 'admin' || user.role === 'developer') {
-      toast.error("Admin Operations and Developer roles always have full access.");
+      toast.error("Admin and Developer roles always have full access.");
       return;
     }
     setUpdatingId(user.id);

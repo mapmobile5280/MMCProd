@@ -5,7 +5,7 @@ import { useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { supabase } from "@/lib/supabase";
 import { safeNextPath } from "@/lib/redirect";
-import { isStaffRole, roleHome } from "@/lib/roles";
+import { developerAllowedHere, isStaffRole, roleHome } from "@/lib/roles";
 import { Car, CheckCircle2, Loader2, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
@@ -56,6 +56,12 @@ function CallbackContent() {
             .eq("id", data.session.user.id)
             .maybeSingle();
           if (cancelled) return;
+
+          if (profile?.role === "developer" && !developerAllowedHere()) {
+            await supabase.auth.signOut();
+            window.location.replace("/login?error=developer-prod");
+            return;
+          }
 
           if (staffDoor && !isStaffRole(profile?.role)) {
             await supabase.auth.signOut();

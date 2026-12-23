@@ -46,7 +46,10 @@ export function ProfileGate({ children }: { children: React.ReactNode }) {
       setIncomplete(false);
       return;
     }
-    if (!gated || loading) return;
+    if (!gated || loading) {
+      setIncomplete(false);
+      return;
+    }
     if (completeFor === user.id) {
       setIncomplete(false);
       return;
@@ -65,26 +68,31 @@ export function ProfileGate({ children }: { children: React.ReactNode }) {
       // A failed read must not lock the customer behind the spinner; the
       // payment APIs check the profile on the server anyway.
       const needsDetails = error ? false : profileNeedsOnboarding(data);
-      setIncomplete(needsDetails);
-      // Complete is final; incomplete is re-read next time, because the
-      // customer may have just filled the details in on /welcome.
-      setCompleteFor(needsDetails ? null : user.id);
+
+      if (!needsDetails) {
+        // Complete is final for this signed-in user. Never redirect from stale
+        // state here: after saving on /welcome the gate returns to the gated
+        // page while `incomplete` may still hold its old value. Redirecting
+        // before this read resolves sent the customer straight back to
+        // /welcome and cancelled the read, which was the endless loop.
+        setCompleteFor(user.id);
+        setIncomplete(false);
+        return;
+      }
+
+      setIncomplete(true);
+      const search = typeof window !== "undefined" ? window.location.search : "";
+      // A checkout is already in progress: come straight back to it, and the cart
+      // reopens the card form without another round of typing.
+      const resume = pathname.startsWith("/checkout") ? `${search ? "&" : "?"}resume=payment` : "";
+      const target = `${pathname}${search}${resume}`;
+      router.replace(`/welcome?next=${encodeURIComponent(target)}`);
     })();
 
     return () => {
       cancelled = true;
     };
-  }, [user, loading, gated, completeFor, pathname]);
-
-  useEffect(() => {
-    if (!gated || !incomplete || !user) return;
-    const search = typeof window !== "undefined" ? window.location.search : "";
-    // A checkout is already in progress: come straight back to it, and the cart
-    // reopens the card form without another round of typing.
-    const resume = pathname.startsWith("/checkout") ? `${search ? "&" : "?"}resume=payment` : "";
-    const target = `${pathname}${search}${resume}`;
-    router.replace(`/welcome?next=${encodeURIComponent(target)}`);
-  }, [gated, incomplete, pathname, router, user]);
+  }, [user, loading, gated, completeFor, pathname, router]);
 
   // Show a neutral holding state while the profile is being read, so gated
   // content never flashes before the redirect.

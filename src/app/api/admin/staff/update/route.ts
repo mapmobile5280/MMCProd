@@ -13,8 +13,8 @@ import { normalizeAccessLevel, type AccessLevel } from "@/lib/rbac";
 
 /**
  * Update an existing staff member's role, access level or archive flag.
- * Requires the `staff.manage` permission. Changing an Admin Operations or
- * Developer account needs `system.admin` (full-access roles only).
+ * Requires the `staff.manage` permission. Changing an Admin or Developer
+ * account needs `system.admin` (full-access roles only).
  */
 export async function POST(request: Request) {
   if (isMutatingMethod(request.method) && !isSameOrigin(request)) {
@@ -64,14 +64,14 @@ export async function POST(request: Request) {
   const targetIsProtected = target.role === "admin" || target.role === "developer";
   if (targetIsProtected && !actorIsSystemAdmin) {
     return NextResponse.json(
-      { error: "Only Admin Operations or Developer can change this account." },
+      { error: "Only Admin or Developer can change this account." },
       { status: 403 }
     );
   }
 
-  if (body.role === "developer") {
+  if (body.role === "admin" || body.role === "developer") {
     return NextResponse.json(
-      { error: "The Developer role is reserved and cannot be assigned here." },
+      { error: "The Admin and Developer roles are reserved and cannot be assigned here." },
       { status: 403 }
     );
   }
@@ -85,7 +85,7 @@ export async function POST(request: Request) {
     }
     if ((newRole === "admin" || newRole === "developer") && !actorIsSystemAdmin) {
       return NextResponse.json(
-        { error: "Only Admin Operations or Developer can assign that role." },
+        { error: "Only Admin or Developer can assign that role." },
         { status: 403 }
       );
     }

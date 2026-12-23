@@ -11,7 +11,7 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
 import { GoogleAuthButton } from "@/components/auth/GoogleAuthButton";
-import { isStaffRole, roleHome, roleLabel } from "@/lib/roles";
+import { developerAllowedHere, isStaffRole, roleHome, roleLabel } from "@/lib/roles";
 
 type Mode = "customer" | "staff";
 
@@ -30,6 +30,9 @@ function LoginContent() {
     // rather than dropping the person on a page with no explanation.
     if (searchParams.get("error") === "not-staff") {
       toast.error("That account is not a staff account. Use your work email and password, or the Customer tab.");
+    }
+    if (searchParams.get("error") === "developer-prod") {
+      toast.error("The developer account works in development only. Sign in with the admin account on production.");
     }
   }, [searchParams]);
 
@@ -80,6 +83,15 @@ function LoginContent() {
       }
 
       const role = await roleFor(data.user.id);
+
+      // Developer access is for local development only; production is run by
+      // the admin account.
+      if (role === "developer" && !developerAllowedHere()) {
+        await supabase.auth.signOut();
+        toast.error("The developer account works in development only. Use the admin account on production.");
+        setLoading(false);
+        return;
+      }
 
       // The staff tab is staff-only. Signing a customer in here would silently
       // drop them on their dashboard with no hint that they used the wrong tab.

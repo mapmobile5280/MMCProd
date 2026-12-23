@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { supabase } from "@/lib/supabase";
 import { safeNextPath } from "@/lib/redirect";
+import { roleHome } from "@/lib/roles";
 import {
   birthdayProblem,
   fullNameProblem,
@@ -78,11 +79,18 @@ function FinishAccount() {
 
         const { data: profile } = await supabase
           .from("profiles")
-          .select("full_name, phone_number, birthday")
+          .select("full_name, phone_number, birthday, role")
           .eq("id", user.id)
           .maybeSingle();
 
         if (cancelled) return;
+
+        // Finish-account onboarding is for customers only. Admin, developer
+        // and staff accounts go straight to their own area.
+        if (profile?.role && profile.role !== "customer") {
+          router.replace(roleHome(profile.role));
+          return;
+        }
 
         const storedName = profile?.full_name || user.user_metadata?.full_name || "";
         // Only prefill a name we would accept; "mapmobilecodenver" is not one.

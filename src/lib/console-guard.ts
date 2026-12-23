@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation";
 import { getServerUser } from "./supabase-server";
-import { isConsoleRole, roleHome, type StaffRole } from "./roles";
+import { developerAllowedHere, isConsoleRole, roleHome, type StaffRole } from "./roles";
 import { canOpenConsoleSection, type AccessLevel, type Permission } from "./rbac";
 import { loadStaffAccess } from "./rbac-server";
 
@@ -33,6 +33,10 @@ export async function requireConsoleSection(section: string): Promise<ConsoleAcc
 
   if (!access || !isConsoleRole(role)) {
     redirect(roleHome(role));
+  }
+
+  if (role === "developer" && !developerAllowedHere()) {
+    redirect("/login?error=developer-prod");
   }
 
   if (!canOpenConsoleSection(access.permissions, section)) {

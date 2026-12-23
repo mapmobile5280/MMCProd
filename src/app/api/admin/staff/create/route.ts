@@ -44,7 +44,7 @@ export async function POST(req: Request) {
       return NextResponse.json(
         {
           error:
-            "Staff accounts must use a @mapmobileco.com work email, admin@mapmobile.admin, or dev@mapmobile.dev.",
+            "Staff accounts must use a @mapmobileco.com work email.",
         },
         { status: 400 }
       );

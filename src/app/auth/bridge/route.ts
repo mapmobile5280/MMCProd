@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getAuth } from "@/lib/auth";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import { safeNextPath } from "@/lib/redirect";
-import { isStaffRole } from "@/lib/roles";
+import { developerAllowedHere, isStaffRole } from "@/lib/roles";
 import { demoteStaffToCustomer, normalizeEmail } from "@/lib/staff-policy";
 
 type GoogleSession = {
@@ -67,6 +67,10 @@ export async function GET(req: NextRequest) {
     .select("id, role")
     .ilike("email", email)
     .maybeSingle();
+  if (staffProfile?.role === "developer" && !developerAllowedHere()) {
+    return failure(req, "The developer account does not work on production. Use the admin account.");
+  }
+
   if (staffProfile && isStaffRole(staffProfile.role)) {
     try {
       await demoteStaffToCustomer(supabaseAdmin, staffProfile);

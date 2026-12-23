@@ -1,3 +1,4 @@
+import { isFullAccessRole } from "@/lib/rbac";
 import { isStaffRole } from "@/lib/roles";
 
 /**
@@ -38,6 +39,9 @@ export async function demoteStaffToCustomer(
   profile: ProfileLike
 ): Promise<boolean> {
   if (!isStaffRole(profile.role)) return false;
+  // Full-access Admin and Developer accounts are never moved to customer by a
+  // sign-in. Their role is managed only by the system admin route.
+  if (isFullAccessRole(profile.role)) return false;
 
   const now = new Date().toISOString();
   const { error } = await admin

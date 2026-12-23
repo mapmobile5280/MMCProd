@@ -2,7 +2,7 @@ import { redirect } from "next/navigation";
 import { getServerUser } from "@/lib/supabase-server";
 import { supabaseAdmin } from "@/lib/supabase-admin";
 import AdminShell from "./AdminShell";
-import { isConsoleRole, roleHome } from "@/lib/roles";
+import { developerAllowedHere, isConsoleRole, roleHome } from "@/lib/roles";
 import { canOpenConsoleSection } from "@/lib/rbac";
 import { ERP_TREE } from "@/lib/erp/menu";
 import { canOpenErpSection, defaultErpRole, isErpRole, type ErpRole } from "@/lib/erp/rbac";
@@ -40,6 +40,10 @@ export default async function AdminLayout({ children }: { children: React.ReactN
   const { access } = await loadStaffAccess(user.id);
   if (!access || !isConsoleRole(access.role)) {
     redirect(roleHome(access?.role));
+  }
+  // The developer account is for local development only.
+  if (access.role === "developer" && !developerAllowedHere()) {
+    redirect("/login?error=developer-prod");
   }
 
   // Store operations are console sections, not a separate app: the modules are

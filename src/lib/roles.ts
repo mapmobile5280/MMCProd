@@ -21,7 +21,8 @@ export type StaffRole = (typeof STAFF_ROLES)[number];
 
 /**
  * Roles offered in the Create Staff form, from entry level to the highest
- * operational role. Developer is reserved for the owner's dev account.
+ * operational role. Admin and Developer are reserved accounts and cannot be
+ * created or assigned from the staff screens.
  */
 export const CREATABLE_STAFF_ROLES = [
   "technician",
@@ -29,7 +30,6 @@ export const CREATABLE_STAFF_ROLES = [
   "manager",
   "supervisor",
   "operations",
-  "admin",
 ] as const;
 
 export type CreatableStaffRole = (typeof CREATABLE_STAFF_ROLES)[number];
@@ -46,7 +46,7 @@ export const ROLE_LABELS: Record<string, string> = {
   manager: "Manager",
   supervisor: "Supervisor",
   operations: "Operations",
-  admin: "Admin Operations",
+  admin: "Admin",
   developer: "Developer",
   [SUSPENDED_ROLE]: "Suspended",
 };
@@ -92,6 +92,15 @@ export function isCreatableStaffRole(role?: string | null): role is CreatableSta
 /** Staff accounts, including suspended staff. Customers are never staff. */
 export function isStaffAccountRole(role?: string | null): boolean {
   return isStaffRole(role) || role === SUSPENDED_ROLE;
+}
+
+/**
+ * The developer role is for local development only. Production is run by the
+ * admin account, so the developer account cannot sign in or call staff APIs
+ * when the app runs as a production build.
+ */
+export function developerAllowedHere(): boolean {
+  return process.env.NODE_ENV !== "production";
 }
 
 /**
