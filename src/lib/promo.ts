@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { isStoredValueSource } from "@/lib/store-credit";
 
 /**
  * Promo codes apply to the product subtotal only. Shipping, sales tax, the
@@ -26,6 +27,8 @@ export type PromoCode = {
   customer_id: string | null;
   email: string | null;
   source: string;
+  remaining_balance?: number;
+  credit_id?: string;
 };
 
 export type PromoCheck = {
@@ -156,6 +159,64 @@ export async function resolvePromo(
     value: Number(data.value),
     min_subtotal: Number(data.min_subtotal),
   };
+
+  // Store credit, gift cards and service credits have a real balance. They can
+  // be used in parts until the balance reaches zero.
+  if (isStoredValueSource(promo.source)) {
+    const { data: credit, error: creditError } = await supabase
+      .from("store_credits")
+      .select("id, remaining_balance, status, expires_at")
+      .eq("promo_id", promo.id)
+      .maybeSingle();
+
+    if (creditError && creditError.code !== "42P01") {
+      console.error("store credit lookup failed:", creditError);
+    }
+
+    if (credit) {
+      const now = context.now || new Date();
+      if (!promo.active) return { ok: false, error: "This credit code is no longer active." };
+      const expiresAt = credit.expires_at ? new Date(String(credit.expires_at)) : null;
+      if (expiresAt && !Number.isNaN(expiresAt.getTime()) && now > expiresAt) {
+        return { ok: false, error: "This credit code has expired." };
+      }
+      const balance = round2(Number(credit.remaining_balance) || 0);
+      if (credit.status !== "active" || balance <= 0.004) {
+        return { ok: false, error: "This credit code has no balance left." };
+      }
+      if (Number(promo.min_subtotal) > 0 && round2(context.productSubtotal) < Number(promo.min_subtotal)) {
+        return {
+          ok: false,
+          error: `This code needs a product subtotal of at least $${Number(promo.min_subtotal).toFixed(2)}.`,
+        };
+      }
+      if (promo.customer_id && (!context.userId || context.userId !== promo.customer_id)) {
+        return { ok: false, error: "This credit code is linked to a different account." };
+      }
+      if (promo.email) {
+        const allowed = promo.email.trim().toLowerCase();
+        const given = (context.email || "").trim().toLowerCase();
+        if (!given || given !== allowed) {
+          return { ok: false, error: "This credit code was issued to a different email address." };
+        }
+      }
+      const usable = round2(Math.min(balance, Math.max(0, context.productSubtotal)));
+      if (!(usable > 0)) return { ok: false, error: "This credit code has no balance to use here." };
+      return {
+        ok: true,
+        promo: {
+          ...promo,
+          kind: "fixed",
+          value: balance,
+          max_redemptions: null,
+          per_customer_limit: 9999,
+          remaining_balance: balance,
+          credit_id: String(credit.id),
+        },
+        discount: usable,
+      };
+    }
+  }
 
   // Completed redemptions and unexpired in-flight reservations both count, so a
   // second checkout started while the first is still paying cannot reuse the

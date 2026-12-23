@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Search,
   Loader2,
@@ -57,6 +57,9 @@ type Payment = {
   status: string;
   notes: string | null;
   created_at: string;
+  refund_request_id?: string | null;
+  provider_refund_id?: string | null;
+  credit_id?: string | null;
 };
 
 type Detail = {
@@ -119,8 +122,9 @@ export default function JobConsolePage() {
   const [detail, setDetail] = useState<Detail | null>(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
+  const refundRequestRef = useRef<{ key: string; id: string } | null>(null);
 
-  const [payment, setPayment] = useState({ amount: "", method: "cash", salesman: "", note: "" });
+  const [payment, setPayment] = useState({ amount: "", method: "cash", creditCode: "", salesman: "", note: "" });
   const [adjust, setAdjust] = useState({ amount: "", mode: "refund", tender: "auto", reason: "" });
   const [schedule, setSchedule] = useState({ date: "", time: "" });
   const [sale, setSale] = useState({ salesman: "", channel: "in_store_cash", reference: "" });
@@ -168,9 +172,14 @@ export default function JobConsolePage() {
     }
   }, []);
 
-  const act = async (action: string, payload: Record<string, unknown>, success: string) => {
-    if (!detail) return;
+  const act = async (
+    action: string,
+    payload: Record<string, unknown>,
+    success: string
+  ): Promise<{ ok: boolean; status: number }> => {
+    if (!detail) return { ok: false, status: 0 };
     setBusy(action);
+    let ok = false;
     try {
       const res = await fetch("/api/admin/job-console", {
         method: "POST",
@@ -180,8 +189,9 @@ export default function JobConsolePage() {
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         toast.error(data.error || "Action failed");
-        return;
+        return { ok: false, status: res.status };
       }
+      ok = true;
       toast.success(data.code ? `${success}: ${data.code}` : success);
       // A move inside the 24-hour window also pulls this job's $20 hold.
       if (data.fee?.ok) {
@@ -194,6 +204,7 @@ export default function JobConsolePage() {
         toast.error(`Job moved, but the $20 fee was not captured: ${data.fee.error}`);
       }
       await open(detail.job.id);
+      return { ok, status: res.status };
     } finally {
       setBusy(null);
     }
@@ -247,9 +258,13 @@ export default function JobConsolePage() {
         ? " to the card through Stripe"
         : adjust.tender === "cash"
           ? " as cash"
-          : adjust.tender === "store_credit"
-            ? " as store credit"
-            : "";
+          : adjust.tender === "check"
+            ? " by check"
+            : adjust.tender === "other"
+              ? " by other tender"
+              : adjust.tender === "store_credit"
+                ? " as store credit"
+                : "";
     const message =
       adjust.mode === "refund"
         ? `Refund $${amount.toFixed(2)}${tenderLabel} on job ${job}? ${
@@ -260,7 +275,27 @@ export default function JobConsolePage() {
     if (!confirm(message)) return;
 
     if (adjust.mode === "refund") {
-      void act("refund", { amount: adjust.amount, reason: adjust.reason, tender: adjust.tender }, "Refund recorded");
+      // Reuse the same request id if this exact refund is retried after a
+      // network error, so Stripe and the ledger never record it twice.
+      const requestKey = `${detail.job.id}|${amount.toFixed(2)}|${adjust.tender}|${adjust.reason}`;
+      if (!refundRequestRef.current || refundRequestRef.current.key !== requestKey) {
+        refundRequestRef.current = { key: requestKey, id: crypto.randomUUID() };
+      }
+      const requestId = refundRequestRef.current.id;
+      void act(
+        "refund",
+        { amount: adjust.amount, reason: adjust.reason, tender: adjust.tender, requestId },
+        "Refund recorded"
+      )
+        .then((result) => {
+          // A 409 means the refund is still processing: keep the request id so
+          // the next click checks the same request. Any other answer is final,
+          // so a later refund starts with a fresh request id.
+          if (result.ok || result.status !== 409) refundRequestRef.current = null;
+        })
+        .catch(() => {
+          // Network error: keep the request id so a retry is idempotent.
+        });
     } else {
       void act("credit", { amount: adjust.amount, reason: adjust.reason, mode: adjust.mode }, "Code issued");
     }
@@ -451,7 +486,11 @@ export default function JobConsolePage() {
                     <option value="card">Card</option>
                     <option value="check">Check</option>
                     <option value="other">Other</option>
+                    <option value="store_credit">Store credit</option>
                   </select>
+                  {payment.method === "store_credit" && (
+                    <Input value={payment.creditCode} onChange={(e) => setPayment({ ...payment, creditCode: e.target.value })} placeholder="Store credit code" className="h-10 bg-white/5 font-bold sm:col-span-2" />
+                  )}
                   <Input value={payment.salesman} onChange={(e) => setPayment({ ...payment, salesman: e.target.value })} placeholder="Taken by / salesman" className="h-10 bg-white/5 font-bold" />
                   <Input value={payment.note} onChange={(e) => setPayment({ ...payment, note: e.target.value })} placeholder="Note" className="h-10 bg-white/5 font-bold" />
                 </div>
@@ -490,6 +529,8 @@ export default function JobConsolePage() {
                       <option value="auto">Refund original tender</option>
                       <option value="card">Refund card (Stripe)</option>
                       <option value="cash">Refund as cash</option>
+                      <option value="check">Refund by check</option>
+                      <option value="other">Refund by other tender</option>
                       <option value="store_credit">Refund as store credit</option>
                     </select>
                   )}
@@ -511,7 +552,7 @@ export default function JobConsolePage() {
                   )}
                 </Button>
                 <p className="text-[9px] uppercase tracking-widest text-foreground/40">
-                  Card refunds go through Stripe and can't exceed what was captured; cash and store-credit refunds are recorded in the same ledger with their tender. Cash refunds can't exceed the cash taken, and store-credit refunds issue a one-use code tied to this customer.
+                  Refunds are recorded before money moves. Card refunds go through Stripe and can't exceed what was captured; cash, check, other and store-credit refunds are capped by the amount taken by that tender. Store-credit refunds restore the credit used, or issue a new code tied to this customer.
                 </p>
               </CardContent>
             </Card>

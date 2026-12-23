@@ -278,6 +278,7 @@ export const CONSOLE_SECTION_PERMISSIONS: Record<string, Permission> = {
   "/admin/audits": "audits.view",
   "/admin/customers": "customers.view",
   "/admin/job-console": "job_console.view",
+  "/admin/payments": "job_console.view",
   "/admin/promos": "promos.view",
   "/admin/messages": "messages.view",
   "/admin/site": "site.view",

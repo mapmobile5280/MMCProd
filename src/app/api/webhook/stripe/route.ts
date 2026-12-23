@@ -99,13 +99,35 @@ export async function POST(request: NextRequest) {
       await recordStripeRefund(event.data.object as Stripe.Refund);
     } else if (event.type === 'charge.dispute.created') {
       await handleDisputeCreated(event.data.object as Stripe.Dispute);
+    } else if (event.type === 'charge.dispute.closed') {
+      await handleDisputeClosed(event.data.object as Stripe.Dispute);
     }
   } catch (err) {
+    const message = err instanceof Error ? err.message : 'Unknown error';
     console.error(`Error processing ${event.type}:`, err);
+    await recordWebhookEvent(event, 'failed', message);
     return NextResponse.json({ error: 'Failed to process payment' }, { status: 500 });
   }
 
+  await recordWebhookEvent(event, 'ok', null);
   return NextResponse.json({ received: true });
+}
+
+async function recordWebhookEvent(event: Stripe.Event, status: 'ok' | 'failed', error: string | null) {
+  try {
+    await supabase.from('stripe_webhook_events').upsert(
+      {
+        event_id: event.id,
+        event_type: event.type,
+        status,
+        error,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'event_id' }
+    );
+  } catch (logError) {
+    console.error('Failed to record webhook event:', logError);
+  }
 }
 
 async function processPayment(metadata: Stripe.Metadata, paymentId: string, amountCents: number, email?: string) {
@@ -450,15 +472,34 @@ async function recordStripeRefund(refund: Stripe.Refund, paymentIntentId?: strin
     null;
 
   const ledgerId = `stripe-refund-${refund.id}`;
-  const { data: existing } = await supabase
+  let { data: existing } = await supabase
     .from('booking_payments')
     .select('id, booking_id, status')
-    .eq('payment_intent_id', ledgerId)
+    .eq('provider_refund_id', refund.id)
     .maybeSingle();
+  if (!existing && refund.metadata?.refund_request_id) {
+    const byRequest = await supabase
+      .from('booking_payments')
+      .select('id, booking_id, status')
+      .eq('refund_request_id', refund.metadata.refund_request_id)
+      .maybeSingle();
+    existing = byRequest.data || null;
+  }
+  if (!existing) {
+    const byLedger = await supabase
+      .from('booking_payments')
+      .select('id, booking_id, status')
+      .eq('payment_intent_id', ledgerId)
+      .maybeSingle();
+    existing = byLedger.data || null;
+  }
 
   if (refund.status === 'failed' || refund.status === 'canceled') {
-    if (!existing || existing.status !== 'succeeded') return;
-    await supabase.from('booking_payments').update({ status: 'failed' }).eq('id', existing.id);
+    if (!existing || existing.status === 'failed') return;
+    await supabase
+      .from('booking_payments')
+      .update({ status: 'failed', provider_refund_id: refund.id })
+      .eq('id', existing.id);
     await recomputeBookingBalance(existing.booking_id);
     await supabase.from('audits').insert({
       action: 'REFUND_FAILED',
@@ -479,13 +520,17 @@ async function recordStripeRefund(refund: Stripe.Refund, paymentIntentId?: strin
 
   if (existing) {
     if (existing.status === 'succeeded') return;
-    await supabase.from('booking_payments').update({ status: 'succeeded' }).eq('id', existing.id);
+    await supabase
+      .from('booking_payments')
+      .update({ status: 'succeeded', provider_refund_id: refund.id })
+      .eq('id', existing.id);
     await recomputeBookingBalance(existing.booking_id);
     return;
   }
 
-  // A refund this app sent carries its own metadata. Its ledger row already
-  // exists, or the overpayment refund is already reflected in the kept amount.
+  // A refund this app sent carries its own metadata. Its ledger row is written
+  // before the Stripe call, so if no row exists this is an overpayment or ERP
+  // refund that is already reflected elsewhere.
   if (refund.metadata?.source || refund.metadata?.invoice_number || refund.metadata?.return_number) {
     return;
   }
@@ -507,6 +552,7 @@ async function recordStripeRefund(refund: Stripe.Refund, paymentIntentId?: strin
   const { error: recordError } = await supabase.from('booking_payments').insert({
     booking_id: payment.booking_id,
     payment_intent_id: ledgerId,
+    provider_refund_id: refund.id,
     amount: -round2(refund.amount / 100),
     payment_type: 'refund',
     status: 'succeeded',
@@ -533,7 +579,7 @@ async function recordStripeRefund(refund: Stripe.Refund, paymentIntentId?: strin
   });
 }
 
-/** A disputed charge is money at risk, so it is written where staff look. */
+/** A disputed charge is money at risk, so a hold row lowers the balance and flags the order. */
 async function handleDisputeCreated(dispute: Stripe.Dispute) {
   const paymentIntentId =
     typeof dispute.payment_intent === 'string'
@@ -548,7 +594,41 @@ async function handleDisputeCreated(dispute: Stripe.Dispute) {
         .maybeSingle()
     : { data: null };
 
-  // A redelivered event must not write a second dispute row.
+  if (payment?.booking_id) {
+    const held = await insertLedgerOnce({
+      booking_id: payment.booking_id,
+      payment_intent_id: `dispute-${dispute.id}`,
+      amount: -round2(dispute.amount / 100),
+      payment_type: 'dispute',
+      status: 'succeeded',
+      payment_method: 'card',
+      notes: `Dispute ${dispute.id} opened (${dispute.reason || 'unknown reason'})`,
+    });
+    if (!held.ok) throw new Error(`Failed to hold disputed funds: ${held.error}`);
+
+    const { data: booking } = await supabase
+      .from('bookings')
+      .select('metadata')
+      .eq('id', payment.booking_id)
+      .maybeSingle();
+    const existingMeta = (booking?.metadata || {}) as Record<string, unknown>;
+    await supabase
+      .from('bookings')
+      .update({
+        metadata: {
+          ...existingMeta,
+          dispute_open: true,
+          dispute_id: dispute.id,
+          dispute_status: dispute.status,
+          dispute_amount: round2(dispute.amount / 100),
+          dispute_opened_at: existingMeta.dispute_opened_at || new Date().toISOString(),
+        },
+      })
+      .eq('id', payment.booking_id);
+    await recomputeBookingBalance(payment.booking_id);
+  }
+
+  // A redelivered event must not write a second audit row.
   const { data: alreadyLogged } = await supabase
     .from('audits')
     .select('id')
@@ -567,6 +647,73 @@ async function handleDisputeCreated(dispute: Stripe.Dispute) {
       reason: dispute.reason,
       status: dispute.status,
       payment_intent_id: paymentIntentId || null,
+    },
+  });
+}
+
+async function handleDisputeClosed(dispute: Stripe.Dispute) {
+  const { data: held } = await supabase
+    .from('booking_payments')
+    .select('id, booking_id, status')
+    .eq('payment_intent_id', `dispute-${dispute.id}`)
+    .maybeSingle();
+
+  const won = dispute.status === 'won' || dispute.status === 'warning_closed';
+  if (held?.booking_id) {
+    // A won dispute releases the hold. A lost dispute keeps the negative row,
+    // because that money is gone.
+    if (won) {
+      await supabase
+        .from('booking_payments')
+        .update({ status: 'failed', notes: `Dispute ${dispute.id} closed: ${dispute.status}` })
+        .eq('id', held.id);
+    } else {
+      await supabase
+        .from('booking_payments')
+        .update({ notes: `Dispute ${dispute.id} closed: ${dispute.status}` })
+        .eq('id', held.id);
+    }
+    await recomputeBookingBalance(held.booking_id);
+
+    const { data: booking } = await supabase
+      .from('bookings')
+      .select('metadata')
+      .eq('id', held.booking_id)
+      .maybeSingle();
+    const existingMeta = (booking?.metadata || {}) as Record<string, unknown>;
+    await supabase
+      .from('bookings')
+      .update({
+        metadata: {
+          ...existingMeta,
+          dispute_open: false,
+          dispute_status: dispute.status,
+          dispute_closed_at: existingMeta.dispute_closed_at || new Date().toISOString(),
+          dispute_outcome: won ? 'won' : 'lost',
+        },
+      })
+      .eq('id', held.booking_id);
+  }
+
+  // A redelivered event must not write a second audit row.
+  const { data: alreadyLogged } = await supabase
+    .from('audits')
+    .select('id')
+    .eq('action', 'DISPUTE_CLOSED')
+    .contains('metadata', { dispute_id: dispute.id })
+    .maybeSingle();
+  if (alreadyLogged) return;
+
+  await supabase.from('audits').insert({
+    action: 'DISPUTE_CLOSED',
+    entity_type: held?.booking_id ? 'booking' : 'stripe',
+    entity_id: held?.booking_id || dispute.id,
+    metadata: {
+      dispute_id: dispute.id,
+      amount: dispute.amount / 100,
+      status: dispute.status,
+      outcome: won ? 'won' : 'lost',
+      released: won,
     },
   });
 }
@@ -604,6 +751,32 @@ async function handleBookingPayment(paymentId: string, bookingId: string, amount
 
     // One settlement rule for every path: record the capture once, keep arrival
     // fees out of the balance, and refund anything over the booking total.
+    const intentCredits: Array<{ id: string; code?: string; amount: number }> = [];
+    if (typeof metadata.store_credits === 'string' && metadata.store_credits) {
+      try {
+        const parsed = JSON.parse(metadata.store_credits);
+        if (Array.isArray(parsed)) {
+          for (const entry of parsed) {
+            if (entry?.id && Number(entry?.amount) > 0) {
+              intentCredits.push({
+                id: String(entry.id),
+                code: typeof entry.code === 'string' ? entry.code : '',
+                amount: round2(Number(entry.amount)),
+              });
+            }
+          }
+        }
+      } catch {
+        // Bad metadata is ignored; the card payment still settles.
+      }
+    } else if (metadata.store_credit_id && Number(metadata.store_credit_amount) > 0) {
+      intentCredits.push({
+        id: String(metadata.store_credit_id),
+        code: metadata.store_credit_code || '',
+        amount: round2(Number(metadata.store_credit_amount)),
+      });
+    }
+
     const settlement = await recordBookingPayment({
       bookingId,
       paymentIntentId: paymentId,
@@ -617,6 +790,7 @@ async function handleBookingPayment(paymentId: string, bookingId: string, amount
             : 'full',
       arrivalFeeAmount,
       paymentMethod: 'card',
+      storeCredits: intentCredits,
     });
 
     if (!settlement.ok) {

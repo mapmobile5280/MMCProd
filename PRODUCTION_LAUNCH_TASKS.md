@@ -58,6 +58,7 @@ These items stop the public site from taking real orders or notifying customers.
   - `charge.refunded`
   - `refund.created`, `refund.updated`, `refund.failed`
   - `charge.dispute.created`
+  - `charge.dispute.closed`
 - [ ] Verify the live webhook secret matches. Test events are ignored when the server has a live key.
 - [ ] Run one small real-card order and one real refund. Check Stripe, the booking record, the payment ledger, stock and the admin order screen.
 - [ ] Test all payment paths live: full payment, 30% deposit, pay-on-arrival (30% + $10 fee), split payment and in-store split payment.
@@ -137,6 +138,18 @@ These items stop the public site from taking real orders or notifying customers.
 
 ## 2. What was fixed in this pass
 
+### Payment hardening (2026-12-23)
+
+- Added `tests/payment-hardening.test.ts` (32 tests): store-credit issue/consume/restore/expire, promo balance checks, manual store-credit payments, card refund pending-first/idempotent retry/pending recovery/refusal, cash/check/other tender limits, auto fallback, fee exclusions, store-credit restore/new issue, Stripe webhook refund/failure/dashboard/dedupe, dispute open/won/lost/dedupe, and `/api/admin/payments` report/reconciliation/review actions.
+- Fixed resume of a pending card refund that had no Stripe refund id: it now reuses the same request id and idempotency key.
+- Fixed duplicate `charge.dispute.closed` webhooks writing duplicate audit rows and overwriting dispute timestamps.
+- Fixed job console keeping a failed refund request id after a definitive failure; it now clears the request id so staff can retry cleanly.
+- Fixed balance store credit rows colliding across bookings, so one credit can pay more than one order. Credit updates now check the old balance, so two payments cannot spend the same money at once.
+- Checked in a browser (production build, local headless Chromium): `/admin/payments`, `/admin/job-console`, customer job receipt with receipt download, and guest checkout at mobile width. Fixed the clipped store-credit placeholder on mobile checkout by adding a label and a short placeholder.
+- Checks: `./node_modules/.bin/tsc --noEmit` passes; `bun run build` passes; `tests/payment-hardening.test.ts` (32), `tests/stripe-paths.test.ts` (37), `tests/in-store-split-route.test.ts` (15), `tests/card-on-file.test.mjs` (20) and `tests/promo.test.ts` (11) pass when run one file at a time.
+
+### Earlier core shop pass
+
 - `src/lib/stripe-tax.ts`: reads `taxability_reason` from Stripe's tax breakdown and applies the Colorado fallback correctly.
 - `src/lib/shipping-rate-match.ts`: no longer adds the Colorado retail delivery fee to shipping; the tax line adds it once.
 - `src/lib/availability-server.ts` and `src/app/api/availability/route.ts`: server-side availability with safe slot blocking and overlap checks.
@@ -210,7 +223,9 @@ These items stop the public site from taking real orders or notifying customers.
 - [ ] Test restocking fee charge, card hold capture and late-reschedule fee.
 - [ ] Test return, exchange and store-credit flows end to end.
 - [ ] Confirm Stripe payout bank account, statement descriptor and tax reporting.
-- [ ] Add a simple daily reconciliation view if the owner needs sales, tax, fees and refunds in one place.
+- [x] Add a simple daily reconciliation view if the owner needs sales, tax, fees and refunds in one place. `/admin/payments` now shows collected/refunded/net totals, tender totals, Stripe account snapshot, Stripe reconciliation, refund review queue, open disputes/holds, store credit balances and failed webhooks.
+- [x] Add focused automated tests for refunds, store credit and disputes: 32 tests in `tests/payment-hardening.test.ts`.
+- [x] Apply `migrations/2026-12-24_payment_hardening.sql` to the production Supabase database before deploying the payment hardening changes.
 - [ ] Review `/api/errors`, admin diagnostics and payment logs for live failures.
 
 ### Maps, data and “no mock data” rule

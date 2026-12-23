@@ -44,8 +44,27 @@ const PAYMENT_TYPE_LABELS: Record<string, string> = {
   full: "Payment in full",
   balance: "Balance payment",
   partial: "Partial payment",
+  split: "Split payment",
+  manual: "Manual payment",
   arrival_fee: "Arrival fee",
   restocking_fee: "Restocking fee",
+  store_credit: "Store credit applied",
+  refund: "Refund",
+  dispute: "Dispute hold",
+};
+
+const PAYMENT_METHOD_LABELS: Record<string, string> = {
+  card: "Card",
+  cash: "Cash",
+  check: "Check",
+  other: "Other",
+  store_credit: "Store credit",
+};
+
+const PAYMENT_STATUS_LABELS: Record<string, string> = {
+  succeeded: "Completed",
+  pending: "Processing",
+  failed: "Failed",
 };
 
 export default function JobDetailPage() {
@@ -88,7 +107,7 @@ export default function JobDetailPage() {
             .eq("booking_id", bookingId),
           supabase
             .from("booking_payments")
-            .select("amount, payment_type, status, payment_method, created_at")
+            .select("amount, payment_type, status, payment_method, notes, created_at")
             .eq("booking_id", bookingId)
             .order("created_at", { ascending: true }),
         ]);
@@ -139,6 +158,38 @@ export default function JobDetailPage() {
     const paid = Number(booking?.paid_amount || 0);
     return { total, paid, balance: Math.max(0, total - paid) };
   }, [booking]);
+
+  const downloadReceipt = () => {
+    if (!booking) return;
+    const lines = [
+      "MAP Mobile — Payment Receipt",
+      `Order: ${booking.id}`,
+      `Customer: ${booking.customer_legal_name || booking.customer_email || "Guest"}`,
+      `Date: ${formatStamp(new Date().toISOString())}`,
+      "",
+      ...items.map((item) => `${item.name} x${item.quantity}: ${money(item.price * item.quantity)}`),
+      "",
+      ...payments.map((row) => {
+        const type = PAYMENT_TYPE_LABELS[row.payment_type] || "Payment";
+        const method = PAYMENT_METHOD_LABELS[row.payment_method] || row.payment_method || "";
+        const status = row.status && row.status !== "succeeded" ? ` (${PAYMENT_STATUS_LABELS[row.status] || row.status})` : "";
+        return `${formatStamp(row.created_at)} — ${type} · ${method}${status}: ${money(row.amount)}`;
+      }),
+      "",
+      `Total: ${money(totals.total)}`,
+      `Paid: ${money(totals.paid)}`,
+      `Balance due: ${money(totals.balance)}`,
+    ];
+    const blob = new Blob([lines.join("\n")], { type: "text/plain;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `receipt-${booking.id.slice(0, 8)}.txt`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
 
   if (loading) {
     return (
@@ -299,7 +350,19 @@ export default function JobDetailPage() {
             <section className="glass-card rounded-3xl border border-white/10 p-6">
               <div className="flex items-center justify-between gap-3">
                 <h2 className="text-xs font-black uppercase tracking-widest text-primary">Payments</h2>
-                <Receipt className="h-4 w-4 text-foreground/30" />
+                <div className="flex items-center gap-2">
+                  {payments.length > 0 && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={downloadReceipt}
+                      className="h-8 border-white/10 text-[9px] font-black uppercase tracking-widest"
+                    >
+                      Download receipt
+                    </Button>
+                  )}
+                  <Receipt className="h-4 w-4 text-foreground/30" />
+                </div>
               </div>
 
               {payments.length === 0 ? (
@@ -309,18 +372,27 @@ export default function JobDetailPage() {
               ) : (
                 <div className="mt-4 divide-y divide-white/5">
                   {payments.map((row, index) => (
-                    <div key={index} className="flex items-center justify-between gap-3 py-3">
+                    <div key={index} className="flex items-start justify-between gap-3 py-3">
                       <div>
                         <p className="text-sm font-bold">
                           {PAYMENT_TYPE_LABELS[row.payment_type] || "Payment"}
                         </p>
                         <p className="text-[10px] font-bold uppercase tracking-widest text-foreground/40">
                           {formatStamp(row.created_at)}
-                          {row.payment_method ? ` · ${row.payment_method}` : ""}
-                          {row.status && row.status !== "succeeded" ? ` · ${row.status}` : ""}
+                          {row.payment_method
+                            ? ` · ${PAYMENT_METHOD_LABELS[row.payment_method] || row.payment_method}`
+                            : ""}
+                          {row.status && row.status !== "succeeded"
+                            ? ` · ${PAYMENT_STATUS_LABELS[row.status] || row.status}`
+                            : ""}
                         </p>
+                        {row.notes && Number(row.amount) < 0 && (
+                          <p className="mt-1 text-[10px] text-foreground/40">{row.notes}</p>
+                        )}
                       </div>
-                      <span className="text-sm font-black italic text-emerald-300">{money(row.amount)}</span>
+                      <span className={`text-sm font-black italic ${Number(row.amount) < 0 ? "text-amber-300" : "text-emerald-300"}`}>
+                        {money(row.amount)}
+                      </span>
                     </div>
                   ))}
                 </div>

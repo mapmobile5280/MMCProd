@@ -215,6 +215,32 @@ export async function POST(request: NextRequest) {
 
       // One settlement rule for every path: record the capture once, keep the
       // arrival fee out of the balance, and refund anything over the total.
+      const intentCredits: Array<{ id: string; code?: string; amount: number }> = [];
+      if (typeof metadata.store_credits === 'string' && metadata.store_credits) {
+        try {
+          const parsed = JSON.parse(metadata.store_credits);
+          if (Array.isArray(parsed)) {
+            for (const entry of parsed) {
+              if (entry?.id && Number(entry?.amount) > 0) {
+                intentCredits.push({
+                  id: String(entry.id),
+                  code: typeof entry.code === 'string' ? entry.code : '',
+                  amount: Math.round(Number(entry.amount) * 100) / 100,
+                });
+              }
+            }
+          }
+        } catch {
+          // Ignore malformed metadata; the card payment still settles.
+        }
+      } else if (metadata.store_credit_id && Number(metadata.store_credit_amount) > 0) {
+        intentCredits.push({
+          id: String(metadata.store_credit_id),
+          code: metadata.store_credit_code || '',
+          amount: Math.round(Number(metadata.store_credit_amount) * 100) / 100,
+        });
+      }
+
       const settlement = await recordBookingPayment({
         bookingId,
         paymentIntentId,
@@ -222,6 +248,7 @@ export async function POST(request: NextRequest) {
         paymentType,
         arrivalFeeAmount,
         paymentMethod: paymentIntent.payment_method_types?.[0] || 'card',
+        storeCredits: intentCredits,
       });
 
       if (!settlement.ok) {

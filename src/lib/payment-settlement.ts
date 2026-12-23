@@ -1,6 +1,7 @@
 import { stripe, stripeGatewayBlocked } from '@/lib/stripe';
 import { supabaseAdmin as supabase } from '@/lib/supabase-admin';
 import { billablePaidAmount, round2, type LedgerRow } from '@/lib/payment-plans';
+import { consumeStoreCredit, isStoredValueSource } from '@/lib/store-credit';
 
 /**
  * Stripe intent types that settle the job balance through the normal checkout
@@ -97,6 +98,8 @@ export type RecordBookingPaymentInput = {
   paymentMethod?: string | null;
   performedBy?: string | null;
   performerMapId?: string | null;
+  /** Stored value attached to the intent metadata, consumed once on capture. */
+  storeCredits?: Array<{ id: string; code?: string; amount: number }>;
 };
 
 export type RecordBookingPaymentResult =
@@ -158,25 +161,64 @@ export async function recordBookingPayment(
   // the order shows the full amount paid while the card charge shows only the
   // remainder. Keyed by the credit id, so retries cannot apply it twice.
   const metadata = (booking.metadata || {}) as Record<string, unknown>;
+  const credits: Array<{ id: string; code: string; amount: number; legacy: boolean }> = [];
+  const addCredit = (id: string, code: string, amount: number, legacy: boolean) => {
+    if (id && amount > 0 && !credits.some((c) => c.id === id)) {
+      credits.push({ id, code, amount, legacy });
+    }
+  };
+  if (Array.isArray(metadata.store_credits)) {
+    for (const entry of metadata.store_credits as Array<Record<string, unknown>>) {
+      const id = typeof entry?.id === 'string' ? entry.id : '';
+      addCredit(id, typeof entry?.code === 'string' ? entry.code : '', round2(Number(entry?.amount || 0)), false);
+    }
+  }
+  for (const entry of input.storeCredits || []) {
+    addCredit(String(entry.id || ''), String(entry.code || ''), round2(Number(entry.amount || 0)), false);
+  }
   const storeCreditAmount = round2(Number(metadata.store_credit_amount || 0));
   const creditId =
     typeof metadata.store_credit_id === 'string' && metadata.store_credit_id
       ? metadata.store_credit_id
-      : typeof metadata.promo_id === 'string' && metadata.promo_source === 'store_credit'
+      : typeof metadata.promo_id === 'string' && isStoredValueSource(metadata.promo_source)
         ? metadata.promo_id
         : '';
-  if (storeCreditAmount > 0 && creditId) {
+  if (storeCreditAmount > 0 && creditId && !credits.some((c) => c.id === creditId)) {
+    credits.push({
+      id: creditId,
+      code: String(metadata.store_credit_code || metadata.promo_code || ''),
+      amount: storeCreditAmount,
+      legacy: true,
+    });
+  }
+  for (const credit of credits) {
+    // A balance credit can be used again on a later payment, so a balance use
+    // is keyed by the payment intent. Old one-use credits keep the old key.
+    const reference = credit.legacy
+      ? `store-credit-apply-${credit.id}`
+      : `store-credit-apply-${input.paymentIntentId}-${credit.id}`;
     const creditResult = await insertLedgerOnce({
       booking_id: input.bookingId,
-      payment_intent_id: `store-credit-apply-${creditId}`,
-      amount: storeCreditAmount,
+      payment_intent_id: reference,
+      amount: credit.amount,
       payment_type: 'store_credit',
       status: 'succeeded',
       payment_method: 'store_credit',
-      notes: `Store credit ${String(metadata.store_credit_code || metadata.promo_code || '')} applied to order`.trim(),
+      credit_id: asUuid(credit.id),
+      notes: `Store credit ${credit.code} applied to order`.trim(),
     });
     if (!creditResult.ok) {
       return { ok: false, error: 'Failed to record store credit' };
+    }
+    if (!creditResult.alreadyRecorded) {
+      const consumed = await consumeStoreCredit(supabase, credit.id, credit.amount);
+      if (!consumed.ok) {
+        await supabase
+          .from('booking_payments')
+          .delete()
+          .eq('payment_intent_id', reference);
+        return { ok: false, error: 'The store credit balance is too low for this order.' };
+      }
     }
   }
 
@@ -325,6 +367,42 @@ export async function recordBookingPayment(
     remainingAmount: Math.max(0, round2(totalAmount - paidAmount)),
     isFullyPaid,
   };
+}
+
+export type RecordStoreCreditTenderInput = {
+  bookingId: string;
+  creditId: string;
+  code: string;
+  amount: number;
+};
+
+export async function recordStoreCreditTender(
+  input: RecordStoreCreditTenderInput
+): Promise<{ ok: true; alreadyRecorded: boolean } | { ok: false; error: string }> {
+  const amount = round2(Number(input.amount) || 0);
+  if (!(amount > 0)) return { ok: false, error: 'Credit amount must be greater than zero' };
+  // Keyed by booking and credit so the same balance can pay another booking,
+  // while a repeated request for this booking still cannot apply it twice.
+  const reference = `store-credit-apply-${input.bookingId}-${input.creditId}`;
+  const inserted = await insertLedgerOnce({
+    booking_id: input.bookingId,
+    payment_intent_id: reference,
+    amount,
+    payment_type: 'store_credit',
+    status: 'succeeded',
+    payment_method: 'store_credit',
+    credit_id: asUuid(input.creditId),
+    notes: `Store credit ${input.code} applied to order`.trim(),
+  });
+  if (!inserted.ok) return { ok: false, error: inserted.error };
+  if (!inserted.alreadyRecorded) {
+    const consumed = await consumeStoreCredit(supabase, input.creditId, amount);
+    if (!consumed.ok) {
+      await supabase.from('booking_payments').delete().eq('payment_intent_id', reference);
+      return { ok: false, error: 'The store credit balance is too low for this payment.' };
+    }
+  }
+  return { ok: true, alreadyRecorded: inserted.alreadyRecorded };
 }
 
 export type TechnicianChargeInput = {

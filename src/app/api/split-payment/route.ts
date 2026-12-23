@@ -23,6 +23,8 @@ function createIntent(params: Stripe.PaymentIntentCreateParams) {
 import { createClient } from '@supabase/supabase-js';
 import { fetchBookingWithRelations } from '@/lib/booking-relations';
 import { billablePaidAmount, round2, type LedgerRow } from '@/lib/payment-plans';
+import { resolvePromo } from '@/lib/promo';
+import { recordStoreCreditTender } from '@/lib/payment-settlement';
 import { callerKey, isSameOrigin } from '@/lib/request-guard';
 import { checkRateLimit } from '@/lib/rate-limit';
 import { isFreshBooking, isLegacyBooking, verifyBookingToken } from '@/lib/booking-access';
@@ -105,7 +107,7 @@ export async function POST(request: NextRequest) {
     }
 
     const body = await request.json();
-    const { bookingId, amount, paymentNumber } = body || {};
+    const { bookingId, amount, paymentNumber, promoCode } = body || {};
     const token =
       (typeof body?.token === 'string' && body.token) ||
       request.headers.get('x-booking-token');
@@ -181,11 +183,81 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const paymentAmount = amountCents / 100;
+    // Store credit can cover part or all of this payment. The total applied
+    // stays the amount the customer chose; only the card part changes.
+    let creditPromo: { id: string; code: string } | null = null;
+    let creditApplied = 0;
+    if (promoCode) {
+      const promoResult = await resolvePromo(supabase, String(promoCode), {
+        productSubtotal: amountCents / 100,
+        userId: booking.user_id || null,
+        email: booking.customer_email || null,
+      });
+      if (!promoResult.ok) {
+        return NextResponse.json({ error: promoResult.error }, { status: 400 });
+      }
+      const source = String(promoResult.promo.source || '');
+      if (!['store_credit', 'gift_card', 'service_credit'].includes(source)) {
+        return NextResponse.json(
+          { error: 'Only store credit can be used on a payment here.' },
+          { status: 400 }
+        );
+      }
+      creditPromo = { id: promoResult.promo.id, code: promoResult.promo.code };
+      creditApplied = round2(Math.min(promoResult.discount, amountCents / 100));
+    }
+    const cardCents = Math.max(0, amountCents - Math.round(creditApplied * 100));
+    if (cardCents > 0 && cardCents < MIN_CHARGE_CENTS) {
+      return NextResponse.json(
+        { error: 'After store credit, at least $0.50 must be paid by card.' },
+        { status: 400 }
+      );
+    }
     const remainingAfterThis = round2((remainingCents - amountCents) / 100);
 
+    if (cardCents <= 0 && creditPromo && creditApplied > 0) {
+      const applied = await recordStoreCreditTender({
+        bookingId,
+        creditId: creditPromo.id,
+        code: creditPromo.code,
+        amount: creditApplied,
+      });
+      if (!applied.ok) {
+        return NextResponse.json({ error: applied.error }, { status: 400 });
+      }
+      const { data: freshRows } = await supabase
+        .from('booking_payments')
+        .select('amount, payment_type')
+        .eq('booking_id', bookingId)
+        .eq('status', 'succeeded');
+      const newPaid = round2(Math.min(totalAmount, billablePaidAmount((freshRows || []) as LedgerRow[])));
+      const paymentStatus = newPaid + 0.001 >= totalAmount ? 'paid' : newPaid > 0 ? 'partial' : 'unpaid';
+      await supabase
+        .from('bookings')
+        .update({
+          paid_amount: newPaid,
+          payment_status: paymentStatus,
+          payment_method: 'store_credit',
+          ...(paymentStatus === 'paid' ? { status: 'confirmed', expires_at: null } : {}),
+        })
+        .eq('id', bookingId);
+      return NextResponse.json({
+        paidByCredit: true,
+        clientSecret: null,
+        paymentIntentId: null,
+        amount: 0,
+        storeCredit: creditApplied,
+        totalAmount,
+        paidAmount: newPaid,
+        remainingAmount: round2(totalAmount - newPaid),
+        remainingAfterThis,
+        serviceName: booking.service?.name || 'Service',
+      });
+    }
+
+    const paymentAmount = cardCents / 100;
     const paymentIntent = await createIntent({
-      amount: amountCents,
+      amount: cardCents,
       currency: 'usd',
       automatic_payment_methods: { enabled: true },
       receipt_email: booking.customer_email || undefined,
@@ -195,8 +267,18 @@ export async function POST(request: NextRequest) {
         payment_number: String(paymentNumber || 1),
         service_name: booking.service?.name || 'Service',
         total_booking_amount: String(totalAmount),
-        booking_amount: String(paymentAmount),
+        booking_amount: String(cardCents / 100),
         remaining_after_this: String(remainingAfterThis),
+        ...(creditPromo && creditApplied > 0
+          ? {
+              store_credits: JSON.stringify([
+                { id: creditPromo.id, code: creditPromo.code, amount: creditApplied },
+              ]),
+              store_credit_amount: String(creditApplied),
+              store_credit_code: creditPromo.code,
+              store_credit_id: creditPromo.id,
+            }
+          : {}),
       },
     });
 
@@ -204,6 +286,7 @@ export async function POST(request: NextRequest) {
       clientSecret: paymentIntent.client_secret,
       paymentIntentId: paymentIntent.id,
       amount: paymentAmount,
+      storeCredit: creditApplied,
       totalAmount,
       paidAmount,
       remainingAmount: remainingCents / 100,

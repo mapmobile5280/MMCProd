@@ -229,6 +229,7 @@ export default function CheckoutPage({ params }: { params: Promise<{ bookingId: 
   const [payAmount, setPayAmount] = useState<number>(0);
   const [serviceName, setServiceName] = useState<string>("");
   const [amountInput, setAmountInput] = useState<string>("");
+  const [creditCode, setCreditCode] = useState<string>("");
   const [creating, setCreating] = useState(false);
   const [agreedToTOS, setAgreedToTOS] = useState(false);
   const [receipt, setReceipt] = useState<PaymentResult | null>(null);
@@ -323,11 +324,16 @@ export default function CheckoutPage({ params }: { params: Promise<{ bookingId: 
           headers: { "Content-Type": "application/json", ...authHeaders },
           body: JSON.stringify(
             useFullBalanceCheckout
-              ? { bookingId, ...(token ? { token } : {}) }
+              ? {
+                  bookingId,
+                  ...(creditCode.trim() ? { promoCode: creditCode.trim() } : {}),
+                  ...(token ? { token } : {}),
+                }
               : {
                   bookingId,
                   amount: amountCents / 100,
                   paymentNumber: legIndex !== undefined ? legIndex + 1 : 1,
+                  ...(!splitAcrossCards && creditCode.trim() ? { promoCode: creditCode.trim() } : {}),
                   ...(token ? { token } : {}),
                 }
           ),
@@ -340,6 +346,16 @@ export default function CheckoutPage({ params }: { params: Promise<{ bookingId: 
         throw new Error(data.error || "Failed to start the payment");
       }
 
+      if (data.paidByCredit) {
+        const next = await loadSummary().catch(() => null);
+        setReceipt({
+          paidAmount: Number(data.paidAmount ?? next?.paidAmount ?? 0),
+          remainingAmount: Number(data.remainingAmount ?? next?.remainingAmount ?? 0),
+          isFullyPaid: Boolean(data.isFullyPaid ?? (Number(data.remainingAmount ?? next?.remainingAmount ?? 0) <= 0.004)),
+        });
+        setCreditCode("");
+        return;
+      }
       setPayAmount(Number(data.amount ?? amountCents / 100));
       setServiceName(data.serviceName || summary.serviceName);
       setClientSecret(data.clientSecret);
@@ -689,6 +705,20 @@ export default function CheckoutPage({ params }: { params: Promise<{ bookingId: 
                   <p className="text-[10px] font-bold uppercase tracking-wider text-foreground/40 leading-relaxed">
                     Pay any amount up to ${remaining.toFixed(2)}. Split the balance across as many payments as you need — the booking stays pending until the total is paid.
                   </p>
+                  {!splitAcrossCards && (
+                    <div className="space-y-2 pt-1">
+                      <label htmlFor="store-credit-code" className="text-[10px] font-black uppercase tracking-widest text-foreground/50">
+                        Store credit code (optional)
+                      </label>
+                      <Input
+                        id="store-credit-code"
+                        value={creditCode}
+                        onChange={(e) => { setCreditCode(e.target.value); setError(null); }}
+                        placeholder="CREDIT-XXXXXX"
+                        className="bg-white/5 border-white/10 h-11 font-bold uppercase"
+                      />
+                    </div>
+                  )}
                 </div>
 
                 <div className="space-y-3">

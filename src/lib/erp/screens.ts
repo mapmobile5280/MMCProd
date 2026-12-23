@@ -756,19 +756,30 @@ async function dailySales(session: ErpSessionLike, view: ErpView, title: string)
   if (error) return { ...view, columns: view.columns, rows: [], message: { text: errorText(error), tone: "error" } };
 
   const rows = data ?? [];
-  const sales = rows.filter((r) => r.status !== "VOID").reduce((sum, r) => sum + Number(r.total || 0), 0);
-  const tax = rows.reduce((sum, r) => sum + Number(r.tax || 0), 0);
-  const gp = rows.reduce((sum, r) => sum + Number(r.gross_profit || 0), 0);
-  const card = rows.filter((r) => String(r.tender ?? "").toUpperCase().includes("CARD")).reduce((s, r) => s + Number(r.total || 0), 0);
+  const liveRows = rows.filter((r) => r.status !== "VOID");
+  const sales = liveRows.reduce((sum, r) => sum + Number(r.total || 0), 0);
+  const tax = liveRows.reduce((sum, r) => sum + Number(r.tax || 0), 0);
+  const gp = liveRows.reduce((sum, r) => sum + Number(r.gross_profit || 0), 0);
+  // Group by the real tender recorded on each sale. Store credit, gift cards,
+  // checks and financing must not be lumped in with cash.
+  const tenderTotals = new Map<string, number>();
+  for (const row of liveRows) {
+    const key = String(row.tender ?? "")
+      .trim()
+      .toUpperCase()
+      .replace(/[\s-]+/g, " ") || "UNKNOWN";
+    tenderTotals.set(key, (tenderTotals.get(key) ?? 0) + Number(row.total || 0));
+  }
 
   const metrics: [string, string][] = [
-    ["Invoices", String(rows.length)],
+    ["Invoices", String(liveRows.length)],
     ["Sales", `$${sales.toFixed(2)}`],
     ["Sales tax", `$${tax.toFixed(2)}`],
     ["Gross profit", `$${gp.toFixed(2)}`],
     ["GP percent", `${sales ? ((gp / sales) * 100).toFixed(2) : "0.00"} %`],
-    ["Card tender", `$${card.toFixed(2)}`],
-    ["Cash tender", `$${Math.max(0, sales - card).toFixed(2)}`],
+    ...[...tenderTotals.entries()]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([tender, total]): [string, string] => [`${tender} tender`, `$${total.toFixed(2)}`]),
     ["Store", session.store],
   ];
 

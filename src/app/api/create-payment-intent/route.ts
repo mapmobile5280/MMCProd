@@ -14,6 +14,7 @@ import { redeemBookingPromo, reserveBookingPromo, resolvePromo } from '@/lib/pro
 import { incompleteProfileResponse } from '@/lib/require-profile';
 import { quoteShippingFee, type ShippingQuote, type ShippingRateRowLike } from '@/lib/shipping-rate-match';
 import { findBookingSlotConflict } from '@/lib/availability-server';
+import { recordStoreCreditTender } from '@/lib/payment-settlement';
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL!,
@@ -584,6 +585,101 @@ export async function POST(request: NextRequest) {
         );
       }
 
+      // Store credit can pay down the balance. It is a tender, not a discount,
+      // so the order total stays the same and the credit gets its own row.
+      let balanceCredit: { id: string; code: string; source: string } | null = null;
+      let balanceCreditAmount = 0;
+      if (promoCode) {
+        if (plan === 'arrival') {
+          return NextResponse.json(
+            { error: 'Store credit cannot be used for pay on arrival. Choose another payment option.' },
+            { status: 400 }
+          );
+        }
+        const promoResult = await resolvePromo(supabase, promoCode, {
+          productSubtotal: bookingAmountCents / 100,
+          userId: user?.id || booking.user_id || null,
+          email: user?.email || booking.customer_email || null,
+        });
+        if (!promoResult.ok) {
+          return NextResponse.json({ error: promoResult.error }, { status: 400 });
+        }
+        const source = String(promoResult.promo.source || '');
+        if (!['store_credit', 'gift_card', 'service_credit'].includes(source)) {
+          return NextResponse.json(
+            { error: 'Promo codes are used at checkout. Only store credit can be used on a balance payment.' },
+            { status: 400 }
+          );
+        }
+        balanceCredit = { id: promoResult.promo.id, code: promoResult.promo.code, source };
+        balanceCreditAmount = round2(Math.min(promoResult.discount, bookingAmountCents / 100));
+      }
+      const cardAmountCents = Math.max(0, bookingAmountCents - Math.round(balanceCreditAmount * 100));
+      if (cardAmountCents > 0 && cardAmountCents < MIN_CHARGE_CENTS) {
+        return NextResponse.json(
+          { error: 'After store credit, at least $0.50 must be paid by card.' },
+          { status: 400 }
+        );
+      }
+
+      // Store credit covers the whole balance: record the tender and settle now.
+      if (cardAmountCents <= 0 && balanceCredit && balanceCreditAmount > 0) {
+        const applied = await recordStoreCreditTender({
+          bookingId: booking.id,
+          creditId: balanceCredit.id,
+          code: balanceCredit.code,
+          amount: balanceCreditAmount,
+        });
+        if (!applied.ok) {
+          return NextResponse.json({ error: applied.error }, { status: 400 });
+        }
+        const { data: freshRows } = await supabase
+          .from('booking_payments')
+          .select('amount, payment_type')
+          .eq('booking_id', booking.id)
+          .eq('status', 'succeeded');
+        const total = round2(Number(booking.total_amount || 0));
+        const newPaid = round2(Math.min(total, billablePaidAmount((freshRows || []) as LedgerRow[])));
+        const paymentStatus = newPaid + 0.001 >= total ? 'paid' : newPaid > 0 ? 'partial' : 'unpaid';
+        const scheduledDepositMet =
+          booking.scheduled_time && booking.scheduled_time !== 'No Installation'
+            ? newPaid + 0.001 >= depositDue(total, 0)
+            : false;
+        const confirmed = paymentStatus === 'paid' || scheduledDepositMet;
+        await supabase
+          .from('bookings')
+          .update({
+            paid_amount: newPaid,
+            payment_status: paymentStatus,
+            payment_method: 'store_credit',
+            ...(confirmed ? { status: 'confirmed', expires_at: null } : {}),
+          })
+          .eq('id', booking.id);
+        await redeemBookingPromo(supabase, booking.id);
+        await supabase.from('audits').insert({
+          action: 'PURCHASE',
+          entity_type: 'booking',
+          entity_id: booking.id,
+          metadata: {
+            amount: balanceCreditAmount,
+            type: 'store_credit',
+            promo_code: balanceCredit.code,
+            total_amount: total,
+          },
+        });
+        return NextResponse.json({
+          paidByCredit: true,
+          bookingId,
+          amount: 0,
+          storeCredit: balanceCreditAmount,
+          cardAmount: 0,
+          totalAmount: total,
+          paidAmount: newPaid,
+          remainingAmount: round2(Math.max(0, total - newPaid)),
+          isFullyPaid: paymentStatus === 'paid',
+        });
+      }
+
       const serviceName = booking.service?.name || 'Mobile Installation Service';
       const vehicleInfo = booking.vehicle
         ? `${booking.vehicle.year} ${booking.vehicle.make} ${booking.vehicle.model}`
@@ -668,7 +764,7 @@ export async function POST(request: NextRequest) {
       }
 
       const paymentIntent = await createIntent({
-        amount: bookingAmountCents,
+        amount: cardAmountCents,
         currency: 'usd',
         automatic_payment_methods: { enabled: true },
         ...(stripeCustomer
@@ -679,13 +775,23 @@ export async function POST(request: NextRequest) {
           type: plan === 'deposit' ? 'deposit' : isNoInstall ? 'cart_purchase' : 'booking',
           payment_plan: plan,
           booking_id: bookingId,
+          ...(balanceCredit && balanceCreditAmount > 0
+            ? {
+                store_credits: JSON.stringify([
+                  { id: balanceCredit.id, code: balanceCredit.code, amount: balanceCreditAmount },
+                ]),
+                store_credit_amount: String(balanceCreditAmount),
+                store_credit_code: balanceCredit.code,
+                store_credit_id: balanceCredit.id,
+              }
+            : {}),
           service_name: serviceName,
           vehicle: vehicleInfo,
           location: locationInfo,
           appointment_date: appointmentDate,
           time_window: timeWindow,
           is_no_install: String(isNoInstall),
-          booking_amount: String(bookingAmountCents / 100),
+          booking_amount: String(cardAmountCents / 100),
           remaining_balance: String(
             round2(Math.max(0, (totalCents - paidCents - bookingAmountCents) / 100))
           ),
@@ -702,7 +808,10 @@ export async function POST(request: NextRequest) {
         clientSecret: paymentIntent.client_secret,
         paymentIntentId: paymentIntent.id,
         bookingId,
-        amount: bookingAmountCents / 100,
+        amount: cardAmountCents / 100,
+        cardAmount: cardAmountCents / 100,
+        storeCredit: balanceCreditAmount,
+        totalAmount: bookingAmountCents / 100,
         serviceName,
         vehicleInfo,
         locationInfo,
@@ -993,18 +1102,17 @@ export async function POST(request: NextRequest) {
       // Store credit covers the whole order: no card charge, but the same
       // order and ledger record are still written.
       if (plan === 'full' && cardTotal <= 0 && partialAmount === undefined) {
-        const creditReference = `store-credit-apply-${promo?.id || booking.id}`;
-        const { error: creditError } = await supabase.from('booking_payments').insert({
-          booking_id: booking.id,
-          payment_intent_id: creditReference,
+        if (!promo || storeCreditApplied <= 0) {
+          return failAndCleanup(booking.id, 'The store credit payment could not be recorded. Please try again.', 400);
+        }
+        const applied = await recordStoreCreditTender({
+          bookingId: booking.id,
+          creditId: promo.id,
+          code: promo.code,
           amount: storeCreditApplied,
-          payment_method: 'store_credit',
-          payment_type: 'store_credit',
-          status: 'succeeded',
-          notes: `Store credit ${promo?.code || ''} applied to order`.trim(),
         });
-        if (creditError && creditError.code !== '23505' && !/duplicate key/i.test(creditError.message || '')) {
-          console.error('Failed to record store credit payment:', creditError);
+        if (!applied.ok) {
+          console.error('Failed to record store credit payment:', applied.error);
           return failAndCleanup(booking.id, 'The store credit payment could not be recorded. Please try again.', 500);
         }
 

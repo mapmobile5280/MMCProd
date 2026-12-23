@@ -2,10 +2,11 @@ import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { randomUUID } from "node:crypto";
 import { requireOperator } from "@/lib/admin-auth";
-import { round2 } from "@/lib/payment-plans";
+import { billablePaidAmount, round2, type LedgerRow } from "@/lib/payment-plans";
 import { recomputeBookingBalance } from "@/lib/ledger";
 import { writeJobConsoleAudit, type OperatorActor } from "@/lib/job-audit";
 import { normalizePromoCode } from "@/lib/promo";
+import { consumeStoreCredit, issueStoreCredit, restoreStoreCredit, storeCreditCode } from "@/lib/store-credit";
 import { stripe, stripeGatewayBlocked } from "@/lib/stripe";
 import {
   chargeRestockingFee,
@@ -158,7 +159,7 @@ async function detail(bookingId: string) {
       : Promise.resolve({ data: null }),
     supabase
       .from("booking_payments")
-      .select("id, amount, payment_intent_id, payment_method, payment_type, performed_by, status, notes, created_at")
+      .select("id, amount, payment_intent_id, payment_method, payment_type, performed_by, status, notes, created_at, refund_request_id, provider_refund_id, credit_id")
       .eq("booking_id", bookingId)
       .order("created_at", { ascending: false }),
     supabase.from("profiles").select("id, full_name").eq("role", "technician").order("full_name"),
@@ -304,33 +305,85 @@ export async function POST(request: NextRequest) {
       const amount = round2(Number(body.amount));
       if (!(amount > 0)) return NextResponse.json({ error: "Amount must be greater than zero" }, { status: 400 });
 
-      const method = ["cash", "card", "check", "other"].includes(body.method) ? body.method : "cash";
-      const { error } = await supabase.from("booking_payments").insert({
-        booking_id: booking.id,
-        amount,
-        payment_intent_id: `manual-${randomUUID()}`,
-        payment_method: method,
-        payment_type: "manual",
-        // performed_by is a uuid (the operator); the salesman name is text.
-        performed_by: auth.operator.id,
-        performer_map_id: body.salesman ? String(body.salesman).slice(0, 120) : null,
-        status: "succeeded",
-        notes: [
-          body.note ? String(body.note).slice(0, 200) : `Manual ${method} payment`,
-          body.salesman ? `salesman ${String(body.salesman).slice(0, 80)}` : null,
-          `by ${by}`,
-        ]
-          .filter(Boolean)
-          .join(" · ")
-          .slice(0, 300),
-      });
-      if (error) return NextResponse.json({ error: error.message }, { status: 400 });
+      const method = ["cash", "card", "check", "other", "store_credit"].includes(body.method)
+        ? body.method
+        : "cash";
+      let creditPromoId: string | null = null;
+      let appliedCreditCode: string | null = null;
+
+      if (method === "store_credit") {
+        const code = normalizePromoCode(String(body.creditCode || ""));
+        if (!code) {
+          return NextResponse.json({ error: "Enter the store credit code." }, { status: 400 });
+        }
+        const { data: promo } = await supabase
+          .from("promo_codes")
+          .select("id, code, source, customer_id, email")
+          .eq("code", code)
+          .maybeSingle();
+        if (!promo || !["store_credit", "gift_card", "service_credit"].includes(String(promo.source))) {
+          return NextResponse.json({ error: "That store credit code is not valid." }, { status: 400 });
+        }
+        if (promo.customer_id && booking.user_id && promo.customer_id !== booking.user_id) {
+          return NextResponse.json({ error: "That store credit belongs to a different customer." }, { status: 400 });
+        }
+        const consumed = await consumeStoreCredit(supabase, String(promo.id), amount);
+        if (!consumed.ok) {
+          return NextResponse.json(
+            { error: `That store credit does not have $${amount.toFixed(2)} available.` },
+            { status: 400 }
+          );
+        }
+        creditPromoId = String(promo.id);
+        appliedCreditCode = String(promo.code);
+      }
+
+      const { data: appliedPayment, error } = await supabase
+        .from("booking_payments")
+        .insert({
+          booking_id: booking.id,
+          amount,
+          payment_intent_id: `manual-${randomUUID()}`,
+          payment_method: method,
+          payment_type: method === "store_credit" ? "store_credit" : "manual",
+          credit_id: creditPromoId,
+          // performed_by is a uuid (the operator); the salesman name is text.
+          performed_by: auth.operator.id,
+          performer_map_id: body.salesman ? String(body.salesman).slice(0, 120) : null,
+          status: "succeeded",
+          notes: [
+            method === "store_credit"
+              ? `Store credit ${appliedCreditCode} applied in store`
+              : body.note
+                ? String(body.note).slice(0, 200)
+                : `Manual ${method} payment`,
+            body.salesman ? `salesman ${String(body.salesman).slice(0, 80)}` : null,
+            `by ${by}`,
+          ]
+            .filter(Boolean)
+            .join(" · ")
+            .slice(0, 300),
+        })
+        .select("id")
+        .single();
+      if (error) {
+        if (creditPromoId) await restoreStoreCredit(supabase, creditPromoId, amount);
+        return NextResponse.json({ error: error.message }, { status: 400 });
+      }
 
       const balance = await recomputeBookingBalance(booking.id);
       await writeJobConsoleAudit(booking.id, actor, {
-        action: `Manual ${method} payment`,
-        detail: `$${amount.toFixed(2)}${body.salesman ? ` · salesman ${body.salesman}` : ""}${body.note ? ` · ${body.note}` : ""}`,
-        metadata: { amount, method, salesman: body.salesman || null, note: body.note || null },
+        action: method === "store_credit" ? "Store credit payment" : `Manual ${method} payment`,
+        detail: `$${amount.toFixed(2)}${appliedCreditCode ? ` · ${appliedCreditCode}` : ""}${body.salesman ? ` · salesman ${body.salesman}` : ""}${body.note ? ` · ${body.note}` : ""}`,
+        metadata: {
+          amount,
+          method,
+          credit_id: creditPromoId,
+          credit_code: appliedCreditCode,
+          salesman: body.salesman || null,
+          note: body.note || null,
+          ledger_id: appliedPayment?.id || null,
+        },
       });
 
       return NextResponse.json({ ok: true, balance }, { headers: { "Cache-Control": "no-store" } });
@@ -340,14 +393,176 @@ export async function POST(request: NextRequest) {
       const amount = round2(Number(body.amount));
       if (!(amount > 0)) return NextResponse.json({ error: "Amount must be greater than zero" }, { status: 400 });
 
-      const { data: ledger } = await supabase
+      const rawRequestId = typeof body.requestId === "string" ? body.requestId.trim() : "";
+      const requestId = /^[A-Za-z0-9_-]{8,80}$/.test(rawRequestId) ? rawRequestId : randomUUID();
+      const requestedTender = ["auto", "card", "cash", "check", "other", "store_credit"].includes(body.tender)
+        ? String(body.tender)
+        : "auto";
+      const salesman = body.salesman ? String(body.salesman).slice(0, 120) : null;
+      const reason = String(body.reason || "Refund issued from the job console").slice(0, 200);
+
+      // A real refund request id makes retries safe, including retries after a
+      // network timeout or a staff double-click.
+      const { data: existingRequest } = await supabase
         .from("booking_payments")
-        .select("amount, payment_intent_id, payment_method, payment_type")
+        .select("id, booking_id, status, payment_method, provider_refund_id, credit_id, amount")
+        .eq("refund_request_id", requestId)
+        .maybeSingle();
+      if (existingRequest) {
+        if (existingRequest.booking_id !== booking.id) {
+          return NextResponse.json({ error: "That refund request belongs to another job." }, { status: 400 });
+        }
+        let existingStatus = String(existingRequest.status || "pending");
+        let existingProviderId = existingRequest.provider_refund_id || null;
+        if (existingStatus === "pending" && existingProviderId && stripe) {
+          try {
+            const current = await stripe.refunds.retrieve(String(existingProviderId));
+            existingStatus =
+              current.status === "succeeded"
+                ? "succeeded"
+                : current.status === "failed" || current.status === "canceled"
+                  ? "failed"
+                  : "pending";
+            await supabase.from("booking_payments").update({ status: existingStatus }).eq("id", existingRequest.id);
+          } catch {
+            // Keep the row pending and let the webhook update it.
+          }
+        }
+        // A pending card request saved without a Stripe answer can be resumed
+        // safely: the same request id produces the same idempotency key, so
+        // Stripe returns the original refund if it exists, or sends it now if
+        // the first call never reached Stripe.
+        if (
+          existingStatus === "pending" &&
+          !existingProviderId &&
+          existingRequest.payment_method === "card" &&
+          stripe
+        ) {
+          const blocked = stripeGatewayBlocked();
+          if (blocked) return NextResponse.json({ error: blocked }, { status: 503 });
+          const pendingAmount = round2(Math.abs(Number(existingRequest.amount) || 0));
+          const { data: cardRows, error: cardRowsError } = await supabase
+            .from("booking_payments")
+            .select("amount, payment_intent_id, payment_method, payment_type, status")
+            .eq("booking_id", booking.id)
+            .eq("status", "succeeded");
+          if (cardRowsError) {
+            return NextResponse.json({ error: "Could not read the payment ledger." }, { status: 500 });
+          }
+          const cardIntent = (cardRows || []).find(
+            (row) =>
+              Number(row.amount) > 0 &&
+              row.payment_method === "card" &&
+              row.payment_type !== "arrival_fee" &&
+              row.payment_type !== "restocking_fee" &&
+              String(row.payment_intent_id || "").startsWith("pi_") &&
+              !String(row.payment_intent_id || "").includes(":")
+          )?.payment_intent_id;
+          if (cardIntent && pendingAmount > 0) {
+            try {
+              const refund = await stripe.refunds.create(
+                {
+                  payment_intent: String(cardIntent),
+                  amount: Math.round(pendingAmount * 100),
+                  metadata: {
+                    source: "job_console_refund",
+                    booking_id: booking.id,
+                    refund_request_id: requestId,
+                    issued_by: by,
+                    reason,
+                  },
+                },
+                { idempotencyKey: `job-refund-${booking.id}-${requestId}` }
+              );
+              existingProviderId = refund.id;
+              existingStatus =
+                refund.status === "succeeded"
+                  ? "succeeded"
+                  : refund.status === "failed" || refund.status === "canceled"
+                    ? "failed"
+                    : "pending";
+              await supabase
+                .from("booking_payments")
+                .update({
+                  status: existingStatus,
+                  provider_refund_id: refund.id,
+                  notes: [reason, `request ${requestId}`, `stripe ${refund.id}`]
+                    .join(" · ")
+                    .slice(0, 300),
+                })
+                .eq("id", existingRequest.id);
+            } catch (resumeError) {
+              const message = resumeError instanceof Error ? resumeError.message : "";
+              // Another call with this idempotency key is still in flight.
+              if (/still in progress|idempotency/i.test(message)) {
+                return NextResponse.json(
+                  { error: "This refund is still processing. Wait a moment and refresh.", requestId },
+                  { status: 409 }
+                );
+              }
+              await supabase
+                .from("booking_payments")
+                .update({ status: "failed", notes: [reason, `request ${requestId}`, message].join(" · ").slice(0, 300) })
+                .eq("id", existingRequest.id);
+              await recomputeBookingBalance(booking.id);
+              return NextResponse.json(
+                { error: "Stripe refused the refund. No money was returned. Check the card and try again.", requestId },
+                { status: 402 }
+              );
+            }
+          }
+        }
+        if (existingStatus === "failed") {
+          return NextResponse.json(
+            { error: "This refund request failed. Start a new refund request.", requestId },
+            { status: 400 }
+          );
+        }
+        if (existingStatus === "pending") {
+          return NextResponse.json(
+            { error: "This refund is still processing. Wait a moment and refresh.", requestId },
+            { status: 409 }
+          );
+        }
+        let existingCode: string | null = null;
+        if (existingRequest.credit_id) {
+          const { data: promo } = await supabase
+            .from("promo_codes")
+            .select("code")
+            .eq("id", existingRequest.credit_id)
+            .maybeSingle();
+          existingCode = promo?.code || null;
+        }
+        const balance = await recomputeBookingBalance(booking.id);
+        return NextResponse.json(
+          {
+            ok: true,
+            alreadyRecorded: true,
+            requestId,
+            refundedViaStripe: existingRequest.payment_method === "card" && Boolean(existingProviderId),
+            refundStatus: existingStatus,
+            ...(existingCode ? { code: existingCode, creditCode: existingCode } : {}),
+            balance,
+          },
+          { headers: { "Cache-Control": "no-store" } }
+        );
+      }
+
+      const { data: ledger, error: ledgerError } = await supabase
+        .from("booking_payments")
+        .select("amount, payment_intent_id, payment_method, payment_type, status, credit_id, refund_request_id")
         .eq("booking_id", booking.id)
         .eq("status", "succeeded");
+      if (ledgerError) {
+        return NextResponse.json({ error: "Could not read the payment ledger." }, { status: 500 });
+      }
 
-      // Refunds are negative ledger rows, so the sum is what the job still holds.
-      const collected = round2((ledger || []).reduce((sum, row) => sum + Number(row.amount || 0), 0));
+      // Arrival and restocking fees are extra charges, not refundable order
+      // money. Only real order payments count toward the refund limit.
+      const refundableRows = (ledger || []).filter(
+        (row) => row.payment_type !== "arrival_fee" && row.payment_type !== "restocking_fee"
+      );
+      const collected = round2(Math.max(0, billablePaidAmount(refundableRows as LedgerRow[])));
       if (!(collected > 0)) {
         return NextResponse.json(
           { error: "Nothing has been collected on this job, so there is nothing to refund." },
@@ -356,101 +571,66 @@ export async function POST(request: NextRequest) {
       }
       if (amount > collected + 0.001) {
         return NextResponse.json(
-          { error: `Refund cannot exceed the $${collected.toFixed(2)} collected on this job.` },
+          { error: `Refund cannot exceed the $${collected.toFixed(2)} refundable on this job.` },
           { status: 400 }
         );
       }
 
-      // Card money can only go back through the intent that captured it, and
-      // only up to what Stripe still has refundable there.
-      // Arrival fees share the deposit's PaymentIntent id with a `:arrival-fee`
-      // suffix, which is not a valid Stripe intent id. Refund only real card
-      // rows so Stripe is never asked to refund a fake reference.
-      const cardPayments = (ledger || []).filter(
+      const cardPayments = refundableRows.filter(
         (row) =>
           Number(row.amount) > 0 &&
           String(row.payment_intent_id || "").startsWith("pi_") &&
-          !String(row.payment_intent_id || "").includes(":") &&
-          row.payment_type !== "arrival_fee"
+          !String(row.payment_intent_id || "").includes(":")
       );
 
-      // A split sale holds two kinds of money, so the refund has to say which
-      // one goes back. "auto" keeps the old behaviour: card first, then cash.
-      const tender = ["auto", "card", "cash", "store_credit"].includes(body.tender)
-        ? body.tender
-        : "auto";
-
-      // Cash can only go back if counter money was actually taken. Anything
-      // that did not come from a Stripe intent (cash, check, a manual card row)
-      // is money the store can hand back; Stripe refunds are not.
-      // Store credit is a separate tender, not cash, so a cash refund must not
-      // spend the store credit that was applied to the order.
-      const counterMoney = (row: { payment_intent_id: string | null; payment_method?: string | null }) =>
-        !String(row.payment_intent_id || "").startsWith("pi_") &&
-        row.payment_method !== "store_credit";
-
-      const cashCollected = round2(
-        (ledger || [])
-          .filter((row) => Number(row.amount) > 0 && counterMoney(row))
-          .reduce((sum, row) => sum + Number(row.amount), 0)
-      );
-      const cashRefunded = round2(
-        Math.abs(
-          (ledger || [])
+      const counterAvailable = (method: string) => {
+        const paid = refundableRows
+          .filter(
+            (row) =>
+              Number(row.amount) > 0 &&
+              row.payment_method === method &&
+              !String(row.payment_intent_id || "").startsWith("pi_")
+          )
+          .reduce((sum, row) => sum + Number(row.amount), 0);
+        const returned = Math.abs(
+          refundableRows
             .filter(
               (row) =>
                 Number(row.amount) < 0 &&
-                !String(row.payment_intent_id || "").startsWith("stripe-refund") &&
-                row.payment_method !== "store_credit"
+                row.payment_method === method &&
+                !String(row.payment_intent_id || "").startsWith("stripe-refund")
             )
             .reduce((sum, row) => sum + Number(row.amount), 0)
-        )
+        );
+        return round2(Math.max(0, paid - returned));
+      };
+      const available = {
+        cash: counterAvailable("cash"),
+        check: counterAvailable("check"),
+        other: counterAvailable("other"),
+      };
+      const hasStoreCreditCollected = refundableRows.some(
+        (row) => Number(row.amount) > 0 && row.payment_method === "store_credit"
       );
-      const cashAvailable = round2(Math.max(0, cashCollected - cashRefunded));
 
-      if (tender === "cash" && amount > cashAvailable + 0.001) {
-        return NextResponse.json(
-          {
-            error: `Only $${cashAvailable.toFixed(2)} of this job was taken in cash, so a cash refund cannot be larger.`,
-          },
-          { status: 400 }
-        );
-      }
-      if (tender === "card" && !cardPayments.length) {
-        return NextResponse.json(
-          { error: "This job has no card payment to refund. Use a cash refund for this one." },
-          { status: 400 }
-        );
-      }
-
-      // Card money can only be returned while Stripe still holds some. When a
-      // job has several card payments, use the one with the most left rather
-      // than the first one in the ledger.
-      let paymentIntentId: string | null = null;
-      let cardAvailable = 0;
-      let totalAvailable = 0;
-
-      // Cash and store-credit refunds never touch the gateway, so a server
-      // without Stripe can still record them.
-      if (!stripe && cardPayments.length && tender !== "cash" && tender !== "store_credit") {
-        return NextResponse.json(
-          { error: "Card money cannot be returned right now: Stripe is not configured." },
-          { status: 503 }
-        );
-      }
-
-      if (stripe && tender !== "cash" && tender !== "store_credit") {
-        // Only a card refund needs the live gateway. Stop before any Stripe
-        // read when the deployment is on a test key in production.
+      const cardTarget = async () => {
+        if (!cardPayments.length) {
+          return { ok: false as const, status: 400, error: "This job has no card payment to refund. Use another tender." };
+        }
+        if (!stripe) {
+          return { ok: false as const, status: 503, error: "Card money cannot be returned right now: Stripe is not configured." };
+        }
         const gatewayBlocked = stripeGatewayBlocked();
-        if (gatewayBlocked) return NextResponse.json({ error: gatewayBlocked }, { status: 503 });
+        if (gatewayBlocked) return { ok: false as const, status: 503, error: gatewayBlocked };
 
         const seen = new Set<string>();
+        let paymentIntentId: string | null = null;
+        let cardAvailable = 0;
+        let totalAvailable = 0;
         for (const row of cardPayments) {
           const intent = String(row.payment_intent_id);
           if (seen.has(intent)) continue;
           seen.add(intent);
-
           const captured = round2(
             cardPayments
               .filter((paid) => paid.payment_intent_id === intent)
@@ -461,126 +641,253 @@ export async function POST(request: NextRequest) {
             refunds.data
               .filter((refund) => refund.status === "succeeded" || refund.status === "pending")
               .reduce((sum, refund) => sum + refund.amount, 0) / 100;
-          const available = round2(captured - alreadyRefunded);
-          if (available <= 0.001) continue;
-
-          totalAvailable = round2(totalAvailable + available);
-          if (available > cardAvailable) {
+          const left = round2(captured - alreadyRefunded);
+          if (left <= 0.001) continue;
+          totalAvailable = round2(totalAvailable + left);
+          if (left > cardAvailable) {
             paymentIntentId = intent;
-            cardAvailable = available;
+            cardAvailable = left;
           }
         }
-
-        if (!paymentIntentId && cardPayments.length) {
-          return NextResponse.json(
-            { error: "The card payments on this job have already been refunded. Use a cash refund for the rest." },
-            { status: 400 }
-          );
+        if (!paymentIntentId) {
+          return { ok: false as const, status: 400, error: "This job's card payment was already refunded. Use another tender for the rest." };
         }
+        if (amount > cardAvailable + 0.001) {
+          return {
+            ok: false as const,
+            status: 400,
+            error: `Refund cannot exceed the $${cardAvailable.toFixed(2)} still refundable on one card payment ($${totalAvailable.toFixed(2)} across the job). Use another tender for the rest.`,
+          };
+        }
+        return { ok: true as const, paymentIntentId, cardAvailable, totalAvailable };
+      };
 
-        if (paymentIntentId && amount > cardAvailable + 0.001) {
+      let resolvedTender = requestedTender;
+      let cardInfo: { paymentIntentId: string; cardAvailable: number; totalAvailable: number } | null = null;
+
+      if (requestedTender === "card" || requestedTender === "auto") {
+        const target = await cardTarget();
+        if (requestedTender === "card") {
+          if (!target.ok) return NextResponse.json({ error: target.error }, { status: target.status });
+          cardInfo = { paymentIntentId: target.paymentIntentId, cardAvailable: target.cardAvailable, totalAvailable: target.totalAvailable };
+        } else if (target.ok) {
+          cardInfo = { paymentIntentId: target.paymentIntentId, cardAvailable: target.cardAvailable, totalAvailable: target.totalAvailable };
+          resolvedTender = "card";
+        } else {
+          const counter = (["cash", "check", "other"] as const).find(
+            (method) => available[method] + 0.001 >= amount
+          );
+          if (counter) {
+            resolvedTender = counter;
+          } else if (hasStoreCreditCollected) {
+            resolvedTender = "store_credit";
+          } else if (cardPayments.length) {
+            return NextResponse.json({ error: target.error }, { status: target.status });
+          } else {
+            return NextResponse.json(
+              { error: "No single tender has enough money to refund this amount. Use store credit or refund a smaller amount." },
+              { status: 400 }
+            );
+          }
+        }
+      }
+
+      if (resolvedTender === "cash" || resolvedTender === "check" || resolvedTender === "other") {
+        if (amount > available[resolvedTender] + 0.001) {
           return NextResponse.json(
             {
-              error: `Refund cannot exceed the $${cardAvailable.toFixed(2)} still refundable on one card payment ($${totalAvailable.toFixed(2)} across the job). Use STORE CREDIT or a cash refund for the rest.`,
+              error: `Only $${available[resolvedTender].toFixed(2)} of this job was taken in ${
+                resolvedTender === "cash" ? "cash" : resolvedTender
+              }, so a ${resolvedTender} refund cannot be larger.`,
             },
             { status: 400 }
           );
         }
       }
 
+      const requestReference = `refund-request-${requestId}`;
+      const baseNote = [reason, `request ${requestId}`].join(" · ").slice(0, 260);
+      let ledgerRowId: string | null = null;
+      let providerRefundId: string | null = null;
+      let refundStatus = "succeeded";
       let refundedViaStripe = false;
-      let stripeRefundId: string | null = null;
-      let refundStatus: string | null = null;
       let creditCode: string | null = null;
       let creditId: string | null = null;
 
-      if (tender === "store_credit") {
-        // Refunding to store credit issues a one-use code with its own unique
-        // id. The negative ledger row records the tender in the same ledger.
-        creditCode = normalizePromoCode(`CREDIT-${randomUUID().slice(0, 6)}`);
-        const endsAt = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString();
-        const { data: promo, error: creditError } = await supabase
-          .from("promo_codes")
+      if (resolvedTender === "card") {
+        // Write the pending row first. If Stripe then refuses, the row stays
+        // as a failed record; if the request times out, the same request id
+        // finds this row and never starts a second refund.
+        const { data: pending, error: pendingError } = await supabase
+          .from("booking_payments")
           .insert({
-            code: creditCode,
-            kind: "fixed",
-            value: amount,
-            min_subtotal: 0,
-            ends_at: endsAt,
-            max_redemptions: 1,
-            per_customer_limit: 1,
-            active: true,
-            customer_id: booking.user_id || null,
-            email: booking.customer_email || null,
-            source: "store_credit",
-            note: String(body.reason || `Refund on job ${booking.id}`).slice(0, 200),
+            booking_id: booking.id,
+            amount: -amount,
+            payment_intent_id: requestReference,
+            refund_request_id: requestId,
+            payment_method: "card",
+            payment_type: "refund",
+            performed_by: auth.operator.id,
+            performer_map_id: salesman,
+            status: "pending",
+            notes: [baseNote, cardInfo?.paymentIntentId ? `card ${cardInfo.paymentIntentId}` : null]
+              .filter(Boolean)
+              .join(" · ")
+              .slice(0, 300),
           })
-          .select("id, code")
+          .select("id")
           .single();
-        if (creditError || !promo) {
+        if (pendingError || !pending) {
+          return NextResponse.json({ error: pendingError?.message || "Could not start the refund." }, { status: 500 });
+        }
+        ledgerRowId = pending.id;
+
+        try {
+          const refund = await stripe!.refunds.create(
+            {
+              payment_intent: cardInfo!.paymentIntentId,
+              amount: Math.round(amount * 100),
+              metadata: {
+                source: "job_console_refund",
+                booking_id: booking.id,
+                refund_request_id: requestId,
+                issued_by: by,
+                reason,
+              },
+            },
+            { idempotencyKey: `job-refund-${booking.id}-${requestId}` }
+          );
+          providerRefundId = refund.id;
+          refundStatus =
+            refund.status === "succeeded"
+              ? "succeeded"
+              : refund.status === "failed" || refund.status === "canceled"
+                ? "failed"
+                : "pending";
+          refundedViaStripe = refundStatus === "succeeded";
+          await supabase
+            .from("booking_payments")
+            .update({
+              status: refundStatus,
+              provider_refund_id: refund.id,
+              notes: [baseNote, `stripe ${refund.id}`].join(" · ").slice(0, 300),
+            })
+            .eq("id", ledgerRowId);
+        } catch (refundError) {
+          const detail = refundError instanceof Error ? refundError.message : "Stripe refused the refund.";
+          await supabase
+            .from("booking_payments")
+            .update({ status: "failed", notes: [baseNote, detail].join(" · ").slice(0, 300) })
+            .eq("id", ledgerRowId);
+          await recomputeBookingBalance(booking.id);
           return NextResponse.json(
-            { error: creditError?.message || "The store credit code could not be issued." },
-            { status: 400 }
+            { error: "Stripe refused the refund. No money was returned. Check the card and try again." },
+            { status: 402 }
           );
         }
-        creditId = promo.id;
-        creditCode = promo.code;
-      }
+        if (refundStatus === "failed") {
+          await recomputeBookingBalance(booking.id);
+          return NextResponse.json({ error: "Stripe reported the refund failed. No money was returned." }, { status: 400 });
+        }
+      } else if (resolvedTender === "store_credit") {
+        const { data: pending, error: pendingError } = await supabase
+          .from("booking_payments")
+          .insert({
+            booking_id: booking.id,
+            amount: -amount,
+            payment_intent_id: requestReference,
+            refund_request_id: requestId,
+            payment_method: "store_credit",
+            payment_type: "refund",
+            performed_by: auth.operator.id,
+            performer_map_id: salesman,
+            status: "pending",
+            notes: `${baseNote} · store credit`,
+          })
+          .select("id")
+          .single();
+        if (pendingError || !pending) {
+          return NextResponse.json({ error: pendingError?.message || "Could not start the refund." }, { status: 500 });
+        }
+        ledgerRowId = pending.id;
 
-      if (paymentIntentId && stripe) {
-        const refund = await stripe.refunds.create(
-          {
-            payment_intent: paymentIntentId,
-            amount: Math.round(amount * 100),
-            metadata: { booking_id: booking.id, issued_by: by, reason: String(body.reason || "").slice(0, 200) },
-          },
-          {
-            // A retried request must not refund the card twice. The same job and
-            // amount inside ten minutes reuses the first refund.
-            idempotencyKey: `job-refund-${booking.id}-${Math.round(amount * 100)}-${Math.floor(
-              Date.now() / 600000
-            )}`,
-          }
+        // Restore the credit the customer used when possible; otherwise issue
+        // a new credit record and code.
+        const originalRow = refundableRows.find(
+          (row) =>
+            Number(row.amount) > 0 &&
+            row.payment_method === "store_credit" &&
+            (row.credit_id || String(row.payment_intent_id || "").startsWith("store-credit-apply-"))
         );
-        stripeRefundId = refund.id;
-        refundStatus = refund.status;
-        refundedViaStripe = refund.status === "succeeded";
-      }
+        const originalCreditId = originalRow
+          ? String(originalRow.credit_id || String(originalRow.payment_intent_id).replace("store-credit-apply-", ""))
+          : "";
+        let restored = originalCreditId ? await restoreStoreCredit(supabase, originalCreditId, amount) : false;
+        if (restored) {
+          creditId = originalCreditId;
+          const { data: promo } = await supabase
+            .from("promo_codes")
+            .select("code")
+            .eq("id", originalCreditId)
+            .maybeSingle();
+          creditCode = promo?.code || null;
+        } else {
+          const issued = await issueStoreCredit(supabase, {
+            code: storeCreditCode(),
+            value: amount,
+            source: "store_credit",
+            customerId: booking.user_id || null,
+            email: booking.customer_email || null,
+            note: reason,
+          });
+          if (issued.error) {
+            await supabase.from("booking_payments").update({ status: "failed" }).eq("id", ledgerRowId);
+            await recomputeBookingBalance(booking.id);
+            return NextResponse.json(
+              { error: issued.error || "The store credit could not be issued." },
+              { status: 400 }
+            );
+          }
+          creditId = issued.promoId;
+          creditCode = issued.code;
+        }
 
-      const { error } = await supabase.from("booking_payments").insert({
-        booking_id: booking.id,
-        amount: -amount,
-        // Keyed by the Stripe refund or the credit code id so every refund
-        // has its own traceable row and a retry cannot duplicate it.
-        payment_intent_id: stripeRefundId
-          ? `stripe-refund-${stripeRefundId}`
-          : creditId
-            ? `store-credit-refund-${creditId}`
-            : `refund-${randomUUID()}`,
-        payment_method: stripeRefundId ? "card" : creditId ? "store_credit" : "cash",
-        payment_type: "refund",
-        performed_by: auth.operator.id,
-        // A pending refund only counts once Stripe says it succeeded.
-        status: refundStatus && refundStatus !== "succeeded" ? "pending" : "succeeded",
-        notes: [
-          String(body.reason || "Refund issued from the job console").slice(0, 240),
-          creditCode ? `store credit ${creditCode}` : null,
-        ]
-          .filter(Boolean)
-          .join(" · ")
-          .slice(0, 300),
-      });
-      if (error) return NextResponse.json({ error: error.message }, { status: 400 });
+        await supabase
+          .from("booking_payments")
+          .update({
+            status: "succeeded",
+            credit_id: creditId,
+            notes: [baseNote, `store credit ${creditCode || ""}`].filter(Boolean).join(" · ").slice(0, 300),
+          })
+          .eq("id", ledgerRowId);
+      } else {
+        const { error } = await supabase.from("booking_payments").insert({
+          booking_id: booking.id,
+          amount: -amount,
+          payment_intent_id: requestReference,
+          refund_request_id: requestId,
+          payment_method: resolvedTender,
+          payment_type: "refund",
+          performed_by: auth.operator.id,
+          performer_map_id: salesman,
+          status: "succeeded",
+          notes: baseNote,
+        });
+        if (error) return NextResponse.json({ error: error.message }, { status: 400 });
+      }
 
       const balance = await recomputeBookingBalance(booking.id);
-      const via = refundedViaStripe ? "stripe" : creditCode ? "store credit" : "cash";
+      const via = refundedViaStripe ? "stripe" : resolvedTender === "store_credit" ? "store credit" : resolvedTender;
       await writeJobConsoleAudit(booking.id, actor, {
         action: "Refund",
         detail: `$${amount.toFixed(2)} via ${via}${creditCode ? ` · ${creditCode}` : ""}${body.reason ? ` · ${body.reason}` : ""}`,
         metadata: {
           amount,
-          via: refundedViaStripe ? "stripe" : creditCode ? "store_credit" : "cash",
-          payment_intent_id: paymentIntentId,
+          tender: resolvedTender,
+          via: resolvedTender,
+          request_id: requestId,
+          payment_intent_id: cardInfo?.paymentIntentId || null,
+          provider_refund_id: providerRefundId,
           credit_id: creditId,
           credit_code: creditCode,
           collected_before: collected,
@@ -591,8 +898,11 @@ export async function POST(request: NextRequest) {
       return NextResponse.json(
         {
           ok: true,
+          requestId,
+          tender: resolvedTender,
           refundedViaStripe,
           refundStatus,
+          providerRefundId,
           ...(creditCode ? { code: creditCode, creditCode } : {}),
           balance,
         },
@@ -604,36 +914,26 @@ export async function POST(request: NextRequest) {
       const amount = round2(Number(body.amount));
       if (!(amount > 0)) return NextResponse.json({ error: "Amount must be greater than zero" }, { status: 400 });
 
-      const code = normalizePromoCode(`CREDIT-${randomUUID().slice(0, 6)}`);
-      const endsAt = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString();
+      const issued = await issueStoreCredit(supabase, {
+        code: storeCreditCode(),
+        value: amount,
+        source: body.mode === "gift_card" ? "gift_card" : "service_credit",
+        customerId: booking.user_id || null,
+        email: booking.customer_email || null,
+        note: String(body.reason || `Adjustment on job ${booking.id}`).slice(0, 200),
+      });
 
-      const { data: promo, error } = await supabase
-        .from("promo_codes")
-        .insert({
-          code,
-          kind: "fixed",
-          value: amount,
-          min_subtotal: 0,
-          ends_at: endsAt,
-          max_redemptions: 1,
-          per_customer_limit: 1,
-          active: true,
-          customer_id: booking.user_id || null,
-          email: booking.customer_email || null,
-          source: body.mode === "gift_card" ? "gift_card" : "service_credit",
-          note: String(body.reason || `Adjustment on job ${booking.id}`).slice(0, 200),
-        })
-        .select("id, code, value, ends_at")
-        .single();
-
-      if (error) return NextResponse.json({ error: error.message }, { status: 400 });
+      if (issued.error) {
+        return NextResponse.json({ error: issued.error }, { status: 400 });
+      }
 
       await writeJobConsoleAudit(booking.id, actor, {
         action: body.mode === "gift_card" ? "Gift card issued" : "Credit code issued",
-        detail: `${promo.code} for $${amount.toFixed(2)}${body.reason ? ` · ${body.reason}` : ""}`,
+        detail: `${issued.code} for $${amount.toFixed(2)}${body.reason ? ` · ${body.reason}` : ""}`,
         metadata: {
-          code: promo.code,
-          credit_id: promo.id || null,
+          code: issued.code,
+          credit_id: issued.promoId || null,
+          store_credit_id: issued.creditId || null,
           amount,
           mode: body.mode === "gift_card" ? "gift_card" : "credit",
           reason: body.reason ? String(body.reason).slice(0, 200) : null,
@@ -641,7 +941,7 @@ export async function POST(request: NextRequest) {
       });
 
       return NextResponse.json(
-        { ok: true, code: promo.code, value: Number(promo.value), endsAt: promo.ends_at },
+        { ok: true, code: issued.code, value: issued.value, endsAt: issued.expiresAt },
         { headers: { "Cache-Control": "no-store" } }
       );
     }

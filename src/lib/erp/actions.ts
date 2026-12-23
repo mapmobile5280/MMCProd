@@ -4,6 +4,7 @@ import { canOpenErpSection, canOverride, type ErpRole } from "./rbac";
 import { hashPin } from "./session";
 import { defaultErpRole, isErpRole } from "./rbac";
 import type { ErpSessionLike } from "./screens";
+import { issueStoreCredit, storeCreditCode } from "@/lib/store-credit";
 
 /**
  * Writes from the terminal. Every action names the screen that owns it, so the
@@ -1198,23 +1199,16 @@ async function returnProcess({ session, fields }: ActionContext): Promise<ErpAct
 
   let creditCode: string | null = null;
   if (refundTender === "STORE CREDIT") {
-    creditCode = `CREDIT-${returnNumber.slice(-6)}`;
-    const endsAt = new Date(Date.now() + 365 * 86400000).toISOString();
-    const { error: creditError } = await supabaseAdmin.from("promo_codes").insert({
-      code: creditCode,
-      kind: "fixed",
+    const issued = await issueStoreCredit(supabaseAdmin, {
+      code: storeCreditCode(`CREDIT-${returnNumber.slice(-4)}`),
       value: refundTotal,
-      min_subtotal: 0,
-      ends_at: endsAt,
-      max_redemptions: 1,
-      per_customer_limit: 1,
-      active: true,
       source: "store_credit",
-      note: `Return ${returnNumber} on invoice ${invoiceNumber}`.slice(0, 200),
+      note: `Return ${returnNumber} on invoice ${invoiceNumber}`,
     });
-    if (creditError) {
-      return { tone: "error", text: `CPF9898 - Store credit could not be issued: ${creditError.message}` };
+    if (issued.error) {
+      return { tone: "error", text: `CPF9898 - Store credit could not be issued: ${issued.error}` };
     }
+    creditCode = issued.code;
   }
 
   const { error: insertError } = await supabaseAdmin.from("erp_returns").insert({

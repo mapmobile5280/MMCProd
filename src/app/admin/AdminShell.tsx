@@ -21,6 +21,7 @@ import {
   Menu,
   X,
   Globe,
+  Wallet,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -38,6 +39,7 @@ const navigation = [
     { name: 'Audits', href: '/admin/audits', icon: HistoryIcon },
     { name: 'Customers', href: '/admin/customers', icon: Users },
     { name: 'Job Console', href: '/admin/job-console', icon: ClipboardList },
+    { name: 'Payments', href: '/admin/payments', icon: Wallet },
     { name: 'Promo Codes', href: '/admin/promos', icon: TicketPercent },
     { name: 'Messages', href: '/admin/messages', icon: MessageSquare },
     { name: 'Site', href: '/admin/site', icon: Globe },

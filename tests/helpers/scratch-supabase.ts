@@ -86,6 +86,7 @@ class ScratchQuery {
   private inserted: Row[] | null = null;
   private conflictColumns: string[] = [];
   private sort: { column: string; ascending: boolean } | null = null;
+  private maxRows: number | null = null;
 
   constructor(private readonly db: ScratchSupabase, private readonly table: string) {}
 
@@ -121,41 +122,99 @@ class ScratchQuery {
     return this;
   }
 
+  /** Read a column, including PostgREST `->>` JSON paths as text. */
+  private read(row: Row, column: string): unknown {
+    if (!column.includes("->>")) return row[column];
+    let current: unknown = row;
+    for (const part of column.split("->>")) {
+      if (current == null || typeof current !== "object") return undefined;
+      current = (current as Row)[part.trim()];
+    }
+    if (current == null) return undefined;
+    return typeof current === "string" ? current : String(current);
+  }
+
   eq(column: string, value: unknown) {
-    this.filters.push((row) => row[column] === value);
+    this.filters.push((row) => this.read(row, column) === value);
     return this;
   }
 
   is(column: string, value: unknown) {
-    this.filters.push((row) => (row[column] ?? null) === (value ?? null));
+    this.filters.push((row) => (this.read(row, column) ?? null) === (value ?? null));
     return this;
   }
 
   neq(column: string, value: unknown) {
-    this.filters.push((row) => row[column] !== value);
+    this.filters.push((row) => this.read(row, column) !== value);
+    return this;
+  }
+
+  /** `.not(column, 'is', null)` and `.not(column, 'eq', value)`. */
+  not(column: string, operator: string, value: unknown) {
+    if (operator === "is" && value === null) {
+      this.filters.push((row) => this.read(row, column) != null);
+    } else if (operator === "eq") {
+      this.filters.push((row) => this.read(row, column) !== value);
+    } else {
+      this.filters.push((row) => this.read(row, column) != null);
+    }
+    return this;
+  }
+
+  /** JSON/array containment, like PostgREST `.contains(column, value)`. */
+  contains(column: string, value: unknown) {
+    this.filters.push((row) => {
+      const field = this.read(row, column);
+      if (field == null || value == null) return false;
+      if (Array.isArray(field) && Array.isArray(value)) {
+        return value.every((entry) =>
+          field.some((item) => JSON.stringify(item) === JSON.stringify(entry))
+        );
+      }
+      if (typeof field === "object" && typeof value === "object") {
+        return Object.entries(value as Row).every(
+          ([key, expected]) => (field as Row)[key] === expected
+        );
+      }
+      return field === value;
+    });
     return this;
   }
 
   gte(column: string, value: unknown) {
     const bound = value as string | number;
-    this.filters.push((row) => row[column] != null && row[column] >= bound);
+    this.filters.push((row) => {
+      const field = this.read(row, column);
+      return field != null && field >= bound;
+    });
     return this;
   }
 
   lte(column: string, value: unknown) {
     const bound = value as string | number;
-    this.filters.push((row) => row[column] != null && row[column] <= bound);
+    this.filters.push((row) => {
+      const field = this.read(row, column);
+      return field != null && field <= bound;
+    });
     return this;
   }
 
   lt(column: string, value: unknown) {
     const bound = value as string | number;
-    this.filters.push((row) => row[column] != null && row[column] < bound);
+    this.filters.push((row) => {
+      const field = this.read(row, column);
+      return field != null && field < bound;
+    });
     return this;
   }
 
   in(column: string, values: unknown[]) {
-    this.filters.push((row) => values.includes(row[column]));
+    this.filters.push((row) => values.includes(this.read(row, column)));
+    return this;
+  }
+
+  limit(count: number) {
+    this.maxRows = count;
     return this;
   }
 
@@ -234,7 +293,8 @@ class ScratchQuery {
       }
     }
 
-    const result = this.mode === "select" ? this.sorted(matched) : matched;
+    let result = this.mode === "select" ? this.sorted(matched) : matched;
+    if (this.maxRows != null) result = result.slice(0, this.maxRows);
     return this.result(result, cardinality);
   }
 
