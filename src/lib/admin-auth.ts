@@ -10,13 +10,13 @@ const supabase = createClient(
 );
 
 /** Legacy operator roles; new routes should pass `permission` instead. */
-export const OPERATOR_ROLES = ["admin", "manager", "supervisor", "operations", "developer"] as const;
+export const OPERATOR_ROLES = ["admin", "admin_operations", "manager", "supervisor", "operations", "developer"] as const;
 
 /**
  * Legacy constants kept for callers that still import them. Access is now
  * decided by permissions in `role_permissions`, not by these lists.
  */
-export const IN_STORE_OPERATOR_ROLES = ["admin", "manager", "supervisor", "operations", "salesperson", "developer"] as const;
+export const IN_STORE_OPERATOR_ROLES = ["admin", "admin_operations", "manager", "supervisor", "operations", "salesperson", "developer"] as const;
 
 export type Operator = {
   id: string;

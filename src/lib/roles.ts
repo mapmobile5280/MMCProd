@@ -13,6 +13,7 @@ export const STAFF_ROLES = [
   "manager",
   "supervisor",
   "operations",
+  "admin_operations",
   "admin",
   "developer",
 ] as const;
@@ -30,6 +31,7 @@ export const CREATABLE_STAFF_ROLES = [
   "manager",
   "supervisor",
   "operations",
+  "admin_operations",
 ] as const;
 
 export type CreatableStaffRole = (typeof CREATABLE_STAFF_ROLES)[number];
@@ -46,6 +48,7 @@ export const ROLE_LABELS: Record<string, string> = {
   manager: "Manager",
   supervisor: "Supervisor",
   operations: "Operations",
+  admin_operations: "Admin Operations",
   admin: "Admin",
   developer: "Developer",
   [SUSPENDED_ROLE]: "Suspended",
@@ -56,6 +59,7 @@ export const ROLE_BADGE_CLASS: Record<string, string> = {
   admin: "bg-primary text-white shadow-[0_0_15px_rgba(0,102,255,0.2)]",
   developer: "bg-fuchsia-600 text-white shadow-[0_0_15px_rgba(192,38,211,0.2)]",
   operations: "bg-cyan-600 text-white shadow-[0_0_15px_rgba(8,145,178,0.2)]",
+  admin_operations: "bg-indigo-600 text-white shadow-[0_0_15px_rgba(79,70,229,0.2)]",
   supervisor: "bg-violet-600 text-white shadow-[0_0_15px_rgba(124,58,237,0.2)]",
   manager: "bg-emerald-600 text-white shadow-[0_0_15px_rgba(5,150,105,0.2)]",
   salesperson: "bg-amber-600 text-white shadow-[0_0_15px_rgba(217,119,6,0.2)]",
@@ -71,8 +75,9 @@ export const ROLE_SENIORITY: Record<string, number> = {
   manager: 3,
   supervisor: 4,
   operations: 5,
-  admin: 6,
-  developer: 7,
+  admin_operations: 6,
+  admin: 7,
+  developer: 8,
   suspended: 0,
 };
 
@@ -112,6 +117,7 @@ export const CONSOLE_ROLES: StaffRole[] = [
   "manager",
   "supervisor",
   "operations",
+  "admin_operations",
   "admin",
   "developer",
 ];

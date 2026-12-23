@@ -381,6 +381,10 @@ export default function AdminStaffPage() {
     user.map_id?.toLowerCase().includes(searchQuery.toLowerCase())
   );
 
+  // Website administration and developer accounts are reserved, not staff.
+  const reservedUsers = filteredUsers.filter(user => user.role === 'admin' || user.role === 'developer');
+  const staffUsers = filteredUsers.filter(user => user.role !== 'admin' && user.role !== 'developer');
+
   return (
     <div className="space-y-8">
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
@@ -600,7 +604,7 @@ export default function AdminStaffPage() {
                 </div>
                 <div className="mt-4">
                   <p className="text-[10px] font-black uppercase tracking-widest text-foreground/40">Total Administrators</p>
-                  <h3 className="text-2xl font-black mt-1 italic">{users.filter(u => u.role === 'admin').length}</h3>
+                  <h3 className="text-2xl font-black mt-1 italic">{users.filter(u => u.role === 'admin' || u.role === 'admin_operations').length}</h3>
                 </div>
               </CardContent>
             </Card>
@@ -634,6 +638,43 @@ export default function AdminStaffPage() {
             </Card>
           </div>
 
+          {reservedUsers.length > 0 && (
+            <Card className="glass-card border-white/5 p-0 overflow-hidden">
+              <div className="border-b border-white/5 bg-white/[0.02] px-6 py-4">
+                <p className="text-[10px] font-black uppercase tracking-widest text-foreground/40">
+                  Reserved Accounts
+                </p>
+                <p className="mt-1 text-xs text-foreground/50">
+                  Website administration and developer accounts. These are not staff accounts.
+                </p>
+              </div>
+              <div className="divide-y divide-white/5">
+                {reservedUsers.map((user) => (
+                  <div key={user.id} className="flex flex-col gap-3 px-6 py-4 sm:flex-row sm:items-center sm:justify-between">
+                    <div>
+                      <div className="font-bold text-white">{user.full_name || 'No Name'}</div>
+                      <div className="text-xs text-foreground/40 font-mono">{user.email}</div>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-3">
+                      <Badge className={cn(
+                        "uppercase text-[10px] font-black border-none",
+                        ROLE_BADGE_CLASS[user.role] ?? "bg-white/10 text-white"
+                      )}>
+                        {roleLabel(user.role)}
+                      </Badge>
+                      <Badge variant="outline" className="border-white/10 bg-white/5 text-[10px] font-black uppercase tracking-widest">
+                        Level {normalizeAccessLevel(user.access_level)}
+                      </Badge>
+                      <span className="text-[9px] font-bold uppercase tracking-widest text-foreground/30">
+                        Protected
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </Card>
+          )}
+
           <Card className="glass-card border-white/5 p-0 overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full text-left border-collapse">
@@ -656,13 +697,13 @@ export default function AdminStaffPage() {
                         <td colSpan={8} className="p-8 bg-white/[0.01]"></td>
                       </tr>
                     ))
-                  ) : filteredUsers.length === 0 ? (
+                  ) : staffUsers.length === 0 ? (
                     <tr>
                       <td colSpan={8} className="p-12 text-center text-foreground/40 font-bold uppercase tracking-widest text-sm">
                         No staff members found
                       </td>
                     </tr>
-                  ) : filteredUsers.map((user) => (
+                  ) : staffUsers.map((user) => (
                     <tr key={user.id} className="hover:bg-white/[0.02] transition-colors group">
                       <td className="p-6">
                         <div className="flex items-center gap-3">

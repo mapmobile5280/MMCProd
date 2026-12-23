@@ -202,6 +202,14 @@ const FULL: RoleMatrix[string] = Object.fromEntries(
   PERMISSIONS.map((permission) => [permission, 1])
 );
 
+// Staff account with admin operation privileges. Website administration
+// (site settings and system administration) stays with the Admin account.
+const ADMIN_OPERATIONS: RoleMatrix[string] = Object.fromEntries(
+  PERMISSIONS.filter(
+    (permission) => !["system.admin", "site.view", "site.manage"].includes(permission)
+  ).map((permission) => [permission, 1])
+);
+
 export const DEFAULT_ROLE_PERMISSIONS: RoleMatrix = {
   customer: {},
   suspended: {},
@@ -210,6 +218,7 @@ export const DEFAULT_ROLE_PERMISSIONS: RoleMatrix = {
   manager: MANAGER,
   supervisor: SUPERVISOR,
   operations: OPERATIONS,
+  admin_operations: ADMIN_OPERATIONS,
   admin: FULL,
   developer: FULL,
 };
